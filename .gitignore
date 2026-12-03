@@ -1,0 +1,6 @@
+/target
+/dist
+/_migration_src
+*.glimpseplugin
+.DS_Store
+Thumbs.db

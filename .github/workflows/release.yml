@@ -1,0 +1,115 @@
+name: Release Plugins
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+concurrency:
+  group: release-plugins-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    name: Windows (x86_64 .glimpseplugin packages)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build all plugins (release)
+        run: cargo build --release --workspace --exclude glimpse-plugin-tests
+
+      - name: Package every plugin into standalone .glimpseplugin + SHA256
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/packages | Out-Null
+          $plugins = Get-ChildItem -Directory plugins
+          foreach ($dir in $plugins) {
+            $manifestPath = Join-Path $dir.FullName "manifest.toml"
+            if (-not (Test-Path $manifestPath)) { continue }
+            $raw = Get-Content $manifestPath -Raw
+            $id = if ($raw -match '(?m)^id\s*=\s*"([^"]+)"') { $Matches[1] } else { throw "Missing id in $manifestPath" }
+            $ver = if ($raw -match '(?m)^version\s*=\s*"([^"]+)"') { $Matches[1] } else { "0.1.0" }
+            $entry = if ($raw -match '(?m)^entry_windows\s*=\s*"([^"]+)"') { $Matches[1] } else { throw "Missing entry_windows in $manifestPath" }
+
+            $stage = Join-Path "dist/stage" $dir.Name
+            New-Item -ItemType Directory -Force -Path $stage | Out-Null
+            Copy-Item $manifestPath (Join-Path $stage "manifest.toml")
+            Copy-Item (Join-Path "target/release" $entry) (Join-Path $stage $entry)
+
+            $pkgName = "$id-v$ver-windows-x64.glimpseplugin"
+            $pkgPath = Join-Path "dist/packages" $pkgName
+            Compress-Archive -Path "$stage/*" -DestinationPath "$pkgPath.zip" -Force
+            Move-Item -Force "$pkgPath.zip" $pkgPath
+            (Get-FileHash $pkgPath -Algorithm SHA256).Hash.ToLowerInvariant() + "  $pkgName" | Out-File -Encoding ascii "$pkgPath.sha256"
+          }
+          Get-ChildItem dist/packages
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Glimpse-Plugins-Windows-x64
+          path: dist/packages/*
+          retention-days: 14
+
+  build-macos:
+    name: macOS (Apple Silicon .glimpseplugin packages)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build all plugins (release)
+        run: cargo build --release --workspace --exclude glimpse-plugin-tests
+
+      - name: Package every plugin into standalone .glimpseplugin + SHA256
+        run: |
+          mkdir -p dist/packages
+          for dir in plugins/*; do
+            manifest="$dir/manifest.toml"
+            [ -f "$manifest" ] || continue
+            name=$(basename "$dir")
+            id=$(sed -n 's/^id *= *"\([^"]*\)".*/\1/p' "$manifest" | head -n1)
+            ver=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$manifest" | head -n1)
+            entry=$(sed -n 's/^entry_macos *= *"\([^"]*\)".*/\1/p' "$manifest" | head -n1)
+
+            stage="dist/stage/$name"
+            mkdir -p "$stage"
+            cp "$manifest" "$stage/manifest.toml"
+            cp "target/release/$entry" "$stage/$entry"
+
+            pkg_name="${id}-v${ver}-macos-arm64.glimpseplugin"
+            (cd "$stage" && zip -q -r "../../packages/$pkg_name" .)
+            (cd dist/packages && shasum -a 256 "$pkg_name" > "${pkg_name}.sha256")
+          done
+          ls -la dist/packages
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Glimpse-Plugins-macOS-arm64
+          path: dist/packages/*
+          retention-days: 14
+
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-windows, build-macos]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/*

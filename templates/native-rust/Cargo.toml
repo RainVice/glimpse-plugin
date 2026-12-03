@@ -1,0 +1,11 @@
+[package]
+name = "glimpse-plugin-example-native"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+glimpse-plugin-sdk = { git = "https://github.com/RainVice/glimpse", branch = "main" }

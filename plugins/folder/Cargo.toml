@@ -1,0 +1,15 @@
+[package]
+name = "glimpse-plugin-folder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native plugin for lazy-loading hierarchical directory tree preview."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+glimpse-core.workspace = true
+glimpse-plugin-sdk.workspace = true

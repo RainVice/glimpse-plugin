@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Glimpse Plugin Static Pointer Registry",
+  "description": "Static pointer registry for Glimpse plugins. Authors submit a PR once; release versions, download URLs, and SHA-256 checksums are discovered automatically from GitHub Releases.",
+  "type": "object",
+  "required": ["schema_version", "plugins"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema_version": { "type": "integer", "const": 1 },
+    "description": { "type": "string" },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "repo"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$",
+            "description": "Reverse-DNS plugin identifier matching manifest.toml `id` (e.g. `community.torrent`)."
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+            "description": "GitHub repository in `owner/repo` format that publishes `.glimpseplugin` release assets."
+          },
+          "tag_prefix": {
+            "type": "string",
+            "description": "Optional release tag prefix filter for multi-plugin repositories."
+          },
+          "asset_prefix": {
+            "type": "string",
+            "description": "Optional release asset filename prefix filter for multi-plugin repositories."
+          },
+          "homepage": {
+            "type": "string",
+            "format": "uri",
+            "description": "Optional documentation or source URL."
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+id = "community.example-native"
+name = "Example Native Plugin"
+version = "0.1.0"
+abi_version = 1
+description = "Starter template for a Glimpse native C-ABI v1 preview plugin"
+kind = "format"
+priority = 50
+runtime = "native"
+entry_windows = "glimpse_plugin_example_native.dll"
+entry_macos = "libglimpse_plugin_example_native.dylib"
+extensions = ["example"]
+mime_prefixes = []
+match_directories = false
+match_extensionless = false
+supports_archive_extract = false
+permissions = ["read_target_file"]

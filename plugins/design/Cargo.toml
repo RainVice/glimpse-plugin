@@ -1,0 +1,17 @@
+[package]
+name = "glimpse-plugin-design"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native plugin for embedded thumbnail preview of Figma, Sketch, XMind, and Krita files."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+glimpse-core.workspace = true
+glimpse-plugin-sdk.workspace = true
+image.workspace = true
+zip.workspace = true

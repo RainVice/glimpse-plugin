@@ -1,0 +1,22 @@
+[package]
+name = "glimpse-plugin-archive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native plugin for collapsible archive tree preview and on-demand entry extraction."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+bzip2-rs.workspace = true
+flate2.workspace = true
+glimpse-core.workspace = true
+glimpse-plugin-sdk.workspace = true
+lzma-rs.workspace = true
+ruzstd.workspace = true
+sevenz-rust2.workspace = true
+tar.workspace = true
+zip.workspace = true

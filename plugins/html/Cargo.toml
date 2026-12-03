@@ -1,0 +1,16 @@
+[package]
+name = "glimpse-plugin-html"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native plugin for HTML/MHTML, .url internet shortcuts, and .lnk Windows shortcuts."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+glimpse-core.workspace = true
+glimpse-highlight.workspace = true
+glimpse-plugin-sdk.workspace = true

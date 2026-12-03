@@ -1,0 +1,73 @@
+{
+  "$schema": "https://raw.githubusercontent.com/RainVice/glimpse-plugin/main/schema/plugins.schema.json",
+  "schema_version": 1,
+  "description": "Static pointer registry for Glimpse plugins. Authors submit a PR once; updates are discovered automatically from GitHub Releases and published to the `index` branch.",
+  "plugins": [
+    {
+      "id": "dev.glimpse.archive",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.archive-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/archive"
+    },
+    {
+      "id": "dev.glimpse.audio",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.audio-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/audio"
+    },
+    {
+      "id": "dev.glimpse.design",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.design-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/design"
+    },
+    {
+      "id": "dev.glimpse.folder",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.folder-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/folder"
+    },
+    {
+      "id": "dev.glimpse.font",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.font-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/font"
+    },
+    {
+      "id": "dev.glimpse.html",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.html-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/html"
+    },
+    {
+      "id": "dev.glimpse.image",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.image-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/image"
+    },
+    {
+      "id": "dev.glimpse.markdown",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.markdown-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/markdown"
+    },
+    {
+      "id": "dev.glimpse.pdf",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.pdf-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/pdf"
+    },
+    {
+      "id": "dev.glimpse.table",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.table-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/table"
+    },
+    {
+      "id": "dev.glimpse.text",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.text-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/text"
+    }
+  ]
+}

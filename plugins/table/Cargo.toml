@@ -1,0 +1,19 @@
+[package]
+name = "glimpse-plugin-table"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native plugin for multi-sheet CSV, TSV, Excel (.xlsx/.xls/.xlsm), and ODS preview."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+calamine.workspace = true
+chardetng.workspace = true
+csv.workspace = true
+encoding_rs.workspace = true
+glimpse-core.workspace = true
+glimpse-plugin-sdk.workspace = true

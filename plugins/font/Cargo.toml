@@ -1,0 +1,16 @@
+[package]
+name = "glimpse-plugin-font"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native plugin for TrueType/OpenType/TTC font inspection."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+glimpse-core.workspace = true
+glimpse-plugin-sdk.workspace = true
+ttf-parser.workspace = true

@@ -1,0 +1,19 @@
+[package]
+name = "glimpse-plugin-text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native plugin for 200+ language syntax highlighting, auto language detection, and auto charset decoding."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+chardetng.workspace = true
+encoding_rs.workspace = true
+glimpse-core.workspace = true
+glimpse-highlight.workspace = true
+glimpse-plugin-sdk.workspace = true
+memmap2.workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "glimpse-plugin-markdown"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native plugin for Markdown preview with Mermaid SVG diagrams, 200+ language code highlighting, and TOC."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+glimpse-core.workspace = true
+glimpse-highlight.workspace = true
+glimpse-plugin-sdk.workspace = true
+mermaid-svg.workspace = true
+pulldown-cmark.workspace = true

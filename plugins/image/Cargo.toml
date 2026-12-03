@@ -1,0 +1,17 @@
+[package]
+name = "glimpse-plugin-image"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native plugin for high-speed image preview (PNG, JPEG, WebP, GIF, SVG, PSD, TGA, HDR, DDS, etc.)."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+glimpse-core.workspace = true
+glimpse-plugin-sdk.workspace = true
+image.workspace = true
+psd.workspace = true

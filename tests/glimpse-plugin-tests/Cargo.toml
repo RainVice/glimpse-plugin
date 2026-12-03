@@ -1,0 +1,13 @@
+[package]
+name = "glimpse-plugin-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "End-to-end native C-ABI v1 integration tests verifying all compiled Glimpse plugins."
+
+[dev-dependencies]
+glimpse-core.workspace = true
+glimpse-plugin.workspace = true
+zip.workspace = true
