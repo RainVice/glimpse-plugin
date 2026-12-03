@@ -54,14 +54,6 @@ impl Decoder for MarkdownDecoder {
         let raw_markdown = String::from_utf8_lossy(&raw_bytes).into_owned();
         let base_dir = probe.path.parent();
         let blocks = parse_markdown_blocks(&raw_markdown, base_dir, cancel)?;
-        let source_highlighted_lines = glimpse_highlight::highlight_source(
-            &raw_markdown,
-            Some("md"),
-            &probe.file_name,
-            cancel,
-        )
-        .ok()
-        .flatten();
         let headings = blocks
             .iter()
             .filter(|b| matches!(b, MarkdownBlock::Heading { .. }))
@@ -87,7 +79,8 @@ impl Decoder for MarkdownDecoder {
             body: PreviewBody::Markdown {
                 blocks,
                 raw_markdown,
-                source_highlighted_lines,
+                // Source and fenced code highlights are enriched once centrally in `glimpse-worker`.
+                source_highlighted_lines: None,
                 truncated,
             },
             properties,
@@ -365,25 +358,14 @@ fn parse_markdown_blocks(
                 TagEnd::CodeBlock => {
                     if let Some(mut language) = in_code_block.take() {
                         let code = buf.trim_end_matches('\n').to_string();
-                        let hl = glimpse_highlight::highlight_auto(
-                            &code,
-                            language.as_deref(),
-                            "",
-                            glimpse_highlight::DEFAULT_MAX_HIGHLIGHT_LINES,
-                            cancel,
-                        )
-                        .ok();
-                        let detected_lang = hl.as_ref().and_then(|h| h.language.clone());
-                        let highlighted_lines = hl.and_then(|h| h.lines);
-
-                        let is_mermaid = language.as_deref().is_some_and(|l| {
+                        let explicit_mermaid = language.as_deref().is_some_and(|l| {
                             l.eq_ignore_ascii_case("mermaid") || l.eq_ignore_ascii_case("mmd")
-                        }) || detected_lang
-                            .as_deref()
-                            .is_some_and(|l| l.starts_with("Mermaid"));
+                        });
+                        let auto_mermaid = language.is_none() && looks_like_mermaid(&code);
+                        let is_mermaid = explicit_mermaid || auto_mermaid;
 
-                        if language.is_none() {
-                            language = detected_lang;
+                        if auto_mermaid {
+                            language = Some("Mermaid (auto)".to_string());
                         }
 
                         let (rendered_svg, render_error) = if is_mermaid {
@@ -395,7 +377,8 @@ fn parse_markdown_blocks(
                         blocks.push(MarkdownBlock::CodeBlock {
                             language,
                             code,
-                            highlighted_lines,
+                            // Highlighted centrally once in disposable `glimpse-worker`.
+                            highlighted_lines: None,
                             rendered_svg,
                             render_error,
                         });
@@ -553,6 +536,43 @@ fn parse_markdown_blocks(
     Ok(blocks)
 }
 
+fn looks_like_mermaid(source: &str) -> bool {
+    let Some(first_non_comment) = source
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("%%"))
+    else {
+        return false;
+    };
+    let head = first_non_comment
+        .trim_start_matches('\u{FEFF}')
+        .to_ascii_lowercase();
+    [
+        "flowchart ",
+        "graph ",
+        "sequencediagram",
+        "classdiagram",
+        "statediagram",
+        "erdiagram",
+        "gantt",
+        "pie",
+        "mindmap",
+        "gitgraph",
+        "timeline",
+        "journey",
+        "quadrantchart",
+        "xychart",
+        "sankey-beta",
+        "kanban",
+        "c4context",
+        "c4container",
+        "architecture-beta",
+        "block-beta",
+    ]
+    .iter()
+    .any(|p| head.starts_with(p))
+}
+
 fn render_mermaid_safe(source: &str) -> (Option<String>, Option<String>) {
     let trimmed = source.trim();
     if trimmed.is_empty() {
@@ -613,9 +633,8 @@ echo "Running $APP"
 ```
 
 ```
-export AUTO_DETECT="yes"
-cargo build --release
-git status && echo "ok"
+flowchart LR
+    X[Auto] --> Y[Mermaid]
 ```
 
 ```mermaid
@@ -649,31 +668,29 @@ flowchart LR
             MarkdownBlock::Image { src, alt, .. }
                 if src == "https://example.com/banner.png" && alt == "Hero Banner"
         )));
-        // All 6 code blocks (rust, powershell, typescript, bash, unlabeled auto-bash, mermaid) must be highlighted!
-        let highlighted_code_blocks = blocks
+
+        // All 6 code blocks parsed cleanly (syntax highlighting deferred to shared glimpse-worker).
+        let code_block_count = blocks
+            .iter()
+            .filter(|b| matches!(b, MarkdownBlock::CodeBlock { .. }))
+            .count();
+        assert_eq!(code_block_count, 6);
+
+        // Both explicit ```mermaid and unlabeled Mermaid blocks must produce rendered SVGs!
+        let rendered_mermaid_count = blocks
             .iter()
             .filter(|b| {
                 matches!(
                     b,
                     MarkdownBlock::CodeBlock {
-                        highlighted_lines: Some(lines),
+                        rendered_svg: Some(svg),
+                        render_error: None,
                         ..
-                    } if !lines.is_empty()
+                    } if svg.contains("<svg")
                 )
             })
             .count();
-        assert_eq!(highlighted_code_blocks, 6);
-
-        // Mermaid block must produce a rendered SVG diagram!
-        assert!(blocks.iter().any(|b| matches!(
-            b,
-            MarkdownBlock::CodeBlock {
-                language: Some(lang),
-                rendered_svg: Some(svg),
-                render_error: None,
-                ..
-            } if lang.eq_ignore_ascii_case("mermaid") && svg.contains("<svg")
-        )));
+        assert_eq!(rendered_mermaid_count, 2);
 
         assert!(blocks.iter().any(|b| matches!(
             b,

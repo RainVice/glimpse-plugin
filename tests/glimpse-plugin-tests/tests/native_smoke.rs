@@ -89,11 +89,12 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
         }
     ));
 
-    // 2. Text plugin (Rust + auto-detected Bash inside .txt!)
+    // 2. Text plugin + shared host highlighter (Rust + auto-detected Bash inside .txt!)
     let text_probe = FileProbe::from_path(&rs_path).unwrap();
-    let text_doc = registry
+    let mut text_doc = registry
         .try_render_format(&host, &text_probe, i32::MIN, &cancel)
         .expect("text plugin should decode .rs file");
+    glimpse_highlight::enrich_document_highlights(&mut text_doc, &text_probe, &cancel);
     assert!(matches!(
         text_doc.body,
         PreviewBody::Text {
@@ -109,9 +110,10 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
     )
     .unwrap();
     let bash_probe = FileProbe::from_path(&bash_txt).unwrap();
-    let bash_doc = registry
+    let mut bash_doc = registry
         .try_render_format(&host, &bash_probe, i32::MIN, &cancel)
-        .expect("text plugin should auto-detect bash in .txt");
+        .expect("text plugin should decode .txt");
+    glimpse_highlight::enrich_document_highlights(&mut bash_doc, &bash_probe, &cancel);
     match bash_doc.body {
         PreviewBody::Text {
             language_hint,
@@ -124,7 +126,7 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
         other => panic!("expected Text body, got {other:?}"),
     }
 
-    // 3. Markdown plugin: verifies Mermaid SVG rendering + bash highlighting over C-ABI!
+    // 3. Markdown plugin: verifies Mermaid SVG rendering + centralized host bash highlighting!
     let md_path = fixtures.join("doc.md");
     fs::write(
         &md_path,
@@ -132,11 +134,25 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
     )
     .unwrap();
     let md_probe = FileProbe::from_path(&md_path).unwrap();
-    let md_doc = registry
+    let mut md_doc = registry
         .try_render_format(&host, &md_probe, i32::MIN, &cancel)
         .expect("markdown plugin should decode .md file");
+    glimpse_highlight::enrich_document_highlights(&mut md_doc, &md_probe, &cancel);
     match md_doc.body {
-        PreviewBody::Markdown { blocks, .. } => {
+        PreviewBody::Markdown {
+            blocks,
+            source_highlighted_lines,
+            ..
+        } => {
+            assert!(source_highlighted_lines.is_some());
+            assert!(blocks.iter().any(|b| matches!(
+                b,
+                MarkdownBlock::CodeBlock {
+                    language: Some(lang),
+                    highlighted_lines: Some(lines),
+                    ..
+                } if lang == "bash" && !lines.is_empty()
+            )));
             assert!(blocks.iter().any(|b| matches!(
                 b,
                 MarkdownBlock::CodeBlock {
@@ -149,7 +165,7 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
         other => panic!("expected Markdown body, got {other:?}"),
     }
 
-    // 4. HTML plugin
+    // 4. HTML plugin + centralized host highlighting
     let html_path = fixtures.join("page.html");
     fs::write(
         &html_path,
@@ -157,10 +173,17 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
     )
     .unwrap();
     let html_probe = FileProbe::from_path(&html_path).unwrap();
-    let html_doc = registry
+    let mut html_doc = registry
         .try_render_format(&host, &html_probe, i32::MIN, &cancel)
         .expect("html plugin should decode .html file");
-    assert!(matches!(html_doc.body, PreviewBody::Html { .. }));
+    glimpse_highlight::enrich_document_highlights(&mut html_doc, &html_probe, &cancel);
+    assert!(matches!(
+        html_doc.body,
+        PreviewBody::Html {
+            source_highlighted_lines: Some(_),
+            ..
+        }
+    ));
 
     // 5. Table plugin (CSV)
     let csv_path = fixtures.join("data.csv");

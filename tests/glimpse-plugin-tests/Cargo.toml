@@ -9,5 +9,6 @@ description = "End-to-end native C-ABI v1 integration tests verifying all compil
 
 [dev-dependencies]
 glimpse-core.workspace = true
+glimpse-highlight.workspace = true
 glimpse-plugin.workspace = true
 zip.workspace = true

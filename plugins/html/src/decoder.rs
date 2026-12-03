@@ -381,10 +381,6 @@ fn build_html_doc(
     cancel: &CancelToken,
 ) -> Result<PreviewDocument> {
     let (page_title, blocks) = parse_html_to_blocks(html, probe.path.parent(), cancel)?;
-    let source_highlighted_lines =
-        glimpse_highlight::highlight_source(html, Some("html"), &probe.file_name, cancel)
-            .ok()
-            .flatten();
 
     let subtitle = Some(format!(
         "{format_label} · {} · {} blocks",
@@ -408,7 +404,8 @@ fn build_html_doc(
         body: PreviewBody::Html {
             blocks,
             raw_html: html.to_string(),
-            source_highlighted_lines,
+            // Source and code highlights are enriched once centrally in `glimpse-worker`.
+            source_highlighted_lines: None,
             link_url: None,
             source_path: Some(probe.path.to_string_lossy().into_owned()),
             truncated,
@@ -543,20 +540,11 @@ fn parse_html_to_blocks(
                         .trim_matches('\n')
                         .to_string();
                     if !code.is_empty() {
-                        let hl = glimpse_highlight::highlight_auto(
-                            &code,
-                            None,
-                            "",
-                            glimpse_highlight::DEFAULT_MAX_HIGHLIGHT_LINES,
-                            cancel,
-                        )
-                        .ok();
-                        let language = hl.as_ref().and_then(|h| h.language.clone());
-                        let highlighted_lines = hl.and_then(|h| h.lines);
                         blocks.push(MarkdownBlock::CodeBlock {
-                            language,
+                            language: None,
                             code,
-                            highlighted_lines,
+                            // Highlighted centrally once in disposable `glimpse-worker`.
+                            highlighted_lines: None,
                             rendered_svg: None,
                             render_error: None,
                         });

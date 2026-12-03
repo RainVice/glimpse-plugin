@@ -7,7 +7,6 @@ use glimpse_core::{
     CancelToken, Decoder, FileProbe, PreviewAction, PreviewBody, PreviewDocument, PropertyItem,
     format_bytes, priority,
 };
-use glimpse_highlight::{DEFAULT_MAX_HIGHLIGHT_LINES, highlight_auto};
 use memmap2::Mmap;
 
 const KNOWN_TEXT_EXTENSIONS: &[&str] = &[
@@ -172,15 +171,7 @@ impl Decoder for TextDecoder {
         let (raw, truncated) = read_bounded_bytes(probe, self.max_bytes, cancel)?;
         let (encoding, content) = decode_with_charset(&raw);
 
-        let hl = highlight_auto(
-            &content,
-            probe.extension.as_deref(),
-            &probe.file_name,
-            DEFAULT_MAX_HIGHLIGHT_LINES,
-            cancel,
-        )?;
-
-        let language_hint = hl.language.or_else(|| probe.extension.clone());
+        let language_hint = probe.extension.clone();
         let syntax_label = language_hint
             .clone()
             .unwrap_or_else(|| "Plain Text".to_string());
@@ -205,7 +196,8 @@ impl Decoder for TextDecoder {
                 content,
                 encoding,
                 language_hint,
-                highlighted_lines: hl.lines,
+                // Syntax highlighting is enriched centrally once in disposable `glimpse-worker`.
+                highlighted_lines: None,
                 truncated,
                 total_bytes: probe.file_size,
             },
@@ -303,39 +295,30 @@ mod tests {
     }
 
     #[test]
-    fn auto_detects_bash_and_highlights_200_plus_languages() {
+    fn decodes_utf8_and_records_extension_hints_for_host_highlighting() {
         let dir = std::env::temp_dir().join(format!("glimpse-text-2f-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
 
-        let cases: &[(&str, &str)] = &[
-            ("demo.rs", "pub fn answer() -> u32 {\n    42\n}\n"),
+        let cases: &[(&str, &str, Option<&str>)] = &[
+            (
+                "demo.rs",
+                "pub fn answer() -> u32 {\n    42\n}\n",
+                Some("rs"),
+            ),
             (
                 "deploy.sh",
-                "export APP=glimpse\necho \"deploying $APP\"\nif [ -d dist ]; then\n  ls -la dist\nfi\n",
-            ),
-            (
-                "script.txt",
-                "#!/usr/bin/env bash\nset -euo pipefail\necho \"auto detected\"\n",
-            ),
-            (
-                "unlabeled.txt",
-                "{\n  \"name\": \"glimpse\",\n  \"version\": 1,\n  \"ok\": true\n}\n",
+                "export APP=glimpse\necho \"deploying $APP\"\n",
+                Some("sh"),
             ),
             (
                 "Cargo.toml",
-                "[package]\nname = \"glimpse\"\nversion = \"0.1.0\" # comment\n",
+                "[package]\nname = \"glimpse\"\n",
+                Some("toml"),
             ),
-            (
-                "glimpse.iss",
-                "#define MyAppName \"Glimpse\"\n[Files]\nSource: \"Glimpse.exe\"; DestDir: \"{app}\"; Flags: ignoreversion\n",
-            ),
-            (
-                "build.ps1",
-                "Get-ChildItem -Path $env:TEMP | Where-Object { $_.Length -gt 0 }\n",
-            ),
+            ("README", "Extensionless readme text\n", None),
         ];
 
-        for &(name, body) in cases {
+        for &(name, body, expected_ext) in cases {
             let path = dir.join(name);
             fs::write(&path, body).unwrap();
             let probe = FileProbe::from_path(&path).unwrap();
@@ -344,14 +327,17 @@ mod tests {
                 .unwrap();
             match doc.body {
                 PreviewBody::Text {
+                    content,
                     highlighted_lines,
                     language_hint,
                     ..
                 } => {
-                    assert!(language_hint.is_some(), "{name} should have language_hint");
-                    let lines = highlighted_lines
-                        .unwrap_or_else(|| panic!("{name} must produce syntax highlights"));
-                    assert!(!lines.is_empty(), "{name} highlight lines empty");
+                    assert_eq!(content, body);
+                    assert_eq!(language_hint.as_deref(), expected_ext);
+                    assert!(
+                        highlighted_lines.is_none(),
+                        "text plugin should defer syntax highlighting to shared glimpse-worker"
+                    );
                 }
                 other => panic!("expected Text body for {name}, got {other:?}"),
             }

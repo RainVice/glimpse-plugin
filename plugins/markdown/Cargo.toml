@@ -12,7 +12,6 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 anyhow.workspace = true
 glimpse-core.workspace = true
-glimpse-highlight.workspace = true
 glimpse-plugin-sdk.workspace = true
 mermaid-svg.workspace = true
 pulldown-cmark.workspace = true

@@ -14,6 +14,5 @@ anyhow.workspace = true
 chardetng.workspace = true
 encoding_rs.workspace = true
 glimpse-core.workspace = true
-glimpse-highlight.workspace = true
 glimpse-plugin-sdk.workspace = true
 memmap2.workspace = true

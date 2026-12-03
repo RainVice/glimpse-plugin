@@ -1,7 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-    "shared/glimpse-highlight",
     "plugins/archive",
     "plugins/audio",
     "plugins/design",
@@ -25,16 +24,13 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 anyhow = "1.0"
 
-# Core SDK & IR pinned to verified RainVice/glimpse commit
-glimpse-core = { git = "https://github.com/RainVice/glimpse", rev = "d6d403b77fb24ea1c6cdbd59b4b53bc31466aa21" }
-glimpse-plugin-sdk = { git = "https://github.com/RainVice/glimpse", rev = "d6d403b77fb24ea1c6cdbd59b4b53bc31466aa21" }
-glimpse-plugin = { git = "https://github.com/RainVice/glimpse", rev = "d6d403b77fb24ea1c6cdbd59b4b53bc31466aa21" }
+# Core SDK, IR & shared host highlighter pinned to verified RainVice/glimpse commit
+glimpse-core = { git = "https://github.com/RainVice/glimpse", rev = "44c29290b283a60dd24cfc288390f3af0dbf4de5" }
+glimpse-plugin-sdk = { git = "https://github.com/RainVice/glimpse", rev = "44c29290b283a60dd24cfc288390f3af0dbf4de5" }
+glimpse-plugin = { git = "https://github.com/RainVice/glimpse", rev = "44c29290b283a60dd24cfc288390f3af0dbf4de5" }
+glimpse-highlight = { git = "https://github.com/RainVice/glimpse", rev = "44c29290b283a60dd24cfc288390f3af0dbf4de5" }
 
-# Shared workspace helper crate
-glimpse-highlight = { path = "shared/glimpse-highlight" }
-
-# Pure-Rust format decoding, syntax highlighting (200+ languages), and Mermaid SVG rendering
-two-face = { version = "0.5", default-features = false, features = ["syntect-default-fancy"] }
+# Pure-Rust format decoding & Mermaid SVG rendering (syntax highlighting is hosted once in glimpse-worker)
 mermaid-svg = "0.8"
 pulldown-cmark = "0.13"
 chardetng = "0.1"
