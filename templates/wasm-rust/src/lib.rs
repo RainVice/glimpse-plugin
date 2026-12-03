@@ -13,8 +13,11 @@ pub extern "C" fn glimpse_handle(ptr: *const u8, len: usize) -> u64 {
     // SAFETY: Host allocates request payload via `glimpse_alloc`.
     let input = unsafe { std::slice::from_raw_parts(ptr, len) };
     let resp = match serde_json::from_slice::<PluginRequest>(input) {
-        Ok(PluginRequest::Inspect { path, .. }) => PluginResponse::Properties {
-            items: vec![PropertyItem::new("WASM Inspector", path)],
+        Ok(PluginRequest::InspectProperties { path }) => PluginResponse::Properties {
+            properties: vec![PropertyItem::new(
+                "WASM Inspector",
+                path.display().to_string(),
+            )],
         },
         Ok(_) => PluginResponse::Error {
             message: "unsupported request".into(),

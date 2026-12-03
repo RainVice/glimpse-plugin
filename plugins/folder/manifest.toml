@@ -8,7 +8,6 @@ priority = 10
 runtime = "native"
 entry_windows = "glimpse_plugin_folder.dll"
 entry_macos = "libglimpse_plugin_folder.dylib"
-entry_linux = "libglimpse_plugin_folder.so"
 extensions = []
 mime_prefixes = []
 match_directories = true

@@ -8,7 +8,6 @@ priority = 80
 runtime = "native"
 entry_windows = "glimpse_plugin_design.dll"
 entry_macos = "libglimpse_plugin_design.dylib"
-entry_linux = "libglimpse_plugin_design.so"
 extensions = ["fig", "sketch", "xmind", "kra"]
 mime_prefixes = []
 match_directories = false

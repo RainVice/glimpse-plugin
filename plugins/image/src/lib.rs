@@ -1,38 +1,14 @@
 mod decoder;
 
 use decoder::{ImageDecoder, decode_rotated_image};
-use glimpse_core::{CancelToken, Decoder, FileProbe};
-use glimpse_plugin_sdk::{PluginRequest, PluginResponse, export_native_plugin};
+use glimpse_core::{CancelToken, FileProbe};
+use glimpse_plugin_sdk::{
+    PluginRequest, PluginResponse, dispatch_decoder_request, export_native_plugin,
+};
 
 fn handle(req: PluginRequest) -> PluginResponse {
     match req {
-        PluginRequest::RenderFormat { path, .. } => {
-            let probe = match FileProbe::from_path(&path) {
-                Ok(p) => p,
-                Err(err) => {
-                    return PluginResponse::Error {
-                        message: err.to_string(),
-                    };
-                }
-            };
-            let decoder = ImageDecoder;
-            if !decoder.can_handle(&probe) {
-                return PluginResponse::Error {
-                    message: "image plugin cannot handle target".to_string(),
-                };
-            }
-            match decoder.decode(&probe, &CancelToken::new()) {
-                Ok(doc) => PluginResponse::Document {
-                    document: Box::new(doc),
-                },
-                Err(err) => PluginResponse::Error {
-                    message: err.to_string(),
-                },
-            }
-        }
-        PluginRequest::RunAction {
-            action_id, path, ..
-        } => {
+        PluginRequest::RunAction { action_id, path } => {
             let quarters = match action_id.as_str() {
                 "rotate_90" => 1,
                 "rotate_180" => 2,
@@ -61,9 +37,7 @@ fn handle(req: PluginRequest) -> PluginResponse {
                 },
             }
         }
-        _ => PluginResponse::Error {
-            message: "unsupported plugin request".to_string(),
-        },
+        other => dispatch_decoder_request(&ImageDecoder, other),
     }
 }
 

@@ -8,7 +8,6 @@ priority = 52
 runtime = "native"
 entry_windows = "glimpse_plugin_table.dll"
 entry_macos = "libglimpse_plugin_table.dylib"
-entry_linux = "libglimpse_plugin_table.so"
 extensions = ["csv", "tsv", "xlsx", "xls", "xlsm", "xlsb", "ods"]
 mime_prefixes = []
 match_directories = false

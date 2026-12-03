@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::{BufReader, Cursor, Read},
+    io::{BufReader, Cursor, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -10,7 +10,7 @@ use bzip2_rs::DecoderReader as Bz2Decoder;
 use flate2::read::GzDecoder;
 use glimpse_core::{
     ArchiveEntry, CancelToken, Decoder, FileProbe, PreviewBody, PreviewDocument, PropertyItem,
-    format_bytes,
+    configure_no_window, format_bytes,
 };
 use ruzstd::decoding::StreamingDecoder as ZstdDecoder;
 use sevenz_rust2::{ArchiveReader as SevenZReader, Password};
@@ -18,6 +18,8 @@ use sevenz_rust2::{ArchiveReader as SevenZReader, Password};
 const MAX_ARCHIVE_ENTRIES: usize = 500;
 const MAX_NESTED_PREVIEW_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_STREAM_SCAN_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_RAR_HEADER_BYTES: usize = 64 * 1024;
+const MAX_RAR_BLOCKS: usize = 200_000;
 
 pub struct ArchiveDecoder;
 
@@ -326,17 +328,33 @@ fn read_tar<R: Read>(
     ))
 }
 
-/// Pure-Rust RAR4 & RAR5 header scanner reading file/directory entries directly
-/// without requiring proprietary C++ UnRAR libraries.
+/// Pure-Rust streaming RAR4 & RAR5 header scanner reading file/directory entries directly
+/// via `Seek` without loading compressed payloads into RAM or requiring proprietary UnRAR.
 fn read_rar(probe: &FileProbe, cancel: &CancelToken) -> Result<ArchiveScanResult> {
-    let data = std::fs::read(&probe.path)?;
-    if data.starts_with(b"Rar!\x1A\x07\x01\x00") {
-        parse_rar5_entries(&data, cancel)
-    } else if data.starts_with(b"Rar!\x1A\x07\x00") {
-        parse_rar4_entries(&data, cancel)
+    let file = File::open(&probe.path)?;
+    let file_len = file.metadata()?.len();
+    let mut reader = BufReader::with_capacity(16 * 1024, file);
+    let mut sig = [0u8; 8];
+    let n = read_up_to(&mut reader, &mut sig)?;
+    if n >= 8 && sig == *b"Rar!\x1A\x07\x01\x00" {
+        parse_rar5_entries(&mut reader, file_len, cancel)
+    } else if n >= 7 && &sig[..7] == b"Rar!\x1A\x07\x00" {
+        parse_rar4_entries(&mut reader, file_len, cancel)
     } else {
         bail!("invalid RAR signature");
     }
+}
+
+fn read_up_to<R: Read>(reader: &mut R, buf: &mut [u8]) -> Result<usize> {
+    let mut total = 0usize;
+    while total < buf.len() {
+        let n = reader.read(&mut buf[total..])?;
+        if n == 0 {
+            break;
+        }
+        total += n;
+    }
+    Ok(total)
 }
 
 fn read_vint(data: &[u8], pos: &mut usize) -> Option<u64> {
@@ -354,63 +372,101 @@ fn read_vint(data: &[u8], pos: &mut usize) -> Option<u64> {
     None
 }
 
-fn parse_rar5_entries(data: &[u8], cancel: &CancelToken) -> Result<ArchiveScanResult> {
-    let mut pos = 8usize;
+fn read_vint_stream<R: Read>(reader: &mut R) -> Option<(u64, u64)> {
+    let mut val = 0u64;
+    let mut shift = 0u32;
+    let mut byte = [0u8; 1];
+    for count in 1..=10u64 {
+        if reader.read_exact(&mut byte).is_err() {
+            return None;
+        }
+        let b = byte[0];
+        val |= ((b & 0x7F) as u64) << shift;
+        if (b & 0x80) == 0 {
+            return Some((val, count));
+        }
+        shift += 7;
+    }
+    None
+}
+
+fn parse_rar5_entries<R: Read + Seek>(
+    reader: &mut R,
+    file_len: u64,
+    cancel: &CancelToken,
+) -> Result<ArchiveScanResult> {
+    let mut pos = 8u64;
     let mut entries = Vec::new();
     let mut total_entries = 0usize;
     let mut total_uncompressed = 0u64;
     let mut total_compressed = 0u64;
+    let mut hdr_buf = Vec::new();
+    let mut blocks_seen = 0usize;
 
-    while pos + 7 <= data.len() {
+    while pos + 7 <= file_len && blocks_seen < MAX_RAR_BLOCKS {
+        blocks_seen += 1;
         if cancel.is_cancelled() {
             bail!("rar5 scan cancelled");
         }
-        pos += 4; // header CRC32
-        let Some(hdr_size) = read_vint(data, &mut pos) else {
+        reader.seek(SeekFrom::Start(pos))?;
+
+        let mut crc = [0u8; 4];
+        if reader.read_exact(&mut crc).is_err() {
+            break;
+        }
+        let Some((hdr_size, vint_len)) = read_vint_stream(reader) else {
             break;
         };
-        let hdr_start = pos;
-        let Some(hdr_end) = hdr_start.checked_add(hdr_size as usize) else {
+        let hdr_start = pos.saturating_add(4).saturating_add(vint_len);
+        let Some(hdr_end) = hdr_start.checked_add(hdr_size) else {
             break;
         };
-        if hdr_end > data.len() {
+        if hdr_size == 0 || hdr_end > file_len || hdr_size > MAX_RAR_HEADER_BYTES as u64 {
             break;
         }
 
-        let Some(hdr_type) = read_vint(data, &mut pos) else {
+        hdr_buf.resize(hdr_size as usize, 0);
+        if reader.read_exact(&mut hdr_buf).is_err() {
+            break;
+        }
+
+        let mut hpos = 0usize;
+        let Some(hdr_type) = read_vint(&hdr_buf, &mut hpos) else {
             break;
         };
-        let Some(hdr_flags) = read_vint(data, &mut pos) else {
+        let Some(hdr_flags) = read_vint(&hdr_buf, &mut hpos) else {
             break;
         };
         let _extra_size = if (hdr_flags & 0x01) != 0 {
-            read_vint(data, &mut pos).unwrap_or(0)
+            read_vint(&hdr_buf, &mut hpos).unwrap_or(0)
         } else {
             0
         };
         let data_size = if (hdr_flags & 0x02) != 0 {
-            read_vint(data, &mut pos).unwrap_or(0)
+            read_vint(&hdr_buf, &mut hpos).unwrap_or(0)
         } else {
             0
         };
 
         // Header type 2 = File header
         if hdr_type == 2 {
-            let file_flags = read_vint(data, &mut pos).unwrap_or(0);
-            let unp_size = read_vint(data, &mut pos).unwrap_or(0);
-            let _attrs = read_vint(data, &mut pos);
+            let file_flags = read_vint(&hdr_buf, &mut hpos).unwrap_or(0);
+            let unp_size = read_vint(&hdr_buf, &mut hpos).unwrap_or(0);
+            let _attrs = read_vint(&hdr_buf, &mut hpos);
             if (file_flags & 0x02) != 0 {
-                pos = pos.saturating_add(4); // mtime
+                hpos = hpos.saturating_add(4); // mtime
             }
             if (file_flags & 0x04) != 0 {
-                pos = pos.saturating_add(4); // data CRC32
+                hpos = hpos.saturating_add(4); // data CRC32
             }
-            let _comp_info = read_vint(data, &mut pos);
-            let _host_os = read_vint(data, &mut pos);
-            if let Some(name_len) = read_vint(data, &mut pos) {
+            let _comp_info = read_vint(&hdr_buf, &mut hpos);
+            let _host_os = read_vint(&hdr_buf, &mut hpos);
+            if let Some(name_len) = read_vint(&hdr_buf, &mut hpos) {
                 let name_len = name_len as usize;
-                if pos + name_len <= hdr_end {
-                    let name = String::from_utf8_lossy(&data[pos..pos + name_len]).into_owned();
+                if let Some(name_end) = hpos.checked_add(name_len)
+                    && name_end <= hdr_buf.len()
+                {
+                    let name = String::from_utf8_lossy(&hdr_buf[hpos..name_end]).into_owned();
                     let is_dir = (file_flags & 0x01) != 0;
                     total_entries += 1;
                     total_uncompressed = total_uncompressed.saturating_add(unp_size);
@@ -430,7 +486,13 @@ fn parse_rar5_entries(data: &[u8], cancel: &CancelToken) -> Result<ArchiveScanRe
             break;
         }
 
-        pos = hdr_end.saturating_add(data_size as usize);
+        let Some(next_pos) = hdr_end.checked_add(data_size) else {
+            break;
+        };
+        if next_pos <= pos {
+            break;
+        }
+        pos = next_pos;
     }
 
     sort_archive_entries(&mut entries);
@@ -444,28 +506,46 @@ fn parse_rar5_entries(data: &[u8], cancel: &CancelToken) -> Result<ArchiveScanRe
     ))
 }
 
-fn parse_rar4_entries(data: &[u8], cancel: &CancelToken) -> Result<ArchiveScanResult> {
-    let mut pos = 7usize;
+fn parse_rar4_entries<R: Read + Seek>(
+    reader: &mut R,
+    file_len: u64,
+    cancel: &CancelToken,
+) -> Result<ArchiveScanResult> {
+    let mut pos = 7u64;
     let mut entries = Vec::new();
     let mut total_entries = 0usize;
     let mut total_uncompressed = 0u64;
     let mut total_compressed = 0u64;
+    let mut hdr_buf = Vec::new();
+    let mut blocks_seen = 0usize;
 
-    while pos + 7 <= data.len() {
+    while pos + 7 <= file_len && blocks_seen < MAX_RAR_BLOCKS {
+        blocks_seen += 1;
         if cancel.is_cancelled() {
             bail!("rar4 scan cancelled");
         }
-        let head_type = data[pos + 2];
-        let head_flags = u16::from_le_bytes([data[pos + 3], data[pos + 4]]);
-        let head_size = u16::from_le_bytes([data[pos + 5], data[pos + 6]]) as usize;
-        if head_size < 7 || pos + head_size > data.len() {
+        reader.seek(SeekFrom::Start(pos))?;
+
+        let mut base = [0u8; 7];
+        if reader.read_exact(&mut base).is_err() {
+            break;
+        }
+        let head_type = base[2];
+        let head_flags = u16::from_le_bytes([base[3], base[4]]);
+        let head_size = u16::from_le_bytes([base[5], base[6]]) as usize;
+        if head_size < 7 || pos.saturating_add(head_size as u64) > file_len {
             break;
         }
 
-        let add_size = if head_type == 0x74 || (head_flags & 0x8000) != 0 {
-            if pos + 11 <= data.len() {
-                u32::from_le_bytes([data[pos + 7], data[pos + 8], data[pos + 9], data[pos + 10]])
-                    as u64
+        hdr_buf.resize(head_size, 0);
+        hdr_buf[..7].copy_from_slice(&base);
+        if head_size > 7 && reader.read_exact(&mut hdr_buf[7..]).is_err() {
+            break;
+        }
+
+        let mut add_size = if head_type == 0x74 || (head_flags & 0x8000) != 0 {
+            if head_size >= 11 {
+                u32::from_le_bytes([hdr_buf[7], hdr_buf[8], hdr_buf[9], hdr_buf[10]]) as u64
             } else {
                 0
             }
@@ -474,20 +554,28 @@ fn parse_rar4_entries(data: &[u8], cancel: &CancelToken) -> Result<ArchiveScanRe
         };
 
         // 0x74 = File header
-        if head_type == 0x74 && pos + 32 <= data.len() {
-            let unp_size = u32::from_le_bytes([
-                data[pos + 11],
-                data[pos + 12],
-                data[pos + 13],
-                data[pos + 14],
-            ]) as u64;
-            let name_size = u16::from_le_bytes([data[pos + 26], data[pos + 27]]) as usize;
-            let mut name_off = pos + 32;
+        if head_type == 0x74 && head_size >= 32 {
+            let mut unp_size =
+                u32::from_le_bytes([hdr_buf[11], hdr_buf[12], hdr_buf[13], hdr_buf[14]]) as u64;
+            let name_size = u16::from_le_bytes([hdr_buf[26], hdr_buf[27]]) as usize;
+            let mut name_off = 32usize;
             if (head_flags & 0x0100) != 0 {
+                if head_size >= 40 {
+                    let high_pack =
+                        u32::from_le_bytes([hdr_buf[32], hdr_buf[33], hdr_buf[34], hdr_buf[35]])
+                            as u64;
+                    let high_unp =
+                        u32::from_le_bytes([hdr_buf[36], hdr_buf[37], hdr_buf[38], hdr_buf[39]])
+                            as u64;
+                    add_size |= high_pack << 32;
+                    unp_size |= high_unp << 32;
+                }
                 name_off += 8; // 64-bit sizes
             }
-            if name_off + name_size <= pos + head_size {
-                let raw_name = &data[name_off..name_off + name_size];
+            if let Some(name_end) = name_off.checked_add(name_size)
+                && name_end <= head_size
+            {
+                let raw_name = &hdr_buf[name_off..name_end];
                 let name = String::from_utf8_lossy(raw_name)
                     .split('\0')
                     .next()
@@ -512,9 +600,16 @@ fn parse_rar4_entries(data: &[u8], cancel: &CancelToken) -> Result<ArchiveScanRe
             break;
         }
 
-        pos = pos
-            .saturating_add(head_size)
-            .saturating_add(add_size as usize);
+        let Some(next_pos) = pos
+            .checked_add(head_size as u64)
+            .and_then(|p| p.checked_add(add_size))
+        else {
+            break;
+        };
+        if next_pos <= pos {
+            break;
+        }
+        pos = next_pos;
     }
 
     sort_archive_entries(&mut entries);
@@ -691,11 +786,7 @@ fn extract_rar_via_system_tool(archive_path: &Path, entry_path: &str, dest: &Pat
     for (bin, args) in candidates {
         let mut cmd = Command::new(bin);
         cmd.args(args).arg(archive_path).arg(entry_path);
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
+        configure_no_window(&mut cmd);
         if let Ok(output) = cmd.output()
             && output.status.success()
             && !output.stdout.is_empty()
@@ -803,5 +894,116 @@ mod tests {
         );
         let _ = std::fs::remove_file(&extracted);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn push_vint(out: &mut Vec<u8>, mut val: u64) {
+        loop {
+            let mut byte = (val & 0x7F) as u8;
+            val >>= 7;
+            if val != 0 {
+                byte |= 0x80;
+            }
+            out.push(byte);
+            if val == 0 {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn streams_rar5_entries_by_seeking_over_payload() {
+        let mut buf = b"Rar!\x1A\x07\x01\x00".to_vec();
+
+        // File header 1 with 128 KiB compressed payload that must be skipped via Seek.
+        let payload_len = 128 * 1024u64;
+        let mut hdr1 = Vec::new();
+        push_vint(&mut hdr1, 2); // type = file
+        push_vint(&mut hdr1, 0x02); // flags = has data area
+        push_vint(&mut hdr1, payload_len); // data_size
+        push_vint(&mut hdr1, 0); // file_flags = regular file
+        push_vint(&mut hdr1, 256 * 1024); // unpacked size
+        push_vint(&mut hdr1, 0); // attrs
+        push_vint(&mut hdr1, 0); // comp_info
+        push_vint(&mut hdr1, 0); // host_os
+        push_vint(&mut hdr1, 10); // name_len
+        hdr1.extend_from_slice(b"a/huge.bin");
+
+        buf.extend_from_slice(&[0u8; 4]); // CRC32
+        push_vint(&mut buf, hdr1.len() as u64);
+        buf.extend_from_slice(&hdr1);
+        buf.resize(buf.len() + payload_len as usize, 0xAB);
+
+        // File header 2 after the skipped payload.
+        let mut hdr2 = Vec::new();
+        push_vint(&mut hdr2, 2);
+        push_vint(&mut hdr2, 0); // no data area
+        push_vint(&mut hdr2, 0x01); // directory flag
+        push_vint(&mut hdr2, 0);
+        push_vint(&mut hdr2, 0);
+        push_vint(&mut hdr2, 0);
+        push_vint(&mut hdr2, 0);
+        push_vint(&mut hdr2, 4);
+        hdr2.extend_from_slice(b"docs");
+
+        buf.extend_from_slice(&[0u8; 4]);
+        push_vint(&mut buf, hdr2.len() as u64);
+        buf.extend_from_slice(&hdr2);
+
+        // End of archive header (type 5)
+        buf.extend_from_slice(&[0u8; 4]);
+        push_vint(&mut buf, 2);
+        buf.extend_from_slice(&[5, 0]);
+
+        let file_len = buf.len() as u64;
+        let mut cursor = Cursor::new(buf);
+        let (fmt, entries, total, unp, comp, truncated) =
+            parse_rar5_entries(&mut cursor, file_len, &CancelToken::new()).unwrap();
+        assert_eq!(fmt, "RAR5");
+        assert_eq!(total, 2);
+        assert_eq!(unp, 256 * 1024);
+        assert_eq!(comp, payload_len);
+        assert!(!truncated);
+        assert_eq!(entries[0].path, "docs");
+        assert!(entries[0].is_dir);
+        assert_eq!(entries[1].path, "a/huge.bin");
+        assert!(!entries[1].is_dir);
+    }
+
+    #[test]
+    fn streams_rar4_entries_by_seeking_over_payload() {
+        let mut buf = b"Rar!\x1A\x07\x00".to_vec();
+
+        let name = b"nested\\hello.txt";
+        let head_size = (32 + name.len()) as u16;
+        let packed_len = 64 * 1024u32;
+        let unpacked_len = 128 * 1024u32;
+
+        let mut hdr = vec![0u8; head_size as usize];
+        hdr[2] = 0x74; // FILE_HEAD
+        hdr[3..5].copy_from_slice(&0x8000u16.to_le_bytes()); // LONG_BLOCK
+        hdr[5..7].copy_from_slice(&head_size.to_le_bytes());
+        hdr[7..11].copy_from_slice(&packed_len.to_le_bytes());
+        hdr[11..15].copy_from_slice(&unpacked_len.to_le_bytes());
+        hdr[26..28].copy_from_slice(&(name.len() as u16).to_le_bytes());
+        hdr[32..].copy_from_slice(name);
+        buf.extend_from_slice(&hdr);
+        buf.resize(buf.len() + packed_len as usize, 0x55);
+
+        // End of archive header (0x7B)
+        let mut end = [0u8; 7];
+        end[2] = 0x7B;
+        end[5..7].copy_from_slice(&7u16.to_le_bytes());
+        buf.extend_from_slice(&end);
+
+        let file_len = buf.len() as u64;
+        let mut cursor = Cursor::new(buf);
+        let (fmt, entries, total, unp, comp, truncated) =
+            parse_rar4_entries(&mut cursor, file_len, &CancelToken::new()).unwrap();
+        assert_eq!(fmt, "RAR");
+        assert_eq!(total, 1);
+        assert_eq!(unp, unpacked_len as u64);
+        assert_eq!(comp, packed_len as u64);
+        assert!(!truncated);
+        assert_eq!(entries[0].path, "nested/hello.txt");
     }
 }

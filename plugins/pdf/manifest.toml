@@ -8,7 +8,6 @@ priority = 88
 runtime = "native"
 entry_windows = "glimpse_plugin_pdf.dll"
 entry_macos = "libglimpse_plugin_pdf.dylib"
-entry_linux = "libglimpse_plugin_pdf.so"
 extensions = ["pdf"]
 mime_prefixes = ["application/pdf"]
 match_directories = false

@@ -644,7 +644,7 @@ dependencies = [
 [[package]]
 name = "glimpse-core"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/RainVice/glimpse?rev=44c29290b283a60dd24cfc288390f3af0dbf4de5#44c29290b283a60dd24cfc288390f3af0dbf4de5"
+source = "git+https://github.com/RainVice/glimpse?rev=c54f22bb43c01d6d2426058604cdb20b62c42b09#c54f22bb43c01d6d2426058604cdb20b62c42b09"
 dependencies = [
  "anyhow",
  "infer",
@@ -656,7 +656,7 @@ dependencies = [
 [[package]]
 name = "glimpse-highlight"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/RainVice/glimpse?rev=44c29290b283a60dd24cfc288390f3af0dbf4de5#44c29290b283a60dd24cfc288390f3af0dbf4de5"
+source = "git+https://github.com/RainVice/glimpse?rev=c54f22bb43c01d6d2426058604cdb20b62c42b09#c54f22bb43c01d6d2426058604cdb20b62c42b09"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -666,7 +666,7 @@ dependencies = [
 [[package]]
 name = "glimpse-plugin"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/RainVice/glimpse?rev=44c29290b283a60dd24cfc288390f3af0dbf4de5#44c29290b283a60dd24cfc288390f3af0dbf4de5"
+source = "git+https://github.com/RainVice/glimpse?rev=c54f22bb43c01d6d2426058604cdb20b62c42b09#c54f22bb43c01d6d2426058604cdb20b62c42b09"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -778,7 +778,7 @@ dependencies = [
 [[package]]
 name = "glimpse-plugin-sdk"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/RainVice/glimpse?rev=44c29290b283a60dd24cfc288390f3af0dbf4de5#44c29290b283a60dd24cfc288390f3af0dbf4de5"
+source = "git+https://github.com/RainVice/glimpse?rev=c54f22bb43c01d6d2426058604cdb20b62c42b09#c54f22bb43c01d6d2426058604cdb20b62c42b09"
 dependencies = [
  "glimpse-core",
  "serde",

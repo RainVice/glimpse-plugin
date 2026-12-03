@@ -1,16 +1,27 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs::File, io::Read, path::Path};
 
 use anyhow::{Result, bail};
 use glimpse_core::{
     CancelToken, Decoder, FileProbe, InlineSpan, MarkdownBlock, PreviewAction, PreviewBody,
-    PreviewDocument, PropertyItem, format_bytes,
+    PreviewDocument, PropertyItem, extract_html_attr, format_bytes, resolve_local_asset_path,
 };
 
 const MAX_HTML_BYTES: usize = 512 * 1024;
+const MAX_LNK_BYTES: usize = 256 * 1024;
+const MAX_URL_BYTES: usize = 64 * 1024;
 const MAX_BLOCKS: usize = 400;
+
+fn read_file_bounded(path: &Path, max_bytes: usize) -> Result<(Vec<u8>, bool)> {
+    let file = File::open(path)?;
+    let mut buf = Vec::new();
+    file.take((max_bytes as u64).saturating_add(1))
+        .read_to_end(&mut buf)?;
+    let truncated = buf.len() > max_bytes;
+    if truncated {
+        buf.truncate(max_bytes);
+    }
+    Ok((buf, truncated))
+}
 
 /// Pure-Rust HTML / MHTML / `.url` / `.lnk` (Windows Shell Link) decoder.
 ///
@@ -55,7 +66,7 @@ impl Decoder for HtmlDecoder {
 }
 
 fn decode_lnk_shortcut(probe: &FileProbe) -> Result<PreviewDocument> {
-    let bytes = fs::read(&probe.path)?;
+    let (bytes, _) = read_file_bounded(&probe.path, MAX_LNK_BYTES)?;
     let target = parse_lnk_target(&bytes, probe.path.parent());
 
     if let Some(target_path) = target {
@@ -260,7 +271,8 @@ fn skip_counted_string(data: &[u8], pos: usize, is_unicode: bool) -> Option<usiz
 }
 
 fn decode_url_shortcut(probe: &FileProbe) -> Result<PreviewDocument> {
-    let raw = fs::read_to_string(&probe.path)?;
+    let (raw_bytes, _) = read_file_bounded(&probe.path, MAX_URL_BYTES)?;
+    let raw = String::from_utf8_lossy(&raw_bytes).into_owned();
     let url = raw
         .lines()
         .find_map(|line| {
@@ -316,10 +328,8 @@ fn decode_url_shortcut(probe: &FileProbe) -> Result<PreviewDocument> {
 }
 
 fn decode_mhtml(probe: &FileProbe, cancel: &CancelToken) -> Result<PreviewDocument> {
-    let raw_bytes = fs::read(&probe.path)?;
-    let truncated = raw_bytes.len() > MAX_HTML_BYTES;
-    let slice = &raw_bytes[..raw_bytes.len().min(MAX_HTML_BYTES)];
-    let raw_mhtml = String::from_utf8_lossy(slice).into_owned();
+    let (raw_bytes, truncated) = read_file_bounded(&probe.path, MAX_HTML_BYTES)?;
+    let raw_mhtml = String::from_utf8_lossy(&raw_bytes).into_owned();
     let html = extract_html_from_mhtml(&raw_mhtml);
     build_html_doc(probe, &html, "MHTML", truncated, cancel)
 }
@@ -366,10 +376,8 @@ fn decode_quoted_printable(input: &str) -> String {
 }
 
 fn decode_html_file(probe: &FileProbe, cancel: &CancelToken) -> Result<PreviewDocument> {
-    let raw_bytes = fs::read(&probe.path)?;
-    let truncated = raw_bytes.len() > MAX_HTML_BYTES;
-    let slice = &raw_bytes[..raw_bytes.len().min(MAX_HTML_BYTES)];
-    let raw_html = String::from_utf8_lossy(slice).into_owned();
+    let (raw_bytes, truncated) = read_file_bounded(&probe.path, MAX_HTML_BYTES)?;
+    let raw_html = String::from_utf8_lossy(&raw_bytes).into_owned();
     build_html_doc(probe, &raw_html, "HTML", truncated, cancel)
 }
 
@@ -677,7 +685,7 @@ fn parse_html_to_blocks(
                     if let Some(src) = extract_attr(attrs, "src") {
                         flush_paragraph(&mut blocks, &mut text_buf, &mut spans);
                         let alt = extract_attr(attrs, "alt").unwrap_or_default();
-                        let resolved_path = resolve_local_image(&src, base_dir);
+                        let resolved_path = resolve_local_asset_path(&src, base_dir);
                         blocks.push(MarkdownBlock::Image {
                             alt,
                             src,
@@ -774,43 +782,8 @@ fn parse_html_to_blocks(
     Ok((page_title, blocks))
 }
 
-fn resolve_local_image(src: &str, base_dir: Option<&Path>) -> Option<String> {
-    let trimmed = src.trim();
-    if trimmed.is_empty()
-        || trimmed.starts_with("http://")
-        || trimmed.starts_with("https://")
-        || trimmed.starts_with("data:")
-    {
-        return None;
-    }
-    let clean = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
-    let candidate = if Path::new(clean).is_absolute() {
-        PathBuf::from(clean)
-    } else {
-        base_dir?.join(clean)
-    };
-    if candidate.is_file() {
-        Some(candidate.to_string_lossy().into_owned())
-    } else {
-        None
-    }
-}
-
 fn extract_attr(attrs: &str, name: &str) -> Option<String> {
-    let lower = attrs.to_ascii_lowercase();
-    let needle = format!("{name}=");
-    let pos = lower.find(&needle)?;
-    let rest = attrs[pos + needle.len()..].trim_start();
-    let quote = rest.chars().next()?;
-    if quote == '"' || quote == '\'' {
-        let end = rest[1..].find(quote)?;
-        Some(decode_html_entities(&rest[1..1 + end]))
-    } else {
-        let end = rest
-            .find(|c: char| c.is_whitespace() || c == '>')
-            .unwrap_or(rest.len());
-        Some(decode_html_entities(&rest[..end]))
-    }
+    extract_html_attr(attrs, name).map(|v| decode_html_entities(&v))
 }
 
 fn decode_html_entities(s: &str) -> String {
@@ -851,6 +824,7 @@ fn collapse_inline_ws(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn parses_html_headings_links_lists_and_tables() {
@@ -898,6 +872,33 @@ mod tests {
                     link_url.as_deref(),
                     Some("https://github.com/RainVice/glimpse")
                 );
+            }
+            other => panic!("expected Html body, got {other:?}"),
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bounds_oversized_html_reads() {
+        let dir = std::env::temp_dir().join(format!("glimpse-html-cap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("huge.html");
+        let mut content = String::from("<html><body><h1>Big</h1><p>");
+        content.push_str(&"a".repeat(MAX_HTML_BYTES + 8192));
+        content.push_str("</p></body></html>");
+        fs::write(&path, content).unwrap();
+
+        let probe = FileProbe::from_path(&path).unwrap();
+        let doc = HtmlDecoder.decode(&probe, &CancelToken::new()).unwrap();
+        match doc.body {
+            PreviewBody::Html {
+                raw_html,
+                truncated,
+                ..
+            } => {
+                assert!(truncated);
+                assert_eq!(raw_html.len(), MAX_HTML_BYTES);
             }
             other => panic!("expected Html body, got {other:?}"),
         }

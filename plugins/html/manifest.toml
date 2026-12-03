@@ -8,7 +8,6 @@ priority = 58
 runtime = "native"
 entry_windows = "glimpse_plugin_html.dll"
 entry_macos = "libglimpse_plugin_html.dylib"
-entry_linux = "libglimpse_plugin_html.so"
 extensions = ["html", "htm", "xhtml", "mhtml", "mht", "url", "lnk"]
 mime_prefixes = ["text/html"]
 match_directories = false

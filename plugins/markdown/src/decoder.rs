@@ -1,13 +1,10 @@
-use std::{
-    fs::File,
-    io::Read,
-    path::{Path, PathBuf},
-};
+use std::{fs::File, io::Read, path::Path};
 
 use anyhow::{Result, bail};
 use glimpse_core::{
     CancelToken, Decoder, FileProbe, InlineSpan, MarkdownBlock, PreviewAction, PreviewBody,
-    PreviewDocument, PropertyItem, format_bytes,
+    PreviewDocument, PropertyItem, extract_html_attr, format_bytes, looks_like_mermaid,
+    resolve_local_asset_path,
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
@@ -106,28 +103,6 @@ fn has_non_empty_spans(spans: &[InlineSpan]) -> bool {
     spans.iter().any(|s| !s.text().trim().is_empty())
 }
 
-fn resolve_local_image(src: &str, base_dir: Option<&Path>) -> Option<String> {
-    let trimmed = src.trim();
-    if trimmed.is_empty()
-        || trimmed.starts_with("http://")
-        || trimmed.starts_with("https://")
-        || trimmed.starts_with("data:")
-    {
-        return None;
-    }
-    let clean = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
-    let candidate = if Path::new(clean).is_absolute() {
-        PathBuf::from(clean)
-    } else {
-        base_dir?.join(clean)
-    };
-    if candidate.is_file() {
-        Some(candidate.to_string_lossy().into_owned())
-    } else {
-        None
-    }
-}
-
 /// Extracts all HTML `<img ... src="..." alt="..." ...>` tags from raw HTML fragments
 /// embedded in Markdown (widely used in GitHub READMEs).
 fn extract_html_images(html: &str, base_dir: Option<&Path>) -> Vec<MarkdownBlock> {
@@ -154,7 +129,7 @@ fn extract_html_images(html: &str, base_dir: Option<&Path>) -> Vec<MarkdownBlock
 
         if let Some(src) = extract_html_attr(attrs, "src") {
             let alt = extract_html_attr(attrs, "alt").unwrap_or_default();
-            let resolved_path = resolve_local_image(&src, base_dir);
+            let resolved_path = resolve_local_asset_path(&src, base_dir);
             out.push(MarkdownBlock::Image {
                 alt,
                 src,
@@ -163,28 +138,6 @@ fn extract_html_images(html: &str, base_dir: Option<&Path>) -> Vec<MarkdownBlock
         }
     }
     out
-}
-
-fn extract_html_attr(attrs: &str, name: &str) -> Option<String> {
-    let lower = attrs.to_ascii_lowercase();
-    let needle = format!("{name}=");
-    let pos = lower.find(&needle)?;
-    let rest = attrs[pos + needle.len()..].trim_start();
-    let quote = rest.chars().next()?;
-    if quote == '"' || quote == '\'' {
-        let end = rest[1..].find(quote)?;
-        Some(
-            rest[1..1 + end]
-                .replace("&amp;", "&")
-                .replace("&quot;", "\"")
-                .replace("&#39;", "'"),
-        )
-    } else {
-        let end = rest
-            .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
-            .unwrap_or(rest.len());
-        Some(rest[..end].replace("&amp;", "&"))
-    }
 }
 
 fn parse_markdown_blocks(
@@ -437,7 +390,7 @@ fn parse_markdown_blocks(
                 TagEnd::Link => active_link = None,
                 TagEnd::Image => {
                     if let Some((src, alt)) = active_image.take() {
-                        let resolved_path = resolve_local_image(&src, base_dir);
+                        let resolved_path = resolve_local_asset_path(&src, base_dir);
                         blocks.push(MarkdownBlock::Image {
                             alt,
                             src,
@@ -534,43 +487,6 @@ fn parse_markdown_blocks(
     }
 
     Ok(blocks)
-}
-
-fn looks_like_mermaid(source: &str) -> bool {
-    let Some(first_non_comment) = source
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty() && !l.starts_with("%%"))
-    else {
-        return false;
-    };
-    let head = first_non_comment
-        .trim_start_matches('\u{FEFF}')
-        .to_ascii_lowercase();
-    [
-        "flowchart ",
-        "graph ",
-        "sequencediagram",
-        "classdiagram",
-        "statediagram",
-        "erdiagram",
-        "gantt",
-        "pie",
-        "mindmap",
-        "gitgraph",
-        "timeline",
-        "journey",
-        "quadrantchart",
-        "xychart",
-        "sankey-beta",
-        "kanban",
-        "c4context",
-        "c4container",
-        "architecture-beta",
-        "block-beta",
-    ]
-    .iter()
-    .any(|p| head.starts_with(p))
 }
 
 fn render_mermaid_safe(source: &str) -> (Option<String>, Option<String>) {

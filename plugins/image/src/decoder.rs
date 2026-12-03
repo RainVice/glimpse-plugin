@@ -3,7 +3,7 @@ use std::{fs, io::Cursor};
 use anyhow::{Result, bail};
 use glimpse_core::{
     CancelToken, Decoder, FileProbe, ImageFormatKind, PreviewAction, PreviewBody, PreviewDocument,
-    PropertyItem, format_bytes,
+    PropertyItem, format_bytes, parse_svg_dimensions,
 };
 
 /// Upper bound for loading an image payload into memory for preview (64 MiB).
@@ -389,31 +389,6 @@ fn apply_exif_orientation(img: image::DynamicImage, orientation: u16) -> image::
         8 => img.rotate270(),
         _ => img,
     }
-}
-
-/// Lightweight SVG viewBox / width / height extractor without pulling in a full XML DOM.
-fn parse_svg_dimensions(bytes: &[u8]) -> (Option<u32>, Option<u32>) {
-    let head_len = bytes.len().min(4096);
-    let Ok(head) = std::str::from_utf8(&bytes[..head_len]) else {
-        return (None, None);
-    };
-    if let Some(vb_pos) = head.find("viewBox=") {
-        let rest = &head[vb_pos + 8..];
-        let quote = rest.chars().next();
-        if let Some(q @ ('"' | '\'')) = quote
-            && let Some(end) = rest[1..].find(q)
-        {
-            let parts: Vec<f32> = rest[1..1 + end]
-                .split(|c: char| c.is_ascii_whitespace() || c == ',')
-                .filter(|s| !s.is_empty())
-                .filter_map(|s| s.parse::<f32>().ok())
-                .collect();
-            if parts.len() == 4 && parts[2] > 0.0 && parts[3] > 0.0 {
-                return (Some(parts[2].round() as u32), Some(parts[3].round() as u32));
-            }
-        }
-    }
-    (None, None)
 }
 
 #[cfg(test)]

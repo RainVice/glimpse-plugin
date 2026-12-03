@@ -8,7 +8,6 @@ priority = 55
 runtime = "native"
 entry_windows = "glimpse_plugin_markdown.dll"
 entry_macos = "libglimpse_plugin_markdown.dylib"
-entry_linux = "libglimpse_plugin_markdown.so"
 extensions = ["md", "markdown", "mdown", "mkd", "mdx"]
 mime_prefixes = []
 match_directories = false

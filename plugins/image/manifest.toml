@@ -8,7 +8,6 @@ priority = 60
 runtime = "native"
 entry_windows = "glimpse_plugin_image.dll"
 entry_macos = "libglimpse_plugin_image.dylib"
-entry_linux = "libglimpse_plugin_image.so"
 extensions = ["png", "jpg", "jpeg", "jpe", "webp", "gif", "svg", "bmp", "tif", "tiff", "ico", "pbm", "pgm", "ppm", "pnm", "psd", "qoi", "tga", "hdr", "dds", "ff"]
 mime_prefixes = ["image/"]
 match_directories = false

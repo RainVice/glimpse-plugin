@@ -8,7 +8,6 @@ priority = 86
 runtime = "native"
 entry_windows = "glimpse_plugin_font.dll"
 entry_macos = "libglimpse_plugin_font.dylib"
-entry_linux = "libglimpse_plugin_font.so"
 extensions = ["ttf", "otf", "ttc", "otc"]
 mime_prefixes = ["font/"]
 match_directories = false
