@@ -218,7 +218,7 @@ impl InlineStyleState {
         }
     }
 
-    fn apply_inline_html_tag(&mut self, raw: &str, buf: &mut String, spans: &mut Vec<InlineSpan>) {
+    fn apply_inline_html_tag(&mut self, raw: &str, spans: &mut Vec<InlineSpan>) {
         let trimmed = raw.trim();
         if !trimmed.starts_with('<') || !trimmed.ends_with('>') || trimmed.len() < 3 {
             return;
@@ -238,7 +238,6 @@ impl InlineStyleState {
 
         match tag_name.as_str() {
             "br" => {
-                buf.push('\n');
                 push_inline_span(spans, InlineSpan::Plain { text: "\n".into() });
             }
             "b" | "strong" => {
@@ -306,25 +305,21 @@ fn parse_markdown_blocks(
     let mut in_table = false;
     let mut in_table_head = false;
     let mut table_alignments: Vec<TableAlignment> = Vec::new();
-    let mut table_headers: Vec<String> = Vec::new();
-    let mut table_header_spans: Vec<Vec<InlineSpan>> = Vec::new();
-    let mut table_rows: Vec<Vec<String>> = Vec::new();
-    let mut table_row_spans: Vec<Vec<Vec<InlineSpan>>> = Vec::new();
-    let mut current_row: Vec<String> = Vec::new();
-    let mut current_row_spans: Vec<Vec<InlineSpan>> = Vec::new();
+    let mut table_headers: Vec<Vec<InlineSpan>> = Vec::new();
+    let mut table_rows: Vec<Vec<Vec<InlineSpan>>> = Vec::new();
+    let mut current_row: Vec<Vec<InlineSpan>> = Vec::new();
 
     let mut inline = InlineStyleState::default();
     let mut active_image: Option<(String, String)> = None;
 
-    let mut buf = String::new();
+    let mut code_buf = String::new();
     let mut spans: Vec<InlineSpan> = Vec::new();
 
     let flush_pending_list_item = |blocks: &mut Vec<MarkdownBlock>,
                                    hit_limit: &mut bool,
                                    list_stack: &mut [Option<u64>],
                                    list_item_checked: &mut Option<bool>,
-                                   spans: &mut Vec<InlineSpan>,
-                                   buf: &mut String| {
+                                   spans: &mut Vec<InlineSpan>| {
         if has_non_empty_spans(spans) {
             let depth = list_stack.len().saturating_sub(1).min(u8::MAX as usize) as u8;
             let (ordered, index) = match list_stack.last_mut() {
@@ -347,7 +342,6 @@ fn parse_markdown_blocks(
                 hit_limit,
             );
         }
-        buf.clear();
         spans.clear();
     };
 
@@ -362,19 +356,16 @@ fn parse_markdown_blocks(
         match event {
             Event::Start(tag) => match tag {
                 Tag::Heading { level, .. } => {
-                    buf.clear();
                     spans.clear();
                     inline.reset();
                     heading_level = Some(heading_to_u8(level));
                 }
                 Tag::Paragraph => {
                     if list_item_depth == 0 && blockquote_depth == 0 {
-                        buf.clear();
                         spans.clear();
                         inline.reset();
                         in_paragraph = true;
                     } else if has_non_empty_spans(&spans) {
-                        buf.push('\n');
                         push_inline_span(&mut spans, InlineSpan::Plain { text: "\n".into() });
                     }
                 }
@@ -387,10 +378,8 @@ fn parse_markdown_blocks(
                                 &mut list_stack,
                                 &mut list_item_checked,
                                 &mut spans,
-                                &mut buf,
                             );
                         } else {
-                            buf.clear();
                             spans.clear();
                         }
                         inline.reset();
@@ -406,7 +395,6 @@ fn parse_markdown_blocks(
                             &mut list_stack,
                             &mut list_item_checked,
                             &mut spans,
-                            &mut buf,
                         );
                     } else if blockquote_depth > 0 && has_non_empty_spans(&spans) {
                         push_block(
@@ -417,7 +405,7 @@ fn parse_markdown_blocks(
                             &mut hit_block_limit,
                         );
                     }
-                    buf.clear();
+                    code_buf.clear();
                     spans.clear();
                     inline.reset();
                     let lang = match kind {
@@ -445,14 +433,12 @@ fn parse_markdown_blocks(
                             &mut list_stack,
                             &mut list_item_checked,
                             &mut spans,
-                            &mut buf,
                         );
                         inline.reset();
                     }
                     list_stack.push(start);
                 }
                 Tag::Item => {
-                    buf.clear();
                     spans.clear();
                     inline.reset();
                     list_item_depth += 1;
@@ -466,29 +452,22 @@ fn parse_markdown_blocks(
                             &mut list_stack,
                             &mut list_item_checked,
                             &mut spans,
-                            &mut buf,
                         );
                     }
                     in_table = true;
                     table_alignments = aligns.into_iter().map(map_table_alignment).collect();
                     table_headers.clear();
-                    table_header_spans.clear();
                     table_rows.clear();
-                    table_row_spans.clear();
                     current_row.clear();
-                    current_row_spans.clear();
                 }
                 Tag::TableHead => {
                     in_table_head = true;
                     current_row.clear();
-                    current_row_spans.clear();
                 }
                 Tag::TableRow => {
                     current_row.clear();
-                    current_row_spans.clear();
                 }
                 Tag::TableCell => {
-                    buf.clear();
                     spans.clear();
                     inline.reset();
                 }
@@ -506,20 +485,18 @@ fn parse_markdown_blocks(
             Event::End(tag_end) => match tag_end {
                 TagEnd::Heading(_) => {
                     if let Some(level) = heading_level.take() {
-                        let text = buf.trim().to_string();
-                        if !text.is_empty() {
+                        let heading_spans = trim_inline_spans(std::mem::take(&mut spans));
+                        if has_non_empty_spans(&heading_spans) {
                             push_block(
                                 &mut blocks,
                                 MarkdownBlock::Heading {
                                     level,
-                                    text,
-                                    spans: trim_inline_spans(std::mem::take(&mut spans)),
+                                    spans: heading_spans,
                                 },
                                 &mut hit_block_limit,
                             );
                         }
                     }
-                    buf.clear();
                     spans.clear();
                     inline.reset();
                 }
@@ -535,7 +512,6 @@ fn parse_markdown_blocks(
                                 &mut hit_block_limit,
                             );
                         }
-                        buf.clear();
                         spans.clear();
                         inline.reset();
                     }
@@ -552,14 +528,13 @@ fn parse_markdown_blocks(
                                 &mut hit_block_limit,
                             );
                         }
-                        buf.clear();
                         spans.clear();
                         inline.reset();
                     }
                 }
                 TagEnd::CodeBlock => {
                     if let Some(mut language) = in_code_block.take() {
-                        let code = buf.trim_end_matches('\n').to_string();
+                        let code = code_buf.trim_end_matches('\n').to_string();
                         let explicit_mermaid = language.as_deref().is_some_and(|l| {
                             l.eq_ignore_ascii_case("mermaid") || l.eq_ignore_ascii_case("mmd")
                         });
@@ -589,7 +564,7 @@ fn parse_markdown_blocks(
                             &mut hit_block_limit,
                         );
                     }
-                    buf.clear();
+                    code_buf.clear();
                     spans.clear();
                     inline.reset();
                 }
@@ -603,26 +578,21 @@ fn parse_markdown_blocks(
                         &mut list_stack,
                         &mut list_item_checked,
                         &mut spans,
-                        &mut buf,
                     );
                     list_item_depth = list_item_depth.saturating_sub(1);
                     inline.reset();
                 }
                 TagEnd::TableCell => {
-                    current_row.push(buf.trim().to_string());
-                    current_row_spans.push(trim_inline_spans(std::mem::take(&mut spans)));
-                    buf.clear();
+                    current_row.push(trim_inline_spans(std::mem::take(&mut spans)));
                     inline.reset();
                 }
                 TagEnd::TableHead => {
                     in_table_head = false;
                     table_headers = std::mem::take(&mut current_row);
-                    table_header_spans = std::mem::take(&mut current_row_spans);
                 }
                 TagEnd::TableRow => {
                     if !in_table_head {
                         table_rows.push(std::mem::take(&mut current_row));
-                        table_row_spans.push(std::mem::take(&mut current_row_spans));
                     }
                 }
                 TagEnd::Table => {
@@ -633,8 +603,6 @@ fn parse_markdown_blocks(
                             headers: std::mem::take(&mut table_headers),
                             rows: std::mem::take(&mut table_rows),
                             alignments: std::mem::take(&mut table_alignments),
-                            header_spans: std::mem::take(&mut table_header_spans),
-                            row_spans: std::mem::take(&mut table_row_spans),
                         },
                         &mut hit_block_limit,
                     );
@@ -651,8 +619,7 @@ fn parse_markdown_blocks(
                     if let Some((src, alt)) = active_image.take() {
                         if in_table {
                             // Keep inline table badges inside the cell instead of breaking the table.
-                            let label = if alt.is_empty() { src.clone() } else { alt };
-                            buf.push_str(&label);
+                            let label = if alt.is_empty() { src } else { alt };
                             push_inline_span(&mut spans, inline.make_text_span(label));
                         } else {
                             let resolved_path = resolve_local_asset_path(&src, base_dir);
@@ -675,8 +642,9 @@ fn parse_markdown_blocks(
                     alt.push_str(&t);
                     continue;
                 }
-                buf.push_str(&t);
-                if in_code_block.is_none() {
+                if in_code_block.is_some() {
+                    code_buf.push_str(&t);
+                } else {
                     push_inline_span(&mut spans, inline.make_text_span(t.to_string()));
                 }
             }
@@ -685,8 +653,9 @@ fn parse_markdown_blocks(
                     alt.push_str(&c);
                     continue;
                 }
-                buf.push_str(&c);
-                if in_code_block.is_none() {
+                if in_code_block.is_some() {
+                    code_buf.push_str(&c);
+                } else {
                     let span = if let Some(url) = &inline.active_link {
                         InlineSpan::Link {
                             text: c.to_string(),
@@ -702,7 +671,7 @@ fn parse_markdown_blocks(
             }
             Event::Html(raw) | Event::InlineHtml(raw) => {
                 if in_code_block.is_some() {
-                    buf.push_str(&raw);
+                    code_buf.push_str(&raw);
                 } else {
                     let imgs = if in_table {
                         Vec::new()
@@ -718,25 +687,26 @@ fn parse_markdown_blocks(
                                 },
                                 &mut hit_block_limit,
                             );
-                            buf.clear();
                         }
                         for img in imgs {
                             push_block(&mut blocks, img, &mut hit_block_limit);
                         }
                     } else {
-                        inline.apply_inline_html_tag(&raw, &mut buf, &mut spans);
+                        inline.apply_inline_html_tag(&raw, &mut spans);
                     }
                 }
             }
             Event::SoftBreak => {
-                buf.push(' ');
-                if in_code_block.is_none() {
+                if in_code_block.is_some() {
+                    code_buf.push('\n');
+                } else {
                     push_inline_span(&mut spans, InlineSpan::Plain { text: " ".into() });
                 }
             }
             Event::HardBreak => {
-                buf.push('\n');
-                if in_code_block.is_none() {
+                if in_code_block.is_some() {
+                    code_buf.push('\n');
+                } else {
                     push_inline_span(&mut spans, InlineSpan::Plain { text: "\n".into() });
                 }
             }
@@ -787,6 +757,7 @@ const fn heading_to_u8(level: HeadingLevel) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glimpse_core::spans_plain_text;
 
     #[test]
     fn parses_headings_inline_spans_code_mermaid_lists_images_and_gfm_tables() {
@@ -838,7 +809,8 @@ flowchart LR
         assert!(!truncated);
         assert!(blocks.iter().any(|b| matches!(
             b,
-            MarkdownBlock::Heading { level: 1, text, .. } if text == "Glimpse Architecture"
+            MarkdownBlock::Heading { level: 1, spans }
+                if spans_plain_text(spans) == "Glimpse Architecture"
         )));
         assert!(blocks.iter().any(|b| matches!(
             b,
@@ -882,7 +854,8 @@ flowchart LR
         assert!(blocks.iter().any(|b| matches!(
             b,
             MarkdownBlock::Table { headers, rows, .. }
-                if headers == &["Crate", "Role"] && rows.len() == 1
+                if headers.iter().map(|c| spans_plain_text(c)).collect::<Vec<_>>() == ["Crate", "Role"]
+                    && rows.len() == 1
         )));
     }
 
@@ -902,26 +875,29 @@ flowchart LR
         let heading = blocks
             .iter()
             .find_map(|b| match b {
-                MarkdownBlock::Heading { level, text, spans } => Some((*level, text, spans)),
+                MarkdownBlock::Heading { level, spans } => Some((*level, spans)),
                 _ => None,
             })
             .expect("expected heading");
         assert_eq!(heading.0, 2);
-        assert_eq!(heading.1, "Module Payment/WeChatSdk Audit");
+        assert_eq!(
+            spans_plain_text(heading.1),
+            "Module Payment/WeChatSdk Audit"
+        );
         assert!(
             heading
-                .2
+                .1
                 .iter()
                 .any(|s| matches!(s, InlineSpan::Code { text } if text == "Payment/WeChatSdk"))
         );
         assert!(
             heading
-                .2
+                .1
                 .iter()
                 .any(|s| matches!(s, InlineSpan::Bold { text } if text == "Audit"))
         );
 
-        // Table preserves alignments, clean plain text, and full inline Markdown + HTML spans.
+        // Table preserves alignments and full inline Markdown + HTML spans directly.
         let table = blocks
             .iter()
             .find_map(|b| match b {
@@ -929,9 +905,7 @@ flowchart LR
                     headers,
                     rows,
                     alignments,
-                    header_spans,
-                    row_spans,
-                } => Some((headers, rows, alignments, header_spans, row_spans)),
+                } => Some((headers, rows, alignments)),
                 _ => None,
             })
             .expect("expected table");
@@ -943,39 +917,39 @@ flowchart LR
                 TableAlignment::Right
             ]
         );
-        assert_eq!(table.0[1], "模块 Path");
+        assert_eq!(spans_plain_text(&table.0[1]), "模块 Path");
         assert!(
-            table.3[1]
+            table.0[1]
                 .iter()
                 .any(|s| matches!(s, InlineSpan::Code { text } if text == "Path"))
         );
-        assert_eq!(table.1[0][1], "Payment/WeChatSdk");
+        assert_eq!(spans_plain_text(&table.1[0][1]), "Payment/WeChatSdk");
         assert!(
-            table.4[0][0]
+            table.1[0][0]
                 .iter()
                 .any(|s| matches!(s, InlineSpan::Bold { text } if text == "1"))
         );
         assert!(
-            table.4[0][1]
+            table.1[0][1]
                 .iter()
                 .any(|s| matches!(s, InlineSpan::Code { text } if text == "Payment/WeChatSdk"))
         );
-        assert!(table.4[0][2].iter().any(|s| matches!(
+        assert!(table.1[0][2].iter().any(|s| matches!(
             s,
             InlineSpan::Link { text, url } if text == "文档" && url == "https://example.com"
         )));
         assert!(
-            table.4[0][2]
+            table.1[0][2]
                 .iter()
                 .any(|s| matches!(s, InlineSpan::Strike { text } if text == "旧接口"))
         );
         assert!(
-            table.4[0][2]
+            table.1[0][2]
                 .iter()
                 .any(|s| matches!(s, InlineSpan::Plain { text } if text.contains('\n')))
         );
         assert!(
-            table.4[0][2]
+            table.1[0][2]
                 .iter()
                 .any(|s| matches!(s, InlineSpan::Code { text } if text == "PayApi.java"))
         );
@@ -1003,12 +977,7 @@ flowchart LR
                     depth,
                     spans,
                     ..
-                } => Some((
-                    *ordered,
-                    *index,
-                    *depth,
-                    spans.iter().map(InlineSpan::text).collect::<String>(),
-                )),
+                } => Some((*ordered, *index, *depth, spans_plain_text(spans))),
                 _ => None,
             })
             .collect();
@@ -1025,9 +994,7 @@ flowchart LR
         let quote = blocks
             .iter()
             .find_map(|b| match b {
-                MarkdownBlock::BlockQuote { spans } => {
-                    Some(spans.iter().map(InlineSpan::text).collect::<String>())
-                }
+                MarkdownBlock::BlockQuote { spans } => Some(spans_plain_text(spans)),
                 _ => None,
             })
             .expect("expected blockquote");

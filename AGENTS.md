@@ -16,7 +16,9 @@
    - Respect explicit preview byte caps (e.g., `MAX_IMAGE_BYTES`, `MAX_TEXT_BYTES`) and mark `truncated = true` with accurate `total_bytes` when a file exceeds the fast preview cap. Never silently drop content or trailing blocks without setting `truncated = true`.
    - Always check `cancel.is_cancelled()` during potentially long decode loops.
 4. **Markdown & HTML Rich Inline Fidelity (`plugins/markdown`, `plugins/html`)**:
-   - Preserve full rich `InlineSpan` formatting (`Code`, `Bold`, `Italic`, `BoldItalic`, `Strike`, `Link`, `<br>` line breaks) inside table headers/cells (`header_spans`, `row_spans`), headings (`spans`), blockquotes, and nested list items (`depth`), while keeping plain text (`headers`, `rows`, heading `text`) free of raw backticks for search, TOC, and column width measurement.
+   - Store rich `InlineSpan` formatting (`Code`, `Bold`, `Italic`, `BoldItalic`, `Strike`, `Link`, `<br>` line breaks) directly as the single source of truth in table `headers`/`rows`, heading `spans`, blockquotes, and nested list items (`depth`).
+5. **Zero Pre-Release Backward-Compatibility Baggage**:
+   - Until an official v1.0 release ships, **DO NOT** keep duplicated legacy fields, old-schema fallbacks, or deprecated aliases — evolve `RainVice/glimpse` and `RainVice/glimpse-plugin` cleanly in lockstep.
 
 ---
 

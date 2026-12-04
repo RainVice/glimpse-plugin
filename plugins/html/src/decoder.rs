@@ -289,8 +289,9 @@ fn decode_url_shortcut(probe: &FileProbe) -> Result<PreviewDocument> {
     let blocks = vec![
         MarkdownBlock::Heading {
             level: 2,
-            text: probe.file_name.clone(),
-            spans: Vec::new(),
+            spans: vec![InlineSpan::Plain {
+                text: probe.file_name.clone(),
+            }],
         },
         MarkdownBlock::Paragraph {
             spans: if url.is_empty() {
@@ -492,6 +493,10 @@ fn parse_html_align(attrs: &str) -> TableAlignment {
     }
 }
 
+fn has_non_empty_spans(spans: &[InlineSpan]) -> bool {
+    spans.iter().any(|s| !s.text().trim().is_empty())
+}
+
 /// Lightweight, resilient pure-Rust HTML-to-blocks parser supporting headings,
 /// paragraphs with inline bold/italic/code/strike/links, nested lists, rich tables,
 /// preformatted code blocks, blockquotes, horizontal rules, and local images.
@@ -516,12 +521,9 @@ fn parse_html_to_blocks(
     let mut li_depth = 0usize;
     let mut in_table = false;
     let mut table_alignments: Vec<TableAlignment> = Vec::new();
-    let mut table_headers: Vec<String> = Vec::new();
-    let mut table_header_spans: Vec<Vec<InlineSpan>> = Vec::new();
-    let mut table_rows: Vec<Vec<String>> = Vec::new();
-    let mut table_row_spans: Vec<Vec<Vec<InlineSpan>>> = Vec::new();
-    let mut cur_row: Vec<String> = Vec::new();
-    let mut cur_row_spans: Vec<Vec<InlineSpan>> = Vec::new();
+    let mut table_headers: Vec<Vec<InlineSpan>> = Vec::new();
+    let mut table_rows: Vec<Vec<Vec<InlineSpan>>> = Vec::new();
+    let mut cur_row: Vec<Vec<InlineSpan>> = Vec::new();
     let mut cur_row_alignments: Vec<TableAlignment> = Vec::new();
     let mut cur_row_is_header = false;
 
@@ -531,7 +533,6 @@ fn parse_html_to_blocks(
     let mut strike_depth = 0usize;
     let mut active_href: Option<String> = None;
 
-    let mut text_buf = String::new();
     let mut spans: Vec<InlineSpan> = Vec::new();
 
     let reset_inline = |bold: &mut usize,
@@ -546,31 +547,24 @@ fn parse_html_to_blocks(
         *href = None;
     };
 
-    let flush_paragraph = |blocks: &mut Vec<MarkdownBlock>,
-                           hit_limit: &mut bool,
-                           buf: &mut String,
-                           sp: &mut Vec<InlineSpan>| {
-        let trimmed = collapse_ws(buf);
-        if !trimmed.is_empty() {
-            push_html_block(
-                blocks,
-                MarkdownBlock::Paragraph {
-                    spans: trim_inline_spans(std::mem::take(sp)),
-                },
-                hit_limit,
-            );
-        }
-        buf.clear();
-        sp.clear();
-    };
+    let flush_paragraph =
+        |blocks: &mut Vec<MarkdownBlock>, hit_limit: &mut bool, sp: &mut Vec<InlineSpan>| {
+            let trimmed = trim_inline_spans(std::mem::take(sp));
+            if has_non_empty_spans(&trimmed) {
+                push_html_block(
+                    blocks,
+                    MarkdownBlock::Paragraph { spans: trimmed },
+                    hit_limit,
+                );
+            }
+        };
 
     let flush_list_item = |blocks: &mut Vec<MarkdownBlock>,
                            hit_limit: &mut bool,
                            list_stack: &mut [Option<u64>],
-                           buf: &mut String,
                            sp: &mut Vec<InlineSpan>| {
-        let trimmed = collapse_ws(buf);
-        if !trimmed.is_empty() {
+        let trimmed = trim_inline_spans(std::mem::take(sp));
+        if has_non_empty_spans(&trimmed) {
             let depth = list_stack.len().saturating_sub(1).min(u8::MAX as usize) as u8;
             let (ordered, index) = match list_stack.last_mut() {
                 Some(Some(n)) => {
@@ -587,13 +581,11 @@ fn parse_html_to_blocks(
                     index,
                     depth,
                     checked: None,
-                    spans: trim_inline_spans(std::mem::take(sp)),
+                    spans: trimmed,
                 },
                 hit_limit,
             );
         }
-        buf.clear();
-        sp.clear();
     };
 
     let bytes = html.as_bytes();
@@ -688,7 +680,7 @@ fn parse_html_to_blocks(
                     }
                     pre_buf.clear();
                 } else {
-                    flush_paragraph(&mut blocks, &mut hit_block_limit, &mut text_buf, &mut spans);
+                    flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
                     reset_inline(
                         &mut bold_depth,
                         &mut italic_depth,
@@ -709,20 +701,17 @@ fn parse_html_to_blocks(
                 "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                     let lvl = tag_name.as_bytes()[1] - b'0';
                     if is_closing {
-                        let t = collapse_ws(&text_buf);
-                        if !t.is_empty() {
+                        let heading_spans = trim_inline_spans(std::mem::take(&mut spans));
+                        if has_non_empty_spans(&heading_spans) {
                             push_html_block(
                                 &mut blocks,
                                 MarkdownBlock::Heading {
                                     level: heading_level.take().unwrap_or(lvl),
-                                    text: t,
-                                    spans: trim_inline_spans(std::mem::take(&mut spans)),
+                                    spans: heading_spans,
                                 },
                                 &mut hit_block_limit,
                             );
                         }
-                        text_buf.clear();
-                        spans.clear();
                         reset_inline(
                             &mut bold_depth,
                             &mut italic_depth,
@@ -731,12 +720,7 @@ fn parse_html_to_blocks(
                             &mut active_href,
                         );
                     } else {
-                        flush_paragraph(
-                            &mut blocks,
-                            &mut hit_block_limit,
-                            &mut text_buf,
-                            &mut spans,
-                        );
+                        flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
                         reset_inline(
                             &mut bold_depth,
                             &mut italic_depth,
@@ -749,37 +733,27 @@ fn parse_html_to_blocks(
                 }
                 "p" | "div" | "section" | "article" | "header" | "footer" | "main" => {
                     if li_depth == 0 && !in_table && !in_blockquote && heading_level.is_none() {
-                        flush_paragraph(
-                            &mut blocks,
-                            &mut hit_block_limit,
-                            &mut text_buf,
-                            &mut spans,
-                        );
+                        flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
                     }
                 }
                 "br" => {
-                    text_buf.push('\n');
                     push_inline_span(&mut spans, InlineSpan::Plain { text: "\n".into() });
                 }
                 "hr" => {
-                    flush_paragraph(&mut blocks, &mut hit_block_limit, &mut text_buf, &mut spans);
+                    flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
                     push_html_block(&mut blocks, MarkdownBlock::Rule, &mut hit_block_limit);
                 }
                 "blockquote" => {
                     if is_closing {
                         in_blockquote = false;
-                        let t = collapse_ws(&text_buf);
-                        if !t.is_empty() {
+                        let quote_spans = trim_inline_spans(std::mem::take(&mut spans));
+                        if has_non_empty_spans(&quote_spans) {
                             push_html_block(
                                 &mut blocks,
-                                MarkdownBlock::BlockQuote {
-                                    spans: trim_inline_spans(std::mem::take(&mut spans)),
-                                },
+                                MarkdownBlock::BlockQuote { spans: quote_spans },
                                 &mut hit_block_limit,
                             );
                         }
-                        text_buf.clear();
-                        spans.clear();
                         reset_inline(
                             &mut bold_depth,
                             &mut italic_depth,
@@ -788,12 +762,7 @@ fn parse_html_to_blocks(
                             &mut active_href,
                         );
                     } else {
-                        flush_paragraph(
-                            &mut blocks,
-                            &mut hit_block_limit,
-                            &mut text_buf,
-                            &mut spans,
-                        );
+                        flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
                         reset_inline(
                             &mut bold_depth,
                             &mut italic_depth,
@@ -813,16 +782,10 @@ fn parse_html_to_blocks(
                                 &mut blocks,
                                 &mut hit_block_limit,
                                 &mut list_stack,
-                                &mut text_buf,
                                 &mut spans,
                             );
                         } else {
-                            flush_paragraph(
-                                &mut blocks,
-                                &mut hit_block_limit,
-                                &mut text_buf,
-                                &mut spans,
-                            );
+                            flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
                         }
                         list_stack.push(if tag_name == "ol" { Some(1) } else { None });
                     }
@@ -833,7 +796,6 @@ fn parse_html_to_blocks(
                             &mut blocks,
                             &mut hit_block_limit,
                             &mut list_stack,
-                            &mut text_buf,
                             &mut spans,
                         );
                         li_depth = li_depth.saturating_sub(1);
@@ -846,18 +808,12 @@ fn parse_html_to_blocks(
                         );
                     } else {
                         if li_depth == 0 {
-                            flush_paragraph(
-                                &mut blocks,
-                                &mut hit_block_limit,
-                                &mut text_buf,
-                                &mut spans,
-                            );
+                            flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
                         } else {
                             flush_list_item(
                                 &mut blocks,
                                 &mut hit_block_limit,
                                 &mut list_stack,
-                                &mut text_buf,
                                 &mut spans,
                             );
                         }
@@ -881,25 +837,16 @@ fn parse_html_to_blocks(
                                     headers: std::mem::take(&mut table_headers),
                                     rows: std::mem::take(&mut table_rows),
                                     alignments: std::mem::take(&mut table_alignments),
-                                    header_spans: std::mem::take(&mut table_header_spans),
-                                    row_spans: std::mem::take(&mut table_row_spans),
                                 },
                                 &mut hit_block_limit,
                             );
                         }
                     } else {
-                        flush_paragraph(
-                            &mut blocks,
-                            &mut hit_block_limit,
-                            &mut text_buf,
-                            &mut spans,
-                        );
+                        flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
                         in_table = true;
                         table_alignments.clear();
                         table_headers.clear();
-                        table_header_spans.clear();
                         table_rows.clear();
-                        table_row_spans.clear();
                     }
                 }
                 "tr" => {
@@ -907,7 +854,6 @@ fn parse_html_to_blocks(
                         if !cur_row.is_empty() {
                             if cur_row_is_header && table_headers.is_empty() {
                                 table_headers = std::mem::take(&mut cur_row);
-                                table_header_spans = std::mem::take(&mut cur_row_spans);
                                 if cur_row_alignments
                                     .iter()
                                     .any(|a| *a != TableAlignment::None)
@@ -918,23 +864,19 @@ fn parse_html_to_blocks(
                                 }
                             } else {
                                 table_rows.push(std::mem::take(&mut cur_row));
-                                table_row_spans.push(std::mem::take(&mut cur_row_spans));
                                 cur_row_alignments.clear();
                             }
                         }
                         cur_row_is_header = false;
                     } else {
                         cur_row.clear();
-                        cur_row_spans.clear();
                         cur_row_alignments.clear();
                         cur_row_is_header = false;
                     }
                 }
                 "th" | "td" => {
                     if is_closing {
-                        cur_row.push(collapse_ws(&text_buf));
-                        cur_row_spans.push(trim_inline_spans(std::mem::take(&mut spans)));
-                        text_buf.clear();
+                        cur_row.push(trim_inline_spans(std::mem::take(&mut spans)));
                         reset_inline(
                             &mut bold_depth,
                             &mut italic_depth,
@@ -947,7 +889,6 @@ fn parse_html_to_blocks(
                             cur_row_is_header = true;
                         }
                         cur_row_alignments.push(parse_html_align(attrs));
-                        text_buf.clear();
                         spans.clear();
                         reset_inline(
                             &mut bold_depth,
@@ -960,12 +901,7 @@ fn parse_html_to_blocks(
                 }
                 "img" => {
                     if !in_table && let Some(src) = extract_attr(attrs, "src") {
-                        flush_paragraph(
-                            &mut blocks,
-                            &mut hit_block_limit,
-                            &mut text_buf,
-                            &mut spans,
-                        );
+                        flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
                         let alt = extract_attr(attrs, "alt").unwrap_or_default();
                         let resolved_path = resolve_local_asset_path(&src, base_dir);
                         push_html_block(
@@ -1038,7 +974,6 @@ fn parse_html_to_blocks(
             if normalized.is_empty() {
                 continue;
             }
-            text_buf.push_str(&normalized);
 
             let span = if let Some(url) = &active_href {
                 InlineSpan::Link {
@@ -1062,7 +997,7 @@ fn parse_html_to_blocks(
         }
     }
 
-    flush_paragraph(&mut blocks, &mut hit_block_limit, &mut text_buf, &mut spans);
+    flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
     Ok((page_title, blocks, hit_block_limit))
 }
 
@@ -1108,6 +1043,7 @@ fn collapse_inline_ws(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glimpse_core::spans_plain_text;
     use std::fs;
 
     #[test]
@@ -1130,23 +1066,23 @@ mod tests {
         assert_eq!(title.as_deref(), Some("Hello Glimpse"));
         assert!(blocks.iter().any(|b| matches!(
             b,
-            MarkdownBlock::Heading { level: 1, text, spans }
-                if text == "Welcome v2"
+            MarkdownBlock::Heading { level: 1, spans }
+                if spans_plain_text(spans) == "Welcome v2"
                     && spans.iter().any(|s| matches!(s, InlineSpan::Code { text } if text == "v2"))
         )));
         assert!(blocks.iter().any(|b| matches!(
             b,
             MarkdownBlock::ListItem { depth: 1, spans, .. }
-                if spans.iter().map(InlineSpan::text).collect::<String>() == "Nested"
+                if spans_plain_text(spans) == "Nested"
         )));
         assert!(blocks.iter().any(|b| matches!(
             b,
-            MarkdownBlock::Table { headers, rows, alignments, row_spans, .. }
-                if headers == &["Key", "Val"]
+            MarkdownBlock::Table { headers, rows, alignments }
+                if headers.iter().map(|c| spans_plain_text(c)).collect::<Vec<_>>() == ["Key", "Val"]
                     && rows.len() == 1
                     && alignments.first() == Some(&TableAlignment::Center)
-                    && row_spans[0][0].iter().any(|s| matches!(s, InlineSpan::Code { text } if text == "A"))
-                    && row_spans[0][1].iter().any(|s| matches!(s, InlineSpan::Bold { text } if text == "1"))
+                    && rows[0][0].iter().any(|s| matches!(s, InlineSpan::Code { text } if text == "A"))
+                    && rows[0][1].iter().any(|s| matches!(s, InlineSpan::Bold { text } if text == "1"))
         )));
     }
 
