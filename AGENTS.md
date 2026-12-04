@@ -13,8 +13,10 @@
    - Never use `.unwrap()` or `.expect()` on untrusted file bytes, UTF-8 slices, XML/SVG strings, ZIP entries, or image headers inside a plugin decoder.
    - Return structured `anyhow::Error` / `PluginResponse::Error` so `glimpse-viewer` attributes the failure to this plugin, displays the Error Diagnostic Panel with a Hex fallback button, and guides users to file an issue in `RainVice/glimpse-plugin`.
 3. **Strict Memory & File-Size Bounds**:
-   - Respect explicit preview byte caps (e.g., `MAX_IMAGE_BYTES`, `MAX_TEXT_BYTES`) and mark `truncated = true` with accurate `total_bytes` when a file exceeds the fast preview cap. Never silently drop content without setting `truncated = true`.
+   - Respect explicit preview byte caps (e.g., `MAX_IMAGE_BYTES`, `MAX_TEXT_BYTES`) and mark `truncated = true` with accurate `total_bytes` when a file exceeds the fast preview cap. Never silently drop content or trailing blocks without setting `truncated = true`.
    - Always check `cancel.is_cancelled()` during potentially long decode loops.
+4. **Markdown & HTML Rich Inline Fidelity (`plugins/markdown`, `plugins/html`)**:
+   - Preserve full rich `InlineSpan` formatting (`Code`, `Bold`, `Italic`, `BoldItalic`, `Strike`, `Link`, `<br>` line breaks) inside table headers/cells (`header_spans`, `row_spans`), headings (`spans`), blockquotes, and nested list items (`depth`), while keeping plain text (`headers`, `rows`, heading `text`) free of raw backticks for search, TOC, and column width measurement.
 
 ---
 
