@@ -79,6 +79,7 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
     let folder_probe = FileProbe::from_path(&fixtures).unwrap();
     let folder_doc = registry
         .try_render_format(&host, &folder_probe, i32::MIN, &cancel)
+        .expect("folder plugin should not error")
         .expect("folder plugin should decode directory");
     assert!(matches!(
         folder_doc.body,
@@ -93,6 +94,7 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
     let text_probe = FileProbe::from_path(&rs_path).unwrap();
     let mut text_doc = registry
         .try_render_format(&host, &text_probe, i32::MIN, &cancel)
+        .expect("text plugin should not error")
         .expect("text plugin should decode .rs file");
     glimpse_highlight::enrich_document_highlights(&mut text_doc, &text_probe, &cancel);
     assert!(matches!(
@@ -112,6 +114,7 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
     let bash_probe = FileProbe::from_path(&bash_txt).unwrap();
     let mut bash_doc = registry
         .try_render_format(&host, &bash_probe, i32::MIN, &cancel)
+        .expect("text plugin should not error")
         .expect("text plugin should decode .txt");
     glimpse_highlight::enrich_document_highlights(&mut bash_doc, &bash_probe, &cancel);
     match bash_doc.body {
@@ -136,6 +139,7 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
     let md_probe = FileProbe::from_path(&md_path).unwrap();
     let mut md_doc = registry
         .try_render_format(&host, &md_probe, i32::MIN, &cancel)
+        .expect("markdown plugin should not error")
         .expect("markdown plugin should decode .md file");
     glimpse_highlight::enrich_document_highlights(&mut md_doc, &md_probe, &cancel);
     match md_doc.body {
@@ -175,6 +179,7 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
     let html_probe = FileProbe::from_path(&html_path).unwrap();
     let mut html_doc = registry
         .try_render_format(&host, &html_probe, i32::MIN, &cancel)
+        .expect("html plugin should not error")
         .expect("html plugin should decode .html file");
     glimpse_highlight::enrich_document_highlights(&mut html_doc, &html_probe, &cancel);
     assert!(matches!(
@@ -191,6 +196,7 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
     let csv_probe = FileProbe::from_path(&csv_path).unwrap();
     let csv_doc = registry
         .try_render_format(&host, &csv_probe, i32::MIN, &cancel)
+        .expect("table plugin should not error")
         .expect("table plugin should decode .csv file");
     assert!(matches!(csv_doc.body, PreviewBody::Table { .. }));
 
@@ -207,6 +213,7 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
     let zip_probe = FileProbe::from_path(&zip_path).unwrap();
     let zip_doc = registry
         .try_render_format(&host, &zip_probe, i32::MIN, &cancel)
+        .expect("archive plugin should not error")
         .expect("archive plugin should decode .zip file");
     assert!(matches!(
         zip_doc.body,
@@ -225,7 +232,7 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
     );
     let _ = fs::remove_file(&extracted);
 
-    // 7. Image plugin: decode SVG + verify raw-blob sidecar wire transfer
+    // 7. Image plugin: decode SVG + lossless rotate_90 + raw-blob sidecar wire transfer
     let svg_path = fixtures.join("icon.svg");
     fs::write(
         &svg_path,
@@ -235,6 +242,7 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
     let svg_probe = FileProbe::from_path(&svg_path).unwrap();
     let svg_doc = registry
         .try_render_format(&host, &svg_probe, i32::MIN, &cancel)
+        .expect("image plugin should not error")
         .expect("image plugin should decode .svg file");
     match svg_doc.body {
         PreviewBody::Image {
@@ -248,6 +256,24 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
             assert!(!encoded_bytes.is_empty());
         }
         other => panic!("expected Image body, got {other:?}"),
+    }
+
+    let rotated_svg = registry
+        .try_run_format_action(&host, &svg_probe, "rotate_90", &cancel)
+        .expect("image plugin rotate_90 should not error")
+        .expect("image plugin should return rotated SVG document");
+    match rotated_svg.body {
+        PreviewBody::Image {
+            width,
+            height,
+            encoded_bytes,
+            ..
+        } => {
+            assert_eq!(width, Some(32));
+            assert_eq!(height, Some(64));
+            assert!(String::from_utf8_lossy(&encoded_bytes).contains("rotate(90)"));
+        }
+        other => panic!("expected rotated Image body, got {other:?}"),
     }
 
     let _ = fs::remove_dir_all(&tmp);

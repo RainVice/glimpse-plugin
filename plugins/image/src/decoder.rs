@@ -3,7 +3,7 @@ use std::{fs, io::Cursor};
 use anyhow::{Result, bail};
 use glimpse_core::{
     CancelToken, Decoder, FileProbe, ImageFormatKind, PreviewAction, PreviewBody, PreviewDocument,
-    PropertyItem, format_bytes, parse_svg_dimensions,
+    PropertyItem, format_bytes, parse_svg_dimensions, parse_svg_viewbox,
 };
 
 /// Upper bound for loading an image payload into memory for preview (64 MiB).
@@ -253,7 +253,7 @@ impl Decoder for ImageDecoder {
     }
 }
 
-/// Decodes and rotates a raster image clockwise by `(quarters % 4) * 90` degrees.
+/// Decodes and rotates a raster image or SVG clockwise by `(quarters % 4) * 90` degrees.
 pub fn decode_rotated_image(
     probe: &FileProbe,
     quarters: u8,
@@ -264,6 +264,7 @@ pub fn decode_rotated_image(
     if q == 0 {
         return Ok(doc);
     }
+    let mut updated_dims: Option<(u32, u32)> = None;
     if let PreviewBody::Image {
         width,
         height,
@@ -273,9 +274,13 @@ pub fn decode_rotated_image(
     } = &mut doc.body
     {
         if *format == ImageFormatKind::Svg {
-            return Ok(doc);
-        }
-        if let Ok(decoded) = image::load_from_memory(encoded_bytes) {
+            if let Some((rotated_bytes, rw, rh)) = rotate_svg_bytes(encoded_bytes, q) {
+                *encoded_bytes = rotated_bytes;
+                *width = Some(rw);
+                *height = Some(rh);
+                updated_dims = Some((rw, rh));
+            }
+        } else if let Ok(decoded) = image::load_from_memory(encoded_bytes) {
             let rotated = match q {
                 1 => decoded.rotate90(),
                 2 => decoded.rotate180(),
@@ -289,10 +294,208 @@ pub fn decode_rotated_image(
                 *height = Some(rh);
                 *format = ImageFormatKind::Png;
                 *encoded_bytes = out.into_inner();
+                updated_dims = Some((rw, rh));
             }
         }
     }
+    if let Some((rw, rh)) = updated_dims {
+        let dim_label = format!("{rw} × {rh}");
+        if let Some(prop) = doc.properties.iter_mut().find(|p| p.label == "Dimensions") {
+            prop.value = dim_label.clone();
+        }
+        if let Some(fmt_prop) = doc.properties.iter().find(|p| p.label == "Format") {
+            doc.subtitle = Some(format!(
+                "{} · {dim_label} · {}",
+                fmt_prop.value,
+                format_bytes(probe.file_size)
+            ));
+        }
+    }
     Ok(doc)
+}
+
+/// Performs lossless vector rotation of an SVG document by `(quarters % 4) * 90` degrees clockwise
+/// by rewriting root `viewBox`/`width`/`height` and wrapping inner elements in a `<g transform>`.
+fn rotate_svg_bytes(bytes: &[u8], quarters: u8) -> Option<(Vec<u8>, u32, u32)> {
+    let q = quarters % 4;
+    if q == 0 {
+        return None;
+    }
+    let text = String::from_utf8_lossy(bytes);
+    let (open_start, open_end) = find_root_svg_open_span(&text)?;
+    let close_start = rfind_svg_close_tag(&text)?;
+    if close_start <= open_end {
+        return None;
+    }
+
+    let (vx, vy, vw, vh) = parse_svg_viewbox(bytes).unwrap_or_else(|| {
+        let (w, h) = parse_svg_dimensions(bytes);
+        (0.0, 0.0, w.unwrap_or(800) as f32, h.unwrap_or(600) as f32)
+    });
+
+    let (nw, nh, transform) = match q {
+        1 => (
+            vh,
+            vw,
+            format!(
+                "translate({vh:.3}, 0) rotate(90) translate({:.3}, {:.3})",
+                -vx, -vy
+            ),
+        ),
+        2 => (
+            vw,
+            vh,
+            format!(
+                "translate({vw:.3}, {vh:.3}) rotate(180) translate({:.3}, {:.3})",
+                -vx, -vy
+            ),
+        ),
+        3 => (
+            vh,
+            vw,
+            format!(
+                "translate(0, {vw:.3}) rotate(270) translate({:.3}, {:.3})",
+                -vx, -vy
+            ),
+        ),
+        _ => return None,
+    };
+
+    let rw = nw.round().max(1.0) as u32;
+    let rh = nh.round().max(1.0) as u32;
+
+    let open_tag = &text[open_start..=open_end];
+    // Preserve XML prolog/comments before `<svg` and all non-dimension attributes on `<svg ...>`
+    let attrs_raw = open_tag
+        .get(4..open_tag.len().saturating_sub(1))
+        .unwrap_or("");
+    let cleaned_attrs = strip_svg_dim_attrs(attrs_raw);
+    let inner = &text[open_end + 1..close_start];
+
+    let mut out = String::with_capacity(text.len() + 128);
+    out.push_str(&text[..open_start]);
+    out.push_str("<svg");
+    if !cleaned_attrs.is_empty() {
+        out.push(' ');
+        out.push_str(&cleaned_attrs);
+    }
+    out.push_str(&format!(
+        r#" viewBox="0 0 {nw:.3} {nh:.3}" width="{rw}" height="{rh}"><g transform="{transform}">"#
+    ));
+    out.push_str(inner);
+    out.push_str("</g>");
+    out.push_str(&text[close_start..]);
+
+    Some((out.into_bytes(), rw, rh))
+}
+
+fn find_root_svg_open_span(text: &str) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i + 4 <= bytes.len() {
+        if bytes[i] == b'<'
+            && bytes[i + 1].eq_ignore_ascii_case(&b's')
+            && bytes[i + 2].eq_ignore_ascii_case(&b'v')
+            && bytes[i + 3].eq_ignore_ascii_case(&b'g')
+            && matches!(
+                bytes.get(i + 4).copied(),
+                Some(b' ' | b'\t' | b'\r' | b'\n' | b'>')
+            )
+        {
+            let mut quote: Option<u8> = None;
+            let mut j = i + 4;
+            while j < bytes.len() {
+                let b = bytes[j];
+                if let Some(q) = quote {
+                    if b == q {
+                        quote = None;
+                    }
+                } else if b == b'"' || b == b'\'' {
+                    quote = Some(b);
+                } else if b == b'>' {
+                    // Self-closing `<svg .../>` has no inner body to wrap.
+                    if j > i + 4 && bytes[j - 1] == b'/' {
+                        return None;
+                    }
+                    return Some((i, j));
+                }
+                j += 1;
+            }
+            return None;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn rfind_svg_close_tag(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.len() < 6 {
+        return None;
+    }
+    for i in (0..=bytes.len() - 6).rev() {
+        if bytes[i..i + 6].eq_ignore_ascii_case(b"</svg>") {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// Strips `viewBox`, `width`, and `height` attributes from an `<svg ...>` attribute string while
+/// leaving namespaces (`xmlns`, `xmlns:xlink`), `id`, `class`, etc. intact.
+fn strip_svg_dim_attrs(attrs: &str) -> String {
+    let bytes = attrs.as_bytes();
+    let mut out = String::with_capacity(attrs.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' {
+            i += 1;
+        }
+        let name = &attrs[name_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let mut attr_end = i;
+        if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                let q = bytes[i];
+                i += 1;
+                while i < bytes.len() && bytes[i] != q {
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    i += 1;
+                }
+                attr_end = i;
+            } else {
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                attr_end = i;
+            }
+        }
+        let drop_attr = name.eq_ignore_ascii_case("viewbox")
+            || name.eq_ignore_ascii_case("width")
+            || name.eq_ignore_ascii_case("height");
+        if !drop_attr {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(attrs[name_start..attr_end].trim());
+        }
+    }
+    out
 }
 
 /// Pure-Rust JPEG APP1 EXIF Orientation tag (`0x0112`) reader.
@@ -433,6 +636,26 @@ mod tests {
     fn parses_svg_viewbox_dimensions() {
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120"><rect/></svg>"#;
         assert_eq!(parse_svg_dimensions(svg), (Some(240), Some(120)));
+    }
+
+    #[test]
+    fn rotates_svg_losslessly_and_swaps_dimensions() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="-4 -6 240 120"><rect width="200" height="80"/></svg>"#;
+        let (r90, w90, h90) = rotate_svg_bytes(svg, 1).expect("90-deg SVG rotation");
+        assert_eq!((w90, h90), (120, 240));
+        let s90 = String::from_utf8(r90).unwrap();
+        assert!(s90.contains(r#"xmlns="http://www.w3.org/2000/svg""#));
+        assert!(s90.contains(r#"width="120" height="240""#));
+        assert!(s90.contains("rotate(90)"));
+        assert!(s90.contains("<rect width=\"200\" height=\"80\"/>"));
+
+        let (r180, w180, h180) = rotate_svg_bytes(svg, 2).expect("180-deg SVG rotation");
+        assert_eq!((w180, h180), (240, 120));
+        assert!(String::from_utf8(r180).unwrap().contains("rotate(180)"));
+
+        let (r270, w270, h270) = rotate_svg_bytes(svg, 3).expect("270-deg SVG rotation");
+        assert_eq!((w270, h270), (120, 240));
+        assert!(String::from_utf8(r270).unwrap().contains("rotate(270)"));
     }
 
     #[test]
