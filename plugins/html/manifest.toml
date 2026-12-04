@@ -1,16 +1,16 @@
 id = "dev.glimpse.html"
 name = "HTML & Shortcut Viewer"
-version = "0.1.0"
-abi_version = 1
-description = "Rendered/WebView/source preview for HTML/HTM/MHTML, .url internet shortcuts, and .lnk Windows shortcut passthrough"
-kind = "format"
-priority = 58
+version = "0.2.0"
+description = "Fast GPUI structured preview, on-demand WebView handoff, HTML source, .url internet shortcuts, and .lnk Windows shortcut passthrough"
+repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"
 entry_windows = "glimpse_plugin_html.dll"
 entry_macos = "libglimpse_plugin_html.dylib"
+permissions = ["read_target_file"]
+
+[[capabilities]]
+name = "preview.open"
+priority = 58
+target = "file"
 extensions = ["html", "htm", "xhtml", "mhtml", "mht", "url", "lnk"]
 mime_prefixes = ["text/html"]
-match_directories = false
-match_extensionless = false
-supports_archive_extract = false
-permissions = ["read_target_file"]

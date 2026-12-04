@@ -5,10 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
-description = "End-to-end native C-ABI v1 integration tests verifying all compiled Glimpse plugins."
+description = "End-to-end native C-ABI v2 integration tests verifying all 13 compiled Glimpse plugins and cross-plugin Capability Bus calls."
 
 [dev-dependencies]
 glimpse-core.workspace = true
-glimpse-highlight.workspace = true
 glimpse-plugin.workspace = true
+serde_json.workspace = true
 zip.workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "glimpse-plugin-highlight"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native shared-capability plugin providing 200+ language syntax highlighting and 3-tier automatic language detection."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+glimpse-core.workspace = true
+glimpse-plugin-sdk.workspace = true
+serde_json.workspace = true
+two-face.workspace = true

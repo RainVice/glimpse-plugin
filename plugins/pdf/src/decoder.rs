@@ -5,9 +5,11 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use glimpse_core::{
-    CancelToken, Decoder, FileProbe, PdfOutlineItem, PdfPagePreview, PreviewBody, PreviewDocument,
-    PropertyItem, format_bytes,
+use glimpse_plugin_sdk::{
+    Align, CancelToken, DefaultCopy, Direction, EventTarget, FileProbe, HeaderItem, HostEffect,
+    IconToken, ImageFormatKind, InspectorField, InspectorSection, Justify, ListItem, MediaSource,
+    PluginView, SidebarSlot, StatusItem, SurfaceStyle, TabItem, TextSize, TextWeight, UiNode,
+    UiTone, format_bytes,
 };
 use hayro::{
     PixmapSettings, RenderCache, RenderSettings,
@@ -20,153 +22,466 @@ use hayro::{
     vello_cpu::color::palette::css::WHITE,
 };
 use image::{ColorType, ImageEncoder, codecs::png::PngEncoder};
+use serde::{Deserialize, Serialize};
 
 const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_RENDERED_PAGES: usize = 32;
 const TARGET_MAX_EDGE_PX: f32 = 1240.0;
 const MAX_OUTLINE_ITEMS: usize = 300;
 
-/// Pure-Rust PDF renderer powered by `hayro` (zero external DLLs / zero C FFI)
-/// with continuous multi-page rendering and `/Outlines` bookmark extraction.
-pub struct PdfDecoder;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PdfSession {
+    pub nav_tab: String,
+    pub zoom_pct: u32,
+}
 
-impl Decoder for PdfDecoder {
-    fn id(&self) -> &'static str {
-        "dev.glimpse.pdf"
-    }
-
-    fn priority(&self) -> i32 {
-        88
-    }
-
-    fn can_handle(&self, probe: &FileProbe) -> bool {
-        if probe.is_dir {
-            return false;
+impl Default for PdfSession {
+    fn default() -> Self {
+        Self {
+            nav_tab: "thumbs".to_string(),
+            zoom_pct: 100,
         }
-        if probe.extension.as_deref() == Some("pdf") {
-            return true;
-        }
-        probe.header_bytes.starts_with(b"%PDF-")
     }
+}
 
-    fn decode(&self, probe: &FileProbe, cancel: &CancelToken) -> Result<PreviewDocument> {
-        if cancel.is_cancelled() {
-            bail!("PDF decode cancelled");
-        }
-        if probe.file_size > MAX_PDF_BYTES {
-            return Ok(PreviewDocument {
-                title: probe.file_name.clone(),
-                subtitle: Some(format!("PDF · {}", format_bytes(probe.file_size))),
-                decoder_id: self.id().to_string(),
-                body: PreviewBody::PropertyCard {
-                    heading: probe.file_name.clone(),
-                    summary: Some(format!(
-                        "PDF exceeds {} instant-preview limit — press Enter to open in your default PDF reader.",
-                        format_bytes(MAX_PDF_BYTES)
-                    )),
-                },
-                properties: vec![
-                    PropertyItem::new("Format", "PDF Document"),
-                    PropertyItem::new("Size", format_bytes(probe.file_size)),
+struct PdfOutlineItem {
+    title: String,
+    page_number: usize,
+    level: u8,
+}
+
+struct PdfPagePreview {
+    page_number: usize,
+    width: u32,
+    height: u32,
+    png_bytes: Vec<u8>,
+}
+
+pub fn open_pdf(
+    probe: &FileProbe,
+    session: &PdfSession,
+    cancel: &CancelToken,
+) -> Result<PluginView> {
+    if probe.is_dir {
+        bail!("pdf plugin does not open directories");
+    }
+    if cancel.is_cancelled() {
+        bail!("PDF decode cancelled");
+    }
+    if probe.file_size > MAX_PDF_BYTES {
+        let body = UiNode::Stack {
+            direction: Direction::Column,
+            gap: 0.0,
+            padding: 24.0,
+            align: Align::Center,
+            justify: Justify::Center,
+            surface: SurfaceStyle::None,
+            border: false,
+            rounded: false,
+            fill: true,
+            max_width: None,
+            children: vec![UiNode::Stack {
+                direction: Direction::Column,
+                gap: 8.0,
+                padding: 20.0,
+                align: Align::Stretch,
+                justify: Justify::Start,
+                surface: SurfaceStyle::Card,
+                border: true,
+                rounded: true,
+                fill: false,
+                max_width: Some(480.0),
+                children: vec![
+                    UiNode::Text {
+                        text: probe.file_name.clone(),
+                        size: TextSize::Md,
+                        weight: TextWeight::Semibold,
+                        tone: UiTone::Default,
+                        monospace: false,
+                        font_family: None,
+                        selectable: false,
+                        truncate: true,
+                    },
+                    UiNode::Text {
+                        text: format!(
+                            "PDF exceeds {} instant-preview limit — press Enter to open in your default PDF reader.",
+                            format_bytes(MAX_PDF_BYTES)
+                        ),
+                        size: TextSize::Sm,
+                        weight: TextWeight::Normal,
+                        tone: UiTone::Muted,
+                        monospace: false,
+                        font_family: None,
+                        selectable: false,
+                        truncate: false,
+                    },
                 ],
-                actions: Vec::new(),
-            });
+            }],
+        };
+        let mut view = PluginView::new("dev.glimpse.pdf", probe.file_name.clone(), body);
+        view.title_icon = Some(IconToken::File);
+        view.subtitle = Some(format!("PDF · {}", format_bytes(probe.file_size)));
+        return Ok(view);
+    }
+
+    let bytes = fs::read(&probe.path)
+        .with_context(|| format!("failed to read PDF: {}", probe.path.display()))?;
+    let pdf =
+        Pdf::new(Arc::new(bytes)).map_err(|err| anyhow::anyhow!("failed to parse PDF: {err:?}"))?;
+
+    let outlines = extract_pdf_outlines(&pdf);
+    let all_pages = pdf.pages();
+    let page_count = all_pages.len();
+    let render_count = page_count.min(MAX_RENDERED_PAGES);
+    let truncated = page_count > render_count;
+
+    let cache = RenderCache::new();
+    let interp_settings = InterpreterSettings::default();
+    let render_settings = RenderSettings::default();
+
+    let mut pages = Vec::with_capacity(render_count);
+    for (idx, page) in all_pages.iter().take(render_count).enumerate() {
+        if cancel.is_cancelled() {
+            bail!("PDF page rendering cancelled");
         }
+        let (raw_w, raw_h) = page.render_dimensions();
+        let max_dim = raw_w.max(raw_h).max(1.0);
+        let scale = (TARGET_MAX_EDGE_PX / max_dim).clamp(1.0, 1.85);
+        let pixmap_settings = PixmapSettings {
+            x_scale: scale,
+            y_scale: scale,
+            bg_color: WHITE,
+        };
 
-        let bytes = fs::read(&probe.path)
-            .with_context(|| format!("failed to read PDF: {}", probe.path.display()))?;
-        let pdf = Pdf::new(Arc::new(bytes))
-            .map_err(|err| anyhow::anyhow!("failed to parse PDF: {err:?}"))?;
+        let pixmap = render(
+            page,
+            &cache,
+            &interp_settings,
+            &render_settings,
+            &pixmap_settings,
+        );
+        let width = u32::from(pixmap.width());
+        let height = u32::from(pixmap.height());
 
-        let outlines = extract_pdf_outlines(&pdf);
-        let all_pages = pdf.pages();
-        let page_count = all_pages.len();
-        let render_count = page_count.min(MAX_RENDERED_PAGES);
-        let truncated = page_count > render_count;
-
-        let cache = RenderCache::new();
-        let interp_settings = InterpreterSettings::default();
-        let render_settings = RenderSettings::default();
-
-        let mut pages = Vec::with_capacity(render_count);
-        for (idx, page) in all_pages.iter().take(render_count).enumerate() {
-            if cancel.is_cancelled() {
-                bail!("PDF page rendering cancelled");
-            }
-            let (raw_w, raw_h) = page.render_dimensions();
-            let max_dim = raw_w.max(raw_h).max(1.0);
-            let scale = (TARGET_MAX_EDGE_PX / max_dim).clamp(1.0, 1.85);
-            let pixmap_settings = PixmapSettings {
-                x_scale: scale,
-                y_scale: scale,
-                bg_color: WHITE,
-            };
-
-            let pixmap = render(
-                page,
-                &cache,
-                &interp_settings,
-                &render_settings,
-                &pixmap_settings,
-            );
-            let width = u32::from(pixmap.width());
-            let height = u32::from(pixmap.height());
-
-            let mut png_bytes = Vec::new();
-            let encoder = PngEncoder::new(&mut png_bytes);
-            encoder
-                .write_image(
-                    pixmap.data_as_u8_slice(),
-                    width,
-                    height,
-                    ColorType::Rgba8.into(),
-                )
-                .context("failed to encode rendered PDF page as PNG")?;
-
-            pages.push(PdfPagePreview {
-                page_number: idx + 1,
+        let mut png_bytes = Vec::new();
+        let encoder = PngEncoder::new(&mut png_bytes);
+        encoder
+            .write_image(
+                pixmap.data_as_u8_slice(),
                 width,
                 height,
-                png_bytes,
-            });
-        }
+                ColorType::Rgba8.into(),
+            )
+            .context("failed to encode rendered PDF page as PNG")?;
 
-        let mut properties = vec![
-            PropertyItem::new("Format", "PDF Document"),
-            PropertyItem::new("Pages", page_count.to_string()),
-            PropertyItem::new("Size", format_bytes(probe.file_size)),
-        ];
-        if !outlines.is_empty() {
-            properties.push(PropertyItem::new("Bookmarks", outlines.len().to_string()));
-        }
-        if let Some(first) = pages.first() {
-            properties.push(PropertyItem::new(
-                "Rendered Page Size",
-                format!("{} × {} px", first.width, first.height),
-            ));
-        }
-
-        let subtitle = format!(
-            "PDF · {} {} · {}",
-            page_count,
-            if page_count == 1 { "page" } else { "pages" },
-            format_bytes(probe.file_size)
-        );
-
-        Ok(PreviewDocument {
-            title: probe.file_name.clone(),
-            subtitle: Some(subtitle),
-            decoder_id: self.id().to_string(),
-            body: PreviewBody::Pdf {
-                page_count,
-                pages,
-                outlines,
-                truncated,
-            },
-            properties,
-            actions: Vec::new(),
-        })
+        pages.push(PdfPagePreview {
+            page_number: idx + 1,
+            width,
+            height,
+            png_bytes,
+        });
     }
+
+    let first_dims = pages.first().map(|p| (p.width, p.height));
+    let zoom_factor = (session.zoom_pct.clamp(50, 240) as f32) / 100.0;
+    let base_max_h = 840.0 * zoom_factor;
+
+    let mut blobs = HashMap::with_capacity(pages.len());
+    let mut page_items = Vec::with_capacity(pages.len());
+    let mut thumb_items = Vec::with_capacity(pages.len());
+
+    for (idx, page) in pages.into_iter().enumerate() {
+        let blob_id = format!("page_{}", page.page_number);
+        blobs.insert(blob_id.clone(), page.png_bytes);
+
+        page_items.push(ListItem {
+            id: format!("pdf-page-{}", page.page_number),
+            depth: 0,
+            selected: false,
+            searchable_text: format!("Page {}", page.page_number),
+            on_click: None,
+            content: UiNode::Stack {
+                direction: Direction::Column,
+                gap: 6.0,
+                padding: 10.0,
+                align: Align::Center,
+                justify: Justify::Start,
+                surface: SurfaceStyle::None,
+                border: false,
+                rounded: false,
+                fill: false,
+                max_width: None,
+                children: vec![
+                    UiNode::MediaStage {
+                        id: format!("pdf-img-{}", page.page_number),
+                        source: MediaSource::Blob {
+                            blob_id: blob_id.clone(),
+                            format: ImageFormatKind::Png,
+                        },
+                        width: Some(page.width),
+                        height: Some(page.height),
+                        interactive: false,
+                        max_height: Some(base_max_h),
+                        caption: None,
+                        on_click: Some(EventTarget::host(HostEffect::OpenLightbox {
+                            blob_id: blob_id.clone(),
+                            format: ImageFormatKind::Png,
+                            width: page.width,
+                            height: page.height,
+                            caption: format!("Page {} / {page_count}", page.page_number),
+                        })),
+                    },
+                    UiNode::Text {
+                        text: format!("Page {} / {page_count}", page.page_number),
+                        size: TextSize::Xs,
+                        weight: TextWeight::Medium,
+                        tone: UiTone::Muted,
+                        monospace: false,
+                        font_family: None,
+                        selectable: false,
+                        truncate: true,
+                    },
+                ],
+            },
+        });
+
+        thumb_items.push(ListItem {
+            id: format!("pdf-thumb-{}", page.page_number),
+            depth: 0,
+            selected: false,
+            searchable_text: format!("Page {}", page.page_number),
+            on_click: Some(EventTarget::host(HostEffect::ScrollListTo {
+                list_id: "pdf-pages".to_string(),
+                index: idx,
+            })),
+            content: UiNode::Stack {
+                direction: Direction::Column,
+                gap: 4.0,
+                padding: 4.0,
+                align: Align::Center,
+                justify: Justify::Start,
+                surface: SurfaceStyle::None,
+                border: false,
+                rounded: false,
+                fill: false,
+                max_width: None,
+                children: vec![
+                    UiNode::MediaStage {
+                        id: format!("pdf-th-{}", page.page_number),
+                        source: MediaSource::Blob {
+                            blob_id,
+                            format: ImageFormatKind::Png,
+                        },
+                        width: Some(page.width),
+                        height: Some(page.height),
+                        interactive: false,
+                        max_height: Some(112.0),
+                        caption: None,
+                        on_click: None,
+                    },
+                    UiNode::Text {
+                        text: format!("{}", page.page_number),
+                        size: TextSize::Xs,
+                        weight: TextWeight::Medium,
+                        tone: UiTone::Muted,
+                        monospace: true,
+                        font_family: None,
+                        selectable: false,
+                        truncate: true,
+                    },
+                ],
+            },
+        });
+    }
+
+    let body = UiNode::VirtualList {
+        id: "pdf-pages".to_string(),
+        items: page_items,
+        fixed_item_height: None,
+        empty_message: Some("PDF contains no renderable pages".to_string()),
+    };
+
+    let thumbs_list = UiNode::VirtualList {
+        id: "pdf-thumbs-list".to_string(),
+        items: thumb_items,
+        fixed_item_height: None,
+        empty_message: Some("No pages".to_string()),
+    };
+
+    let sidebar_body = if outlines.is_empty() {
+        thumbs_list
+    } else {
+        let outline_items: Vec<ListItem> = outlines
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let target_idx = item
+                    .page_number
+                    .saturating_sub(1)
+                    .min(render_count.saturating_sub(1));
+                ListItem {
+                    id: format!("pdf-bm-{i}"),
+                    depth: item.level.min(5),
+                    selected: false,
+                    searchable_text: item.title.clone(),
+                    on_click: Some(EventTarget::host(HostEffect::ScrollListTo {
+                        list_id: "pdf-pages".to_string(),
+                        index: target_idx,
+                    })),
+                    content: UiNode::Stack {
+                        direction: Direction::Row,
+                        gap: 6.0,
+                        padding: 2.0,
+                        align: Align::Center,
+                        justify: Justify::Between,
+                        surface: SurfaceStyle::None,
+                        border: false,
+                        rounded: false,
+                        fill: true,
+                        max_width: None,
+                        children: vec![
+                            UiNode::Text {
+                                text: item.title.clone(),
+                                size: TextSize::Xs,
+                                weight: TextWeight::Normal,
+                                tone: UiTone::Default,
+                                monospace: false,
+                                font_family: None,
+                                selectable: false,
+                                truncate: true,
+                            },
+                            UiNode::Text {
+                                text: format!("p.{}", item.page_number),
+                                size: TextSize::Xs,
+                                weight: TextWeight::Normal,
+                                tone: UiTone::Muted,
+                                monospace: true,
+                                font_family: None,
+                                selectable: false,
+                                truncate: true,
+                            },
+                        ],
+                    },
+                }
+            })
+            .collect();
+
+        let outline_list = UiNode::VirtualList {
+            id: "pdf-outline-list".to_string(),
+            items: outline_items,
+            fixed_item_height: Some(28.0),
+            empty_message: Some("No bookmarks".to_string()),
+        };
+
+        let active_tab = if session.nav_tab == "outline" {
+            "outline"
+        } else {
+            "thumbs"
+        };
+        UiNode::Tabs {
+            id: "pdf-nav-tabs".to_string(),
+            active: active_tab.to_string(),
+            tabs: vec![
+                TabItem {
+                    id: "thumbs".to_string(),
+                    label: "Pages".to_string(),
+                    icon: Some(IconToken::LayoutGrid),
+                    on_select: Some(EventTarget::plugin_with("nav_tab", "thumbs")),
+                    body: thumbs_list,
+                },
+                TabItem {
+                    id: "outline".to_string(),
+                    label: "Outline".to_string(),
+                    icon: Some(IconToken::TableOfContents),
+                    on_select: Some(EventTarget::plugin_with("nav_tab", "outline")),
+                    body: outline_list,
+                },
+            ],
+        }
+    };
+
+    let subtitle = format!(
+        "PDF · {} {} · {}",
+        page_count,
+        if page_count == 1 { "page" } else { "pages" },
+        format_bytes(probe.file_size)
+    );
+
+    let mut view = PluginView::new("dev.glimpse.pdf", probe.file_name.clone(), body);
+    view.title_icon = Some(IconToken::File);
+    view.subtitle = Some(subtitle);
+    view.session_state = serde_json::to_string(session).ok();
+    view.blobs = blobs;
+    if render_count > 0 {
+        view.default_copy = Some(DefaultCopy::BlobImage {
+            blob_id: "page_1".to_string(),
+            format: ImageFormatKind::Png,
+        });
+    }
+    if render_count > 1 || !outlines.is_empty() {
+        view.left_sidebar = Some(SidebarSlot {
+            id: "pdf-nav".to_string(),
+            title: Some("PDF Navigation".to_string()),
+            default_width: 210.0,
+            min_width: 150.0,
+            max_width: 340.0,
+            default_open: true,
+            body: Box::new(sidebar_body),
+        });
+    }
+
+    view.header_items.push(HeaderItem::Stepper {
+        id: "pdf-zoom".to_string(),
+        label: format!("{}%", session.zoom_pct),
+        tooltip: Some("Reset page scale to 100%".to_string()),
+        dec_icon: IconToken::ZoomOut,
+        inc_icon: IconToken::ZoomIn,
+        on_dec: EventTarget::plugin("zoom_out"),
+        on_reset: Some(EventTarget::plugin("zoom_reset")),
+        on_inc: EventTarget::plugin("zoom_in"),
+    });
+
+    let mut pages_st = StatusItem::left(
+        "pdf-pages",
+        format!(
+            "{page_count} {}",
+            if page_count == 1 { "page" } else { "pages" }
+        ),
+    );
+    pages_st.priority = 10;
+    view.status_items.push(pages_st);
+    if truncated {
+        let mut trunc_st = StatusItem::left(
+            "pdf-trunc",
+            format!("Rendered first {MAX_RENDERED_PAGES} pages"),
+        );
+        trunc_st.tone = UiTone::Warning;
+        trunc_st.priority = 20;
+        view.status_items.push(trunc_st);
+    }
+
+    let mut fields = vec![
+        InspectorField::kv("Format", "PDF Document"),
+        InspectorField::kv("Pages", page_count.to_string()),
+        InspectorField::kv("Size", format_bytes(probe.file_size)),
+    ];
+    if !outlines.is_empty() {
+        fields.push(InspectorField::kv("Bookmarks", outlines.len().to_string()));
+    }
+    if let Some((w, h)) = first_dims {
+        fields.push(InspectorField::kv(
+            "Rendered Page Size",
+            format!("{w} × {h} px"),
+        ));
+    }
+    view.inspector_sections.push(InspectorSection {
+        id: "pdf-details".to_string(),
+        title: "PDF Document".to_string(),
+        priority: 20,
+        fields,
+    });
+
+    Ok(view)
 }
 
 /// Pure-Rust PDF `/Outlines` bookmark tree extractor using `hayro-syntax`.
@@ -374,25 +689,15 @@ mod tests {
         fs::write(&path, minimal_valid_pdf()).unwrap();
 
         let probe = FileProbe::from_path(&path).unwrap();
-        let decoder = PdfDecoder;
-        assert!(decoder.can_handle(&probe));
-
-        let doc = decoder.decode(&probe, &CancelToken::new()).unwrap();
-        match doc.body {
-            PreviewBody::Pdf {
-                page_count,
-                pages,
-                truncated,
-                ..
-            } => {
-                assert_eq!(page_count, 1);
-                assert!(!truncated);
-                assert_eq!(pages.len(), 1);
-                assert!(pages[0].png_bytes.starts_with(b"\x89PNG"));
-                assert!(pages[0].width > 100);
+        let view = open_pdf(&probe, &PdfSession::default(), &CancelToken::new()).unwrap();
+        match &view.body {
+            UiNode::VirtualList { items, .. } => {
+                assert_eq!(items.len(), 1);
             }
-            other => panic!("expected Pdf body, got {other:?}"),
+            other => panic!("expected VirtualList body, got {other:?}"),
         }
+        let png = view.blobs.get("page_1").expect("expected page_1 PNG blob");
+        assert!(png.starts_with(b"\x89PNG"));
 
         let _ = fs::remove_dir_all(&dir);
     }

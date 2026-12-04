@@ -1,25 +1,13 @@
 mod decoder;
 
-use decoder::{ImageDecoder, decode_rotated_image};
-use glimpse_core::{CancelToken, FileProbe};
+use decoder::{ImageSession, open_image};
 use glimpse_plugin_sdk::{
-    PluginRequest, PluginResponse, dispatch_decoder_request, export_native_plugin,
+    CancelToken, FileProbe, HostBridge, PluginRequest, PluginResponse, export_native_plugin,
 };
 
-fn handle(req: PluginRequest) -> PluginResponse {
+fn handle(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse {
     match req {
-        PluginRequest::RunAction { action_id, path } => {
-            let quarters = match action_id.as_str() {
-                "rotate_90" => 1,
-                "rotate_180" => 2,
-                "rotate_270" => 3,
-                "rotate_0" => 0,
-                _ => {
-                    return PluginResponse::Error {
-                        message: format!("unknown image action: {action_id}"),
-                    };
-                }
-            };
+        PluginRequest::Open { path, .. } => {
             let probe = match FileProbe::from_path(&path) {
                 Ok(p) => p,
                 Err(err) => {
@@ -28,16 +16,60 @@ fn handle(req: PluginRequest) -> PluginResponse {
                     };
                 }
             };
-            match decode_rotated_image(&probe, quarters, &CancelToken::new()) {
-                Ok(doc) => PluginResponse::Document {
-                    document: Box::new(doc),
+            match open_image(&probe, &ImageSession::default(), &CancelToken::new()) {
+                Ok(view) => PluginResponse::View {
+                    view: Box::new(view),
                 },
                 Err(err) => PluginResponse::Error {
                     message: err.to_string(),
                 },
             }
         }
-        other => dispatch_decoder_request(&ImageDecoder, other),
+        PluginRequest::Dispatch {
+            path,
+            session_state,
+            event_id,
+            ..
+        } => {
+            let probe = match FileProbe::from_path(&path) {
+                Ok(p) => p,
+                Err(err) => {
+                    return PluginResponse::Error {
+                        message: err.to_string(),
+                    };
+                }
+            };
+            let mut session: ImageSession = session_state
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or_default();
+
+            match event_id.as_str() {
+                "rotate_cw" => {
+                    session.quarters = (session.quarters + 1) % 4;
+                }
+                "toggle_checkerboard" => {
+                    session.checkerboard = !session.checkerboard;
+                }
+                other => {
+                    return PluginResponse::Error {
+                        message: format!("unknown image event `{other}`"),
+                    };
+                }
+            }
+
+            match open_image(&probe, &session, &CancelToken::new()) {
+                Ok(view) => PluginResponse::View {
+                    view: Box::new(view),
+                },
+                Err(err) => PluginResponse::Error {
+                    message: err.to_string(),
+                },
+            }
+        }
+        PluginRequest::InvokeCapability { capability, .. } => PluginResponse::Error {
+            message: format!("dev.glimpse.image does not provide capability `{capability}`"),
+        },
     }
 }
 

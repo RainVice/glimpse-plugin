@@ -1,16 +1,70 @@
-use std::{fs::File, io::Read, path::Path};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Result, bail};
-use glimpse_core::{
-    CancelToken, Decoder, FileProbe, InlineSpan, MarkdownBlock, PreviewAction, PreviewBody,
-    PreviewDocument, PropertyItem, TableAlignment, extract_html_attr, format_bytes,
-    resolve_local_asset_path,
+use glimpse_plugin_sdk::{
+    Align, CancelToken, DefaultCopy, Direction, EventTarget, FileProbe, HeaderItem,
+    HighlightRequest, HighlightResponse, HostBridge, HostEffect, IconToken, InlineSpan,
+    InspectorField, InspectorSection, Justify, ListItem, MediaSource, PluginView, SegmentOption,
+    SidebarSlot, StatusItem, StyledSpan, SurfaceStyle, TableAlignment, TextSize, TextWeight,
+    UiNode, UiTone, WebFrameSource, cap, format_bytes, resolve_local_asset_path, spans_plain_text,
 };
+use serde::{Deserialize, Serialize};
 
 const MAX_HTML_BYTES: usize = 512 * 1024;
 const MAX_LNK_BYTES: usize = 256 * 1024;
 const MAX_URL_BYTES: usize = 64 * 1024;
 const MAX_BLOCKS: usize = 4_000;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HtmlSession {
+    pub mode: String,
+}
+
+impl Default for HtmlSession {
+    fn default() -> Self {
+        Self {
+            mode: "fast".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum HtmlBlock {
+    Heading {
+        level: u8,
+        spans: Vec<InlineSpan>,
+    },
+    Paragraph {
+        spans: Vec<InlineSpan>,
+    },
+    BlockQuote {
+        spans: Vec<InlineSpan>,
+    },
+    CodeBlock {
+        code: String,
+    },
+    ListItem {
+        ordered: bool,
+        index: Option<u64>,
+        depth: u8,
+        spans: Vec<InlineSpan>,
+    },
+    Rule,
+    Table {
+        headers: Vec<Vec<InlineSpan>>,
+        rows: Vec<Vec<Vec<InlineSpan>>>,
+        alignments: Vec<TableAlignment>,
+    },
+    Image {
+        alt: String,
+        src: String,
+        resolved_path: Option<String>,
+    },
+}
 
 fn read_file_bounded(path: &Path, max_bytes: usize) -> Result<(Vec<u8>, bool)> {
     let file = File::open(path)?;
@@ -24,95 +78,123 @@ fn read_file_bounded(path: &Path, max_bytes: usize) -> Result<(Vec<u8>, bool)> {
     Ok((buf, truncated))
 }
 
-/// Pure-Rust HTML / MHTML / `.url` / `.lnk` (Windows Shell Link) decoder.
-///
-/// - `.lnk`: parses the Shell Link binary format and emits `PreviewBody::Redirect`
-///   so Glimpse transparently previews the target file or folder via the unified plugin router.
-/// - `.url`: parses `[InternetShortcut]` and displays a link card with one-click browser launch.
-/// - `.html` / `.htm` / `.xhtml` / `.mhtml` / `.mht`: parses structured DOM blocks
-///   (headings, paragraphs with inline styles/links, lists, tables, pre/code, local images)
-///   AND highlights raw HTML source for instant Rendered/Source switching.
-pub struct HtmlDecoder;
+fn resolve_asset(src: &str, base_dir: Option<&Path>) -> Option<String> {
+    base_dir.and_then(|dir| resolve_local_asset_path(dir, src))
+}
 
-impl Decoder for HtmlDecoder {
-    fn id(&self) -> &'static str {
-        "dev.glimpse.html"
+pub fn open_html(
+    probe: &FileProbe,
+    session: &HtmlSession,
+    host: &HostBridge<'_>,
+    cancel: &CancelToken,
+) -> Result<PluginView> {
+    if probe.is_dir {
+        bail!("html plugin does not open directories");
     }
-
-    fn priority(&self) -> i32 {
-        58
+    if cancel.is_cancelled() {
+        bail!("html decode cancelled");
     }
-
-    fn can_handle(&self, probe: &FileProbe) -> bool {
-        if probe.is_dir {
-            return false;
-        }
-        matches!(
-            probe.extension.as_deref(),
-            Some("html" | "htm" | "xhtml" | "mhtml" | "mht" | "url" | "lnk")
-        )
-    }
-
-    fn decode(&self, probe: &FileProbe, cancel: &CancelToken) -> Result<PreviewDocument> {
-        if cancel.is_cancelled() {
-            bail!("html decode cancelled");
-        }
-        match probe.extension.as_deref() {
-            Some("lnk") => decode_lnk_shortcut(probe),
-            Some("url") => decode_url_shortcut(probe),
-            Some("mhtml" | "mht") => decode_mhtml(probe, cancel),
-            _ => decode_html_file(probe, cancel),
-        }
+    match probe.extension.as_deref() {
+        Some("lnk") => decode_lnk_shortcut(probe),
+        Some("url") => decode_url_shortcut(probe),
+        Some("mhtml" | "mht") => decode_mhtml(probe, session, host, cancel),
+        _ => decode_html_file(probe, session, host, cancel),
     }
 }
 
-fn decode_lnk_shortcut(probe: &FileProbe) -> Result<PreviewDocument> {
+fn decode_lnk_shortcut(probe: &FileProbe) -> Result<PluginView> {
     let (bytes, _) = read_file_bounded(&probe.path, MAX_LNK_BYTES)?;
     let target = parse_lnk_target(&bytes, probe.path.parent());
 
     if let Some(target_path) = target {
-        return Ok(PreviewDocument {
-            title: probe.file_name.clone(),
-            subtitle: Some(format!("Shortcut → {target_path}")),
-            decoder_id: "dev.glimpse.html".to_string(),
-            body: PreviewBody::Redirect {
-                target_path: target_path.clone(),
-                label: Some(probe.file_name.clone()),
-            },
-            properties: vec![
-                PropertyItem::new("Type", "Windows Shortcut (.lnk)"),
-                PropertyItem::new("Target", target_path),
-                PropertyItem::new("Size", format_bytes(probe.file_size)),
+        let mut view = PluginView::new(
+            "dev.glimpse.html",
+            probe.file_name.clone(),
+            UiNode::muted_text(format!("Redirecting to {target_path}…")),
+        );
+        view.title_icon = Some(IconToken::ExternalLink);
+        view.subtitle = Some(format!("Shortcut → {target_path}"));
+        view.redirect_path = Some(PathBuf::from(&target_path));
+        view.inspector_sections.push(InspectorSection {
+            id: "lnk-details".to_string(),
+            title: "Windows Shortcut".to_string(),
+            priority: 20,
+            fields: vec![
+                InspectorField::kv("Type", "Windows Shortcut (.lnk)"),
+                InspectorField::copyable("Target", target_path),
+                InspectorField::kv("Size", format_bytes(probe.file_size)),
             ],
-            actions: Vec::new(),
         });
+        return Ok(view);
     }
 
-    Ok(PreviewDocument {
-        title: probe.file_name.clone(),
-        subtitle: Some(format!(
-            "Windows Shortcut · {}",
-            format_bytes(probe.file_size)
-        )),
-        decoder_id: "dev.glimpse.html".to_string(),
-        body: PreviewBody::PropertyCard {
-            heading: probe.file_name.clone(),
-            summary: Some(
-                "Windows Shell Link (.lnk) — target path could not be resolved locally.".into(),
-            ),
-        },
-        properties: vec![
-            PropertyItem::new("Type", "Windows Shortcut (.lnk)"),
-            PropertyItem::new("Size", format_bytes(probe.file_size)),
+    let body = UiNode::Stack {
+        direction: Direction::Column,
+        gap: 0.0,
+        padding: 24.0,
+        align: Align::Center,
+        justify: Justify::Center,
+        surface: SurfaceStyle::None,
+        border: false,
+        rounded: false,
+        fill: true,
+        max_width: None,
+        children: vec![UiNode::Stack {
+            direction: Direction::Column,
+            gap: 8.0,
+            padding: 20.0,
+            align: Align::Stretch,
+            justify: Justify::Start,
+            surface: SurfaceStyle::Card,
+            border: true,
+            rounded: true,
+            fill: false,
+            max_width: Some(460.0),
+            children: vec![
+                UiNode::Text {
+                    text: probe.file_name.clone(),
+                    size: TextSize::Md,
+                    weight: TextWeight::Semibold,
+                    tone: UiTone::Default,
+                    monospace: false,
+                    font_family: None,
+                    selectable: false,
+                    truncate: true,
+                },
+                UiNode::Text {
+                    text: "Windows Shell Link (.lnk) — target path could not be resolved locally."
+                        .to_string(),
+                    size: TextSize::Sm,
+                    weight: TextWeight::Normal,
+                    tone: UiTone::Muted,
+                    monospace: false,
+                    font_family: None,
+                    selectable: false,
+                    truncate: false,
+                },
+            ],
+        }],
+    };
+    let mut view = PluginView::new("dev.glimpse.html", probe.file_name.clone(), body);
+    view.title_icon = Some(IconToken::ExternalLink);
+    view.subtitle = Some(format!(
+        "Windows Shortcut · {}",
+        format_bytes(probe.file_size)
+    ));
+    view.inspector_sections.push(InspectorSection {
+        id: "lnk-details".to_string(),
+        title: "Windows Shortcut".to_string(),
+        priority: 20,
+        fields: vec![
+            InspectorField::kv("Type", "Windows Shortcut (.lnk)"),
+            InspectorField::kv("Size", format_bytes(probe.file_size)),
         ],
-        actions: Vec::new(),
-    })
+    });
+    Ok(view)
 }
 
 /// Pure-Rust Microsoft Shell Link (`.lnk`) binary parser (MS-SHLLINK).
-/// Extracts `LocalBasePathUnicode`, `LocalBasePath` + `CommonPathSuffix`, or `RELATIVE_PATH`.
 fn parse_lnk_target(data: &[u8], shortcut_dir: Option<&Path>) -> Option<String> {
-    // Header must be 0x4C bytes with ShellLink CLSID
     if data.len() < 76 || u32::from_le_bytes([data[0], data[1], data[2], data[3]]) != 0x0000_004C {
         return None;
     }
@@ -125,7 +207,6 @@ fn parse_lnk_target(data: &[u8], shortcut_dir: Option<&Path>) -> Option<String> 
 
     let mut pos = 76usize;
 
-    // Skip LinkTargetIDList
     if has_link_target_id_list {
         if pos + 2 > data.len() {
             return None;
@@ -134,7 +215,6 @@ fn parse_lnk_target(data: &[u8], shortcut_dir: Option<&Path>) -> Option<String> 
         pos = pos.checked_add(2 + id_list_size)?;
     }
 
-    // Parse LinkInfo structure
     if has_link_info && pos + 28 <= data.len() {
         let info_start = pos;
         let info_size =
@@ -148,7 +228,6 @@ fn parse_lnk_target(data: &[u8], shortcut_dir: Option<&Path>) -> Option<String> 
         if info_size >= 28 && info_start + info_size <= data.len() {
             let info_slice = &data[info_start..info_start + info_size];
             if (info_flags & 0x01) != 0 {
-                // VolumeIDAndLocalBasePath present
                 if info_hdr_size >= 0x24 && info_slice.len() >= 36 {
                     let uni_base_off = u32::from_le_bytes([
                         info_slice[28],
@@ -194,7 +273,6 @@ fn parse_lnk_target(data: &[u8], shortcut_dir: Option<&Path>) -> Option<String> 
         }
     }
 
-    // Fallback: StringData -> RELATIVE_PATH
     if has_name {
         pos = skip_counted_string(data, pos, is_unicode)?;
     }
@@ -271,7 +349,7 @@ fn skip_counted_string(data: &[u8], pos: usize, is_unicode: bool) -> Option<usiz
     read_counted_string(data, pos, is_unicode).map(|(_, next)| next)
 }
 
-fn decode_url_shortcut(probe: &FileProbe) -> Result<PreviewDocument> {
+fn decode_url_shortcut(probe: &FileProbe) -> Result<PluginView> {
     let (raw_bytes, _) = read_file_bounded(&probe.path, MAX_URL_BYTES)?;
     let raw = String::from_utf8_lossy(&raw_bytes).into_owned();
     let url = raw
@@ -286,55 +364,61 @@ fn decode_url_shortcut(probe: &FileProbe) -> Result<PreviewDocument> {
         })
         .unwrap_or_default();
 
-    let blocks = vec![
-        MarkdownBlock::Heading {
-            level: 2,
-            spans: vec![InlineSpan::Plain {
-                text: probe.file_name.clone(),
-            }],
-        },
-        MarkdownBlock::Paragraph {
-            spans: if url.is_empty() {
-                Vec::new()
-            } else {
-                vec![InlineSpan::Link {
-                    text: url.clone(),
-                    url: url.clone(),
-                }]
-            },
-        },
-    ];
+    let body = if !url.is_empty() {
+        UiNode::WebFrame {
+            id: "url-frame".to_string(),
+            source: WebFrameSource::Url { url: url.clone() },
+            checkerboard_bg: false,
+            wait_ipc_ready: false,
+        }
+    } else {
+        UiNode::muted_text("Internet Shortcut (.url) does not contain a URL= entry.")
+    };
 
-    Ok(PreviewDocument {
-        title: probe.file_name.clone(),
-        subtitle: Some("Internet Shortcut (.url)".to_string()),
-        decoder_id: "dev.glimpse.html".to_string(),
-        body: PreviewBody::Html {
-            blocks,
-            raw_html: raw,
-            source_highlighted_lines: None,
-            link_url: if url.is_empty() {
-                None
-            } else {
-                Some(url.clone())
-            },
-            source_path: None,
-            truncated: false,
-        },
-        properties: vec![
-            PropertyItem::new("Type", "Internet Shortcut (.url)"),
-            PropertyItem::new("URL", url),
-            PropertyItem::new("Size", format_bytes(probe.file_size)),
+    let mut view = PluginView::new("dev.glimpse.html", probe.file_name.clone(), body);
+    view.title_icon = Some(IconToken::Globe);
+    view.subtitle = Some("Internet Shortcut (.url)".to_string());
+    if !url.is_empty() {
+        view.header_items.push(HeaderItem::Button {
+            id: "open-browser".to_string(),
+            icon: Some(IconToken::ExternalLink),
+            label: Some("Open in Browser".to_string()),
+            tooltip: Some(url.clone()),
+            active: false,
+            primary: true,
+            disabled: false,
+            action: EventTarget::host(HostEffect::OpenUrl { url: url.clone() }),
+        });
+        view.default_copy = Some(DefaultCopy::Text {
+            text: url.clone(),
+            toast: Some("URL copied".to_string()),
+        });
+    }
+    view.inspector_sections.push(InspectorSection {
+        id: "url-details".to_string(),
+        title: "Internet Shortcut".to_string(),
+        priority: 20,
+        fields: vec![
+            InspectorField::kv("Type", "Internet Shortcut (.url)"),
+            InspectorField::copyable("URL", url),
+            InspectorField::kv("Size", format_bytes(probe.file_size)),
         ],
-        actions: Vec::new(),
-    })
+    });
+    Ok(view)
 }
 
-fn decode_mhtml(probe: &FileProbe, cancel: &CancelToken) -> Result<PreviewDocument> {
+fn decode_mhtml(
+    probe: &FileProbe,
+    session: &HtmlSession,
+    host: &HostBridge<'_>,
+    cancel: &CancelToken,
+) -> Result<PluginView> {
     let (raw_bytes, truncated) = read_file_bounded(&probe.path, MAX_HTML_BYTES)?;
     let raw_mhtml = String::from_utf8_lossy(&raw_bytes).into_owned();
     let html = extract_html_from_mhtml(&raw_mhtml);
-    build_html_doc(probe, &html, "MHTML", truncated, cancel)
+    build_html_view(
+        probe, &html, "MHTML", true, truncated, session, host, cancel,
+    )
 }
 
 fn extract_html_from_mhtml(raw: &str) -> String {
@@ -378,54 +462,589 @@ fn decode_quoted_printable(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn decode_html_file(probe: &FileProbe, cancel: &CancelToken) -> Result<PreviewDocument> {
+fn decode_html_file(
+    probe: &FileProbe,
+    session: &HtmlSession,
+    host: &HostBridge<'_>,
+    cancel: &CancelToken,
+) -> Result<PluginView> {
     let (raw_bytes, truncated) = read_file_bounded(&probe.path, MAX_HTML_BYTES)?;
     let raw_html = String::from_utf8_lossy(&raw_bytes).into_owned();
-    build_html_doc(probe, &raw_html, "HTML", truncated, cancel)
+    build_html_view(
+        probe, &raw_html, "HTML", false, truncated, session, host, cancel,
+    )
 }
 
-fn build_html_doc(
+fn styled_lines_to_inline_spans(lines: &[Vec<StyledSpan>]) -> Vec<InlineSpan> {
+    let mut out = Vec::new();
+    for (idx, line) in lines.iter().enumerate() {
+        if idx > 0 {
+            out.push(InlineSpan::Plain {
+                text: "\n".to_string(),
+            });
+        }
+        for sp in line {
+            out.push(InlineSpan::Colored {
+                text: sp.text.clone(),
+                rgb: sp.rgb,
+            });
+        }
+    }
+    out
+}
+
+fn render_html_table_node(
+    headers: &[Vec<InlineSpan>],
+    rows: &[Vec<Vec<InlineSpan>>],
+    alignments: &[TableAlignment],
+) -> UiNode {
+    let col_count = headers
+        .len()
+        .max(rows.iter().map(Vec::len).max().unwrap_or(0))
+        .max(1);
+    let mut table_rows = Vec::with_capacity(rows.len() + 2);
+    if !headers.is_empty() {
+        let cells: Vec<UiNode> = (0..col_count)
+            .map(|c| {
+                let justify = match alignments.get(c).copied().unwrap_or(TableAlignment::None) {
+                    TableAlignment::Right => Justify::End,
+                    TableAlignment::Center => Justify::Center,
+                    _ => Justify::Start,
+                };
+                UiNode::Stack {
+                    direction: Direction::Row,
+                    gap: 0.0,
+                    padding: 6.0,
+                    align: Align::Center,
+                    justify,
+                    surface: SurfaceStyle::None,
+                    border: false,
+                    rounded: false,
+                    fill: true,
+                    max_width: None,
+                    children: vec![UiNode::RichText {
+                        spans: headers.get(c).cloned().unwrap_or_default(),
+                        size: TextSize::Xs,
+                        quote_bar: false,
+                        indent_level: 0,
+                        prefix: None,
+                        checked: None,
+                    }],
+                }
+            })
+            .collect();
+        table_rows.push(UiNode::Stack {
+            direction: Direction::Row,
+            gap: 8.0,
+            padding: 4.0,
+            align: Align::Center,
+            justify: Justify::Start,
+            surface: SurfaceStyle::Secondary,
+            border: false,
+            rounded: false,
+            fill: false,
+            max_width: None,
+            children: cells,
+        });
+        table_rows.push(UiNode::Divider);
+    }
+    for (r_idx, row) in rows.iter().enumerate() {
+        let cells: Vec<UiNode> = (0..col_count)
+            .map(|c| {
+                let justify = match alignments.get(c).copied().unwrap_or(TableAlignment::None) {
+                    TableAlignment::Right => Justify::End,
+                    TableAlignment::Center => Justify::Center,
+                    _ => Justify::Start,
+                };
+                UiNode::Stack {
+                    direction: Direction::Row,
+                    gap: 0.0,
+                    padding: 6.0,
+                    align: Align::Center,
+                    justify,
+                    surface: SurfaceStyle::None,
+                    border: false,
+                    rounded: false,
+                    fill: true,
+                    max_width: None,
+                    children: vec![UiNode::RichText {
+                        spans: row.get(c).cloned().unwrap_or_default(),
+                        size: TextSize::Xs,
+                        quote_bar: false,
+                        indent_level: 0,
+                        prefix: None,
+                        checked: None,
+                    }],
+                }
+            })
+            .collect();
+        table_rows.push(UiNode::Stack {
+            direction: Direction::Row,
+            gap: 8.0,
+            padding: 4.0,
+            align: Align::Center,
+            justify: Justify::Start,
+            surface: if r_idx % 2 == 1 {
+                SurfaceStyle::Secondary
+            } else {
+                SurfaceStyle::None
+            },
+            border: false,
+            rounded: false,
+            fill: false,
+            max_width: None,
+            children: cells,
+        });
+    }
+    UiNode::Stack {
+        direction: Direction::Column,
+        gap: 0.0,
+        padding: 0.0,
+        align: Align::Stretch,
+        justify: Justify::Start,
+        surface: SurfaceStyle::Card,
+        border: true,
+        rounded: true,
+        fill: false,
+        max_width: None,
+        children: table_rows,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_html_view(
     probe: &FileProbe,
     html: &str,
     format_label: &str,
+    is_mhtml: bool,
     file_truncated: bool,
+    session: &HtmlSession,
+    host: &HostBridge<'_>,
     cancel: &CancelToken,
-) -> Result<PreviewDocument> {
+) -> Result<PluginView> {
     let (page_title, blocks, hit_block_limit) =
         parse_html_to_blocks(html, probe.path.parent(), cancel)?;
     let truncated = file_truncated || hit_block_limit;
 
-    let subtitle = Some(format!(
+    let mode = match session.mode.as_str() {
+        "webview" => "webview",
+        "source" => "source",
+        _ => "fast",
+    };
+
+    let (body, left_sidebar) = match mode {
+        "webview" => {
+            let source = if is_mhtml {
+                WebFrameSource::Html {
+                    html: html.to_string(),
+                }
+            } else {
+                WebFrameSource::LocalFile {
+                    path: probe.path.to_string_lossy().into_owned(),
+                }
+            };
+            (
+                UiNode::WebFrame {
+                    id: "html-web".to_string(),
+                    source,
+                    checkerboard_bg: false,
+                    wait_ipc_ready: false,
+                },
+                None,
+            )
+        }
+        "source" => {
+            let hl_lines = host
+                .call_capability::<HighlightRequest, HighlightResponse>(
+                    cap::TEXT_HIGHLIGHT,
+                    &HighlightRequest {
+                        content: html.to_string(),
+                        language_hint: Some("html".to_string()),
+                        file_name: probe.file_name.clone(),
+                        left_context: None,
+                        max_lines: None,
+                    },
+                )
+                .ok()
+                .flatten()
+                .and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
+            (
+                UiNode::VirtualText {
+                    id: "html-source".to_string(),
+                    content: html.to_string(),
+                    language: Some("HTML".to_string()),
+                    file_name: probe.file_name.clone(),
+                    highlighted_lines: hl_lines,
+                    show_line_numbers: true,
+                    allow_word_wrap: true,
+                    allow_minimap: true,
+                    highlight_capability: Some(cap::TEXT_HIGHLIGHT.to_string()),
+                },
+                None,
+            )
+        }
+        _ => {
+            let mut list_items = Vec::with_capacity(blocks.len());
+            let mut toc_items = Vec::new();
+            for (idx, block) in blocks.iter().enumerate() {
+                match block {
+                    HtmlBlock::Heading { level, spans } => {
+                        let plain = spans_plain_text(spans);
+                        let size = match level {
+                            1 => TextSize::H1,
+                            2 => TextSize::H2,
+                            3 => TextSize::H3,
+                            4 => TextSize::Lg,
+                            _ => TextSize::Md,
+                        };
+                        toc_items.push(ListItem {
+                            id: format!("htoc-{idx}"),
+                            depth: level.saturating_sub(1).min(4),
+                            selected: false,
+                            searchable_text: plain.clone(),
+                            on_click: Some(EventTarget::host(HostEffect::ScrollListTo {
+                                list_id: "html-body".to_string(),
+                                index: idx,
+                            })),
+                            content: UiNode::Text {
+                                text: plain.clone(),
+                                size: TextSize::Xs,
+                                weight: if *level <= 2 {
+                                    TextWeight::Semibold
+                                } else {
+                                    TextWeight::Normal
+                                },
+                                tone: UiTone::Default,
+                                monospace: false,
+                                font_family: None,
+                                selectable: false,
+                                truncate: true,
+                            },
+                        });
+                        list_items.push(ListItem {
+                            id: format!("hblk-{idx}"),
+                            depth: 0,
+                            selected: false,
+                            searchable_text: plain,
+                            on_click: None,
+                            content: UiNode::RichText {
+                                spans: spans.clone(),
+                                size,
+                                quote_bar: false,
+                                indent_level: 0,
+                                prefix: None,
+                                checked: None,
+                            },
+                        });
+                    }
+                    HtmlBlock::Paragraph { spans } => {
+                        list_items.push(ListItem {
+                            id: format!("hblk-{idx}"),
+                            depth: 0,
+                            selected: false,
+                            searchable_text: spans_plain_text(spans),
+                            on_click: None,
+                            content: UiNode::RichText {
+                                spans: spans.clone(),
+                                size: TextSize::Sm,
+                                quote_bar: false,
+                                indent_level: 0,
+                                prefix: None,
+                                checked: None,
+                            },
+                        });
+                    }
+                    HtmlBlock::BlockQuote { spans } => {
+                        list_items.push(ListItem {
+                            id: format!("hblk-{idx}"),
+                            depth: 0,
+                            selected: false,
+                            searchable_text: spans_plain_text(spans),
+                            on_click: None,
+                            content: UiNode::RichText {
+                                spans: spans.clone(),
+                                size: TextSize::Sm,
+                                quote_bar: true,
+                                indent_level: 0,
+                                prefix: None,
+                                checked: None,
+                            },
+                        });
+                    }
+                    HtmlBlock::ListItem {
+                        ordered,
+                        index,
+                        depth,
+                        spans,
+                    } => {
+                        let prefix = if *ordered {
+                            format!("{}.", index.unwrap_or(1))
+                        } else {
+                            "•".to_string()
+                        };
+                        list_items.push(ListItem {
+                            id: format!("hblk-{idx}"),
+                            depth: 0,
+                            selected: false,
+                            searchable_text: spans_plain_text(spans),
+                            on_click: None,
+                            content: UiNode::RichText {
+                                spans: spans.clone(),
+                                size: TextSize::Sm,
+                                quote_bar: false,
+                                indent_level: *depth,
+                                prefix: Some(prefix),
+                                checked: None,
+                            },
+                        });
+                    }
+                    HtmlBlock::Rule => {
+                        list_items.push(ListItem {
+                            id: format!("hblk-{idx}"),
+                            depth: 0,
+                            selected: false,
+                            searchable_text: String::new(),
+                            on_click: None,
+                            content: UiNode::Divider,
+                        });
+                    }
+                    HtmlBlock::Table {
+                        headers,
+                        rows,
+                        alignments,
+                    } => {
+                        list_items.push(ListItem {
+                            id: format!("hblk-{idx}"),
+                            depth: 0,
+                            selected: false,
+                            searchable_text: headers
+                                .iter()
+                                .map(|h| spans_plain_text(h))
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                            on_click: None,
+                            content: render_html_table_node(headers, rows, alignments),
+                        });
+                    }
+                    HtmlBlock::Image {
+                        alt,
+                        src,
+                        resolved_path,
+                    } => {
+                        let (source, click) = if let Some(local) = resolved_path {
+                            (
+                                MediaSource::FilePath {
+                                    path: local.clone(),
+                                },
+                                Some(EventTarget::host(HostEffect::OpenPath {
+                                    path: local.clone(),
+                                })),
+                            )
+                        } else {
+                            (
+                                MediaSource::RemoteUrl { url: src.clone() },
+                                Some(EventTarget::host(HostEffect::OpenUrl { url: src.clone() })),
+                            )
+                        };
+                        list_items.push(ListItem {
+                            id: format!("hblk-{idx}"),
+                            depth: 0,
+                            selected: false,
+                            searchable_text: alt.clone(),
+                            on_click: None,
+                            content: UiNode::MediaStage {
+                                id: format!("himg-{idx}"),
+                                source,
+                                width: None,
+                                height: None,
+                                interactive: false,
+                                max_height: Some(460.0),
+                                caption: (!alt.is_empty()).then(|| alt.clone()),
+                                on_click: click,
+                            },
+                        });
+                    }
+                    HtmlBlock::CodeBlock { code } => {
+                        let hl = host
+                            .call_capability::<HighlightRequest, HighlightResponse>(
+                                cap::TEXT_HIGHLIGHT,
+                                &HighlightRequest {
+                                    content: code.clone(),
+                                    language_hint: None,
+                                    file_name: String::new(),
+                                    left_context: None,
+                                    max_lines: Some(400),
+                                },
+                            )
+                            .ok()
+                            .flatten();
+                        let code_node = if let Some(resp) = hl
+                            && !resp.lines.is_empty()
+                        {
+                            UiNode::RichText {
+                                spans: styled_lines_to_inline_spans(&resp.lines),
+                                size: TextSize::Xs,
+                                quote_bar: false,
+                                indent_level: 0,
+                                prefix: None,
+                                checked: None,
+                            }
+                        } else {
+                            UiNode::Text {
+                                text: code.clone(),
+                                size: TextSize::Xs,
+                                weight: TextWeight::Normal,
+                                tone: UiTone::Default,
+                                monospace: true,
+                                font_family: None,
+                                selectable: true,
+                                truncate: false,
+                            }
+                        };
+                        list_items.push(ListItem {
+                            id: format!("hblk-{idx}"),
+                            depth: 0,
+                            selected: false,
+                            searchable_text: code.clone(),
+                            on_click: None,
+                            content: UiNode::Stack {
+                                direction: Direction::Column,
+                                gap: 6.0,
+                                padding: 12.0,
+                                align: Align::Stretch,
+                                justify: Justify::Start,
+                                surface: SurfaceStyle::Secondary,
+                                border: true,
+                                rounded: true,
+                                fill: false,
+                                max_width: None,
+                                children: vec![code_node],
+                            },
+                        });
+                    }
+                }
+            }
+
+            let sidebar = (!toc_items.is_empty()).then(|| SidebarSlot {
+                id: "html-toc".to_string(),
+                title: Some("Outline".to_string()),
+                default_width: 220.0,
+                min_width: 150.0,
+                max_width: 360.0,
+                default_open: true,
+                body: Box::new(UiNode::VirtualList {
+                    id: "html-toc-list".to_string(),
+                    items: toc_items,
+                    fixed_item_height: Some(28.0),
+                    empty_message: Some("No headings".to_string()),
+                }),
+            });
+
+            (
+                UiNode::VirtualList {
+                    id: "html-body".to_string(),
+                    items: list_items,
+                    fixed_item_height: None,
+                    empty_message: Some("Empty HTML document".to_string()),
+                },
+                sidebar,
+            )
+        }
+    };
+
+    let mut view = PluginView::new("dev.glimpse.html", probe.file_name.clone(), body);
+    view.title_icon = Some(IconToken::Globe);
+    view.subtitle = Some(format!(
         "{format_label} · {} · {} blocks",
         format_bytes(probe.file_size),
         blocks.len()
     ));
+    view.session_state = serde_json::to_string(&HtmlSession {
+        mode: mode.to_string(),
+    })
+    .ok();
+    view.left_sidebar = left_sidebar;
+    view.default_copy = Some(DefaultCopy::Text {
+        text: html.to_string(),
+        toast: None,
+    });
 
-    let mut properties = vec![
-        PropertyItem::new("Type", format_label),
-        PropertyItem::new("Size", format_bytes(probe.file_size)),
-        PropertyItem::new("Blocks", blocks.len().to_string()),
-    ];
-    if let Some(t) = page_title {
-        properties.insert(0, PropertyItem::new("Title", t));
+    view.header_items.push(HeaderItem::Segmented {
+        id: "html-mode".to_string(),
+        selected: mode.to_string(),
+        options: vec![
+            SegmentOption {
+                value: "fast".to_string(),
+                icon: Some(IconToken::Eye),
+                label: "Fast".to_string(),
+                tooltip: Some("Instant native GPUI preview (0 WebView)".to_string()),
+                action: EventTarget::plugin_with("mode", "fast"),
+            },
+            SegmentOption {
+                value: "webview".to_string(),
+                icon: Some(IconToken::Globe),
+                label: "WebView".to_string(),
+                tooltip: Some("Full browser engine rendering".to_string()),
+                action: EventTarget::plugin_with("mode", "webview"),
+            },
+            SegmentOption {
+                value: "source".to_string(),
+                icon: Some(IconToken::Code),
+                label: "Source".to_string(),
+                tooltip: Some("Raw HTML source".to_string()),
+                action: EventTarget::plugin_with("mode", "source"),
+            },
+        ],
+    });
+    if mode == "source" {
+        view.header_items.push(HeaderItem::Button {
+            id: "wrap".to_string(),
+            icon: Some(IconToken::TextWrap),
+            label: None,
+            tooltip: Some("Toggle Word Wrap (Alt+Z)".to_string()),
+            active: false,
+            primary: false,
+            disabled: false,
+            action: EventTarget::host(HostEffect::ToggleWordWrap),
+        });
+        view.header_items.push(HeaderItem::Button {
+            id: "minimap".to_string(),
+            icon: Some(IconToken::Map),
+            label: None,
+            tooltip: Some("Toggle Minimap".to_string()),
+            active: false,
+            primary: false,
+            disabled: false,
+            action: EventTarget::host(HostEffect::ToggleMinimap),
+        });
     }
 
-    Ok(PreviewDocument {
-        title: probe.file_name.clone(),
-        subtitle,
-        decoder_id: "dev.glimpse.html".to_string(),
-        body: PreviewBody::Html {
-            blocks,
-            raw_html: html.to_string(),
-            // Source and code highlights are enriched once centrally in `glimpse-worker`.
-            source_highlighted_lines: None,
-            link_url: None,
-            source_path: Some(probe.path.to_string_lossy().into_owned()),
-            truncated,
-        },
-        properties,
-        actions: vec![PreviewAction::new("copy_text", "Copy HTML").with_shortcut("Ctrl+C")],
-    })
+    let mut st_fmt = StatusItem::left("html-fmt", format_label);
+    st_fmt.priority = 10;
+    view.status_items.push(st_fmt);
+    if truncated {
+        let mut st_trunc = StatusItem::left("html-trunc", "Truncated");
+        st_trunc.tone = UiTone::Warning;
+        st_trunc.priority = 20;
+        view.status_items.push(st_trunc);
+    }
+
+    let mut fields = vec![
+        InspectorField::kv("Type", format_label),
+        InspectorField::kv("Size", format_bytes(probe.file_size)),
+        InspectorField::kv("Blocks", blocks.len().to_string()),
+    ];
+    if let Some(t) = page_title {
+        fields.insert(0, InspectorField::kv("Title", t));
+    }
+    view.inspector_sections.push(InspectorSection {
+        id: "html-details".to_string(),
+        title: "HTML Document".to_string(),
+        priority: 20,
+        fields,
+    });
+
+    Ok(view)
 }
 
 fn push_inline_span(spans: &mut Vec<InlineSpan>, span: InlineSpan) {
@@ -471,7 +1090,7 @@ fn trim_inline_spans(mut spans: Vec<InlineSpan>) -> Vec<InlineSpan> {
     spans
 }
 
-fn push_html_block(blocks: &mut Vec<MarkdownBlock>, block: MarkdownBlock, hit_limit: &mut bool) {
+fn push_html_block(blocks: &mut Vec<HtmlBlock>, block: HtmlBlock, hit_limit: &mut bool) {
     if blocks.len() < MAX_BLOCKS {
         blocks.push(block);
     } else {
@@ -504,7 +1123,7 @@ fn parse_html_to_blocks(
     html: &str,
     base_dir: Option<&Path>,
     cancel: &CancelToken,
-) -> Result<(Option<String>, Vec<MarkdownBlock>, bool)> {
+) -> Result<(Option<String>, Vec<HtmlBlock>, bool)> {
     let mut blocks = Vec::new();
     let mut hit_block_limit = false;
     let mut page_title: Option<String> = None;
@@ -548,18 +1167,14 @@ fn parse_html_to_blocks(
     };
 
     let flush_paragraph =
-        |blocks: &mut Vec<MarkdownBlock>, hit_limit: &mut bool, sp: &mut Vec<InlineSpan>| {
+        |blocks: &mut Vec<HtmlBlock>, hit_limit: &mut bool, sp: &mut Vec<InlineSpan>| {
             let trimmed = trim_inline_spans(std::mem::take(sp));
             if has_non_empty_spans(&trimmed) {
-                push_html_block(
-                    blocks,
-                    MarkdownBlock::Paragraph { spans: trimmed },
-                    hit_limit,
-                );
+                push_html_block(blocks, HtmlBlock::Paragraph { spans: trimmed }, hit_limit);
             }
         };
 
-    let flush_list_item = |blocks: &mut Vec<MarkdownBlock>,
+    let flush_list_item = |blocks: &mut Vec<HtmlBlock>,
                            hit_limit: &mut bool,
                            list_stack: &mut [Option<u64>],
                            sp: &mut Vec<InlineSpan>| {
@@ -576,11 +1191,10 @@ fn parse_html_to_blocks(
             };
             push_html_block(
                 blocks,
-                MarkdownBlock::ListItem {
+                HtmlBlock::ListItem {
                     ordered,
                     index,
                     depth,
-                    checked: None,
                     spans: trimmed,
                 },
                 hit_limit,
@@ -667,14 +1281,7 @@ fn parse_html_to_blocks(
                     if !code.is_empty() {
                         push_html_block(
                             &mut blocks,
-                            MarkdownBlock::CodeBlock {
-                                language: None,
-                                code,
-                                // Highlighted centrally once in disposable `glimpse-worker`.
-                                highlighted_lines: None,
-                                rendered_svg: None,
-                                render_error: None,
-                            },
+                            HtmlBlock::CodeBlock { code },
                             &mut hit_block_limit,
                         );
                     }
@@ -705,7 +1312,7 @@ fn parse_html_to_blocks(
                         if has_non_empty_spans(&heading_spans) {
                             push_html_block(
                                 &mut blocks,
-                                MarkdownBlock::Heading {
+                                HtmlBlock::Heading {
                                     level: heading_level.take().unwrap_or(lvl),
                                     spans: heading_spans,
                                 },
@@ -741,7 +1348,7 @@ fn parse_html_to_blocks(
                 }
                 "hr" => {
                     flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
-                    push_html_block(&mut blocks, MarkdownBlock::Rule, &mut hit_block_limit);
+                    push_html_block(&mut blocks, HtmlBlock::Rule, &mut hit_block_limit);
                 }
                 "blockquote" => {
                     if is_closing {
@@ -750,7 +1357,7 @@ fn parse_html_to_blocks(
                         if has_non_empty_spans(&quote_spans) {
                             push_html_block(
                                 &mut blocks,
-                                MarkdownBlock::BlockQuote { spans: quote_spans },
+                                HtmlBlock::BlockQuote { spans: quote_spans },
                                 &mut hit_block_limit,
                             );
                         }
@@ -833,7 +1440,7 @@ fn parse_html_to_blocks(
                         if !table_headers.is_empty() || !table_rows.is_empty() {
                             push_html_block(
                                 &mut blocks,
-                                MarkdownBlock::Table {
+                                HtmlBlock::Table {
                                     headers: std::mem::take(&mut table_headers),
                                     rows: std::mem::take(&mut table_rows),
                                     alignments: std::mem::take(&mut table_alignments),
@@ -903,10 +1510,10 @@ fn parse_html_to_blocks(
                     if !in_table && let Some(src) = extract_attr(attrs, "src") {
                         flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
                         let alt = extract_attr(attrs, "alt").unwrap_or_default();
-                        let resolved_path = resolve_local_asset_path(&src, base_dir);
+                        let resolved_path = resolve_asset(&src, base_dir);
                         push_html_block(
                             &mut blocks,
-                            MarkdownBlock::Image {
+                            HtmlBlock::Image {
                                 alt,
                                 src,
                                 resolved_path,
@@ -1001,6 +1608,63 @@ fn parse_html_to_blocks(
     Ok((page_title, blocks, hit_block_limit))
 }
 
+fn extract_html_attr(attrs: &str, name: &str) -> Option<String> {
+    let bytes = attrs.as_bytes();
+    let needle = name.as_bytes();
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+
+    while i + needle.len() < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            quote = Some(b);
+            i += 1;
+            continue;
+        }
+        let prev_ok = i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'\r' | b'\n');
+        if prev_ok && bytes[i..i + needle.len()].eq_ignore_ascii_case(needle) {
+            let mut k = i + needle.len();
+            while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            if k < bytes.len() && bytes[k] == b'=' {
+                k += 1;
+                while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if let Some(&q) = bytes.get(k)
+                    && (q == b'"' || q == b'\'')
+                {
+                    let start = k + 1;
+                    if let Some(rel_end) = bytes[start..].iter().position(|&c| c == q) {
+                        return Some(attrs[start..start + rel_end].to_string());
+                    }
+                } else {
+                    let start = k;
+                    while k < bytes.len()
+                        && !bytes[k].is_ascii_whitespace()
+                        && !matches!(bytes[k], b'>' | b'/')
+                    {
+                        k += 1;
+                    }
+                    if k > start {
+                        return Some(attrs[start..k].to_string());
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 fn extract_attr(attrs: &str, name: &str) -> Option<String> {
     extract_html_attr(attrs, name).map(|v| decode_html_entities(&v))
 }
@@ -1043,7 +1707,6 @@ fn collapse_inline_ws(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glimpse_core::spans_plain_text;
     use std::fs;
 
     #[test]
@@ -1066,18 +1729,18 @@ mod tests {
         assert_eq!(title.as_deref(), Some("Hello Glimpse"));
         assert!(blocks.iter().any(|b| matches!(
             b,
-            MarkdownBlock::Heading { level: 1, spans }
+            HtmlBlock::Heading { level: 1, spans }
                 if spans_plain_text(spans) == "Welcome v2"
                     && spans.iter().any(|s| matches!(s, InlineSpan::Code { text } if text == "v2"))
         )));
         assert!(blocks.iter().any(|b| matches!(
             b,
-            MarkdownBlock::ListItem { depth: 1, spans, .. }
+            HtmlBlock::ListItem { depth: 1, spans, .. }
                 if spans_plain_text(spans) == "Nested"
         )));
         assert!(blocks.iter().any(|b| matches!(
             b,
-            MarkdownBlock::Table { headers, rows, alignments }
+            HtmlBlock::Table { headers, rows, alignments }
                 if headers.iter().map(|c| spans_plain_text(c)).collect::<Vec<_>>() == ["Key", "Val"]
                     && rows.len() == 1
                     && alignments.first() == Some(&TableAlignment::Center)
@@ -1098,15 +1761,21 @@ mod tests {
         .unwrap();
 
         let probe = FileProbe::from_path(&path).unwrap();
-        let doc = HtmlDecoder.decode(&probe, &CancelToken::new()).unwrap();
-        match doc.body {
-            PreviewBody::Html { link_url, .. } => {
-                assert_eq!(
-                    link_url.as_deref(),
-                    Some("https://github.com/RainVice/glimpse")
-                );
+        let view = open_html(
+            &probe,
+            &HtmlSession::default(),
+            &HostBridge::noop(),
+            &CancelToken::new(),
+        )
+        .unwrap();
+        match view.body {
+            UiNode::WebFrame {
+                source: WebFrameSource::Url { url },
+                ..
+            } => {
+                assert_eq!(url, "https://github.com/RainVice/glimpse");
             }
-            other => panic!("expected Html body, got {other:?}"),
+            other => panic!("expected WebFrame Url body, got {other:?}"),
         }
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1123,18 +1792,22 @@ mod tests {
         fs::write(&path, content).unwrap();
 
         let probe = FileProbe::from_path(&path).unwrap();
-        let doc = HtmlDecoder.decode(&probe, &CancelToken::new()).unwrap();
-        match doc.body {
-            PreviewBody::Html {
-                raw_html,
-                truncated,
-                ..
-            } => {
-                assert!(truncated);
-                assert_eq!(raw_html.len(), MAX_HTML_BYTES);
+        let view = open_html(
+            &probe,
+            &HtmlSession {
+                mode: "source".to_string(),
+            },
+            &HostBridge::noop(),
+            &CancelToken::new(),
+        )
+        .unwrap();
+        match view.body {
+            UiNode::VirtualText { content, .. } => {
+                assert_eq!(content.len(), MAX_HTML_BYTES);
             }
-            other => panic!("expected Html body, got {other:?}"),
+            other => panic!("expected VirtualText source body, got {other:?}"),
         }
+        assert!(view.status_items.iter().any(|s| s.id == "html-trunc"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

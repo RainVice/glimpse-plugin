@@ -1,90 +1,852 @@
 use std::{fs::File, io::Read, path::Path};
 
 use anyhow::{Result, bail};
-use glimpse_core::{
-    CancelToken, Decoder, FileProbe, InlineSpan, MarkdownBlock, PreviewAction, PreviewBody,
-    PreviewDocument, PropertyItem, TableAlignment, extract_html_attr, format_bytes,
-    looks_like_mermaid, resolve_local_asset_path,
+use glimpse_plugin_sdk::{
+    Align, CancelToken, DefaultCopy, Direction, EventTarget, FileProbe, HeaderItem,
+    HighlightRequest, HighlightResponse, HostBridge, HostEffect, IconToken, InlineSpan,
+    InspectorField, InspectorSection, Justify, ListItem, MediaSource, PluginView, SegmentOption,
+    SidebarSlot, StatusItem, StyledSpan, SurfaceStyle, TableAlignment, TextSize, TextWeight,
+    UiNode, UiTone, cap, format_bytes, resolve_local_asset_path, spans_plain_text,
 };
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use serde::{Deserialize, Serialize};
 
 const MAX_MARKDOWN_BYTES: usize = 512 * 1024;
 const MAX_BLOCKS: usize = 4_000;
 
-pub struct MarkdownDecoder;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarkdownSession {
+    pub mode: String,
+    pub mermaid_source_blocks: Vec<usize>,
+}
 
-impl Decoder for MarkdownDecoder {
-    fn id(&self) -> &'static str {
-        "dev.glimpse.markdown"
+impl Default for MarkdownSession {
+    fn default() -> Self {
+        Self {
+            mode: "rendered".to_string(),
+            mermaid_source_blocks: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum MarkdownBlock {
+    Heading {
+        level: u8,
+        spans: Vec<InlineSpan>,
+    },
+    Paragraph {
+        spans: Vec<InlineSpan>,
+    },
+    BlockQuote {
+        spans: Vec<InlineSpan>,
+    },
+    CodeBlock {
+        language: Option<String>,
+        code: String,
+        rendered_svg: Option<String>,
+        render_error: Option<String>,
+    },
+    ListItem {
+        ordered: bool,
+        index: Option<u64>,
+        depth: u8,
+        checked: Option<bool>,
+        spans: Vec<InlineSpan>,
+    },
+    Rule,
+    Table {
+        headers: Vec<Vec<InlineSpan>>,
+        rows: Vec<Vec<Vec<InlineSpan>>>,
+        alignments: Vec<TableAlignment>,
+    },
+    Image {
+        alt: String,
+        src: String,
+        resolved_path: Option<String>,
+    },
+}
+
+fn extract_html_attr(attrs: &str, name: &str) -> Option<String> {
+    let bytes = attrs.as_bytes();
+    let needle = name.as_bytes();
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+
+    while i + needle.len() < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            quote = Some(b);
+            i += 1;
+            continue;
+        }
+        let prev_ok = i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'\r' | b'\n');
+        if prev_ok && bytes[i..i + needle.len()].eq_ignore_ascii_case(needle) {
+            let mut k = i + needle.len();
+            while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            if k < bytes.len() && bytes[k] == b'=' {
+                k += 1;
+                while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if let Some(&q) = bytes.get(k)
+                    && (q == b'"' || q == b'\'')
+                {
+                    let start = k + 1;
+                    if let Some(rel_end) = bytes[start..].iter().position(|&c| c == q) {
+                        return Some(attrs[start..start + rel_end].to_string());
+                    }
+                } else {
+                    let start = k;
+                    while k < bytes.len()
+                        && !bytes[k].is_ascii_whitespace()
+                        && !matches!(bytes[k], b'>' | b'/')
+                    {
+                        k += 1;
+                    }
+                    if k > start {
+                        return Some(attrs[start..k].to_string());
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn looks_like_mermaid(content: &str) -> bool {
+    for raw_line in content.lines().take(24) {
+        let line = raw_line.trim().trim_start_matches('\u{FEFF}');
+        if line.is_empty() || line.starts_with("%%") {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        return lower.starts_with("flowchart ")
+            || lower == "flowchart"
+            || lower.starts_with("graph ")
+            || lower == "sequencediagram"
+            || lower.starts_with("sequencediagram ")
+            || lower == "classdiagram"
+            || lower.starts_with("classdiagram ")
+            || lower == "statediagram"
+            || lower.starts_with("statediagram-v2")
+            || lower == "erdiagram"
+            || lower == "gantt"
+            || lower == "pie"
+            || lower.starts_with("pie ")
+            || lower == "mindmap"
+            || lower == "gitgraph"
+            || lower == "timeline"
+            || lower == "journey"
+            || lower.starts_with("quadrantchart")
+            || lower.starts_with("requirementdiagram")
+            || lower.starts_with("c4context")
+            || lower.starts_with("xychart-beta")
+            || lower.starts_with("block-beta")
+            || lower.starts_with("sankey-beta")
+            || lower.starts_with("packet-beta");
+    }
+    false
+}
+
+fn resolve_asset(src: &str, base_dir: Option<&Path>) -> Option<String> {
+    base_dir.and_then(|dir| resolve_local_asset_path(dir, src))
+}
+
+fn styled_lines_to_inline_spans(lines: &[Vec<StyledSpan>]) -> Vec<InlineSpan> {
+    let mut out = Vec::new();
+    for (idx, line) in lines.iter().enumerate() {
+        if idx > 0 {
+            out.push(InlineSpan::Plain {
+                text: "\n".to_string(),
+            });
+        }
+        for sp in line {
+            out.push(InlineSpan::Colored {
+                text: sp.text.clone(),
+                rgb: sp.rgb,
+            });
+        }
+    }
+    out
+}
+
+fn render_markdown_table_node(
+    headers: &[Vec<InlineSpan>],
+    rows: &[Vec<Vec<InlineSpan>>],
+    alignments: &[TableAlignment],
+) -> UiNode {
+    let col_count = headers
+        .len()
+        .max(rows.iter().map(Vec::len).max().unwrap_or(0))
+        .max(1);
+
+    let mut table_rows = Vec::with_capacity(rows.len() + 2);
+    if !headers.is_empty() {
+        let header_cells: Vec<UiNode> = (0..col_count)
+            .map(|c| {
+                let spans = headers.get(c).cloned().unwrap_or_default();
+                let justify = match alignments.get(c).copied().unwrap_or(TableAlignment::None) {
+                    TableAlignment::Right => Justify::End,
+                    TableAlignment::Center => Justify::Center,
+                    _ => Justify::Start,
+                };
+                UiNode::Stack {
+                    direction: Direction::Row,
+                    gap: 0.0,
+                    padding: 6.0,
+                    align: Align::Center,
+                    justify,
+                    surface: SurfaceStyle::None,
+                    border: false,
+                    rounded: false,
+                    fill: true,
+                    max_width: None,
+                    children: vec![UiNode::RichText {
+                        spans,
+                        size: TextSize::Xs,
+                        quote_bar: false,
+                        indent_level: 0,
+                        prefix: None,
+                        checked: None,
+                    }],
+                }
+            })
+            .collect();
+        table_rows.push(UiNode::Stack {
+            direction: Direction::Row,
+            gap: 8.0,
+            padding: 4.0,
+            align: Align::Center,
+            justify: Justify::Start,
+            surface: SurfaceStyle::Secondary,
+            border: false,
+            rounded: false,
+            fill: false,
+            max_width: None,
+            children: header_cells,
+        });
+        table_rows.push(UiNode::Divider);
     }
 
-    fn priority(&self) -> i32 {
-        55
-    }
-
-    fn can_handle(&self, probe: &FileProbe) -> bool {
-        if probe.is_dir {
-            return false;
-        }
-        matches!(
-            probe.extension.as_deref(),
-            Some("md" | "markdown" | "mdown" | "mkd" | "mdx")
-        )
-    }
-
-    fn decode(&self, probe: &FileProbe, cancel: &CancelToken) -> Result<PreviewDocument> {
-        if cancel.is_cancelled() {
-            bail!("markdown decode cancelled");
-        }
-        let mut raw_bytes = Vec::new();
-        let mut file_truncated = false;
-        if probe.file_size > 0 {
-            let mut file = File::open(&probe.path)?;
-            let to_read = usize::try_from(probe.file_size.min(MAX_MARKDOWN_BYTES as u64))
-                .unwrap_or(MAX_MARKDOWN_BYTES);
-            file_truncated = probe.file_size > to_read as u64;
-            raw_bytes.resize(to_read, 0);
-            let n = file.read(&mut raw_bytes)?;
-            raw_bytes.truncate(n);
-        }
-
-        let raw_markdown = String::from_utf8_lossy(&raw_bytes).into_owned();
-        let base_dir = probe.path.parent();
-        let (blocks, hit_block_limit) = parse_markdown_blocks(&raw_markdown, base_dir, cancel)?;
-        let truncated = file_truncated || hit_block_limit;
-        let headings = blocks
-            .iter()
-            .filter(|b| matches!(b, MarkdownBlock::Heading { .. }))
-            .count();
-
-        let subtitle = Some(format!(
-            "Markdown · {} · {} blocks",
-            format_bytes(probe.file_size),
-            blocks.len()
-        ));
-
-        let properties = vec![
-            PropertyItem::new("Type", "Markdown"),
-            PropertyItem::new("Size", format_bytes(probe.file_size)),
-            PropertyItem::new("Headings", headings.to_string()),
-            PropertyItem::new("Blocks", blocks.len().to_string()),
-        ];
-
-        Ok(PreviewDocument {
-            title: probe.file_name.clone(),
-            subtitle,
-            decoder_id: self.id().to_string(),
-            body: PreviewBody::Markdown {
-                blocks,
-                raw_markdown,
-                // Source and fenced code highlights are enriched once centrally in `glimpse-worker`.
-                source_highlighted_lines: None,
-                truncated,
+    for (r_idx, row) in rows.iter().enumerate() {
+        let cells: Vec<UiNode> = (0..col_count)
+            .map(|c| {
+                let spans = row.get(c).cloned().unwrap_or_default();
+                let justify = match alignments.get(c).copied().unwrap_or(TableAlignment::None) {
+                    TableAlignment::Right => Justify::End,
+                    TableAlignment::Center => Justify::Center,
+                    _ => Justify::Start,
+                };
+                UiNode::Stack {
+                    direction: Direction::Row,
+                    gap: 0.0,
+                    padding: 6.0,
+                    align: Align::Center,
+                    justify,
+                    surface: SurfaceStyle::None,
+                    border: false,
+                    rounded: false,
+                    fill: true,
+                    max_width: None,
+                    children: vec![UiNode::RichText {
+                        spans,
+                        size: TextSize::Xs,
+                        quote_bar: false,
+                        indent_level: 0,
+                        prefix: None,
+                        checked: None,
+                    }],
+                }
+            })
+            .collect();
+        table_rows.push(UiNode::Stack {
+            direction: Direction::Row,
+            gap: 8.0,
+            padding: 4.0,
+            align: Align::Center,
+            justify: Justify::Start,
+            surface: if r_idx % 2 == 1 {
+                SurfaceStyle::Secondary
+            } else {
+                SurfaceStyle::None
             },
-            properties,
-            actions: vec![PreviewAction::new("copy_text", "Copy Markdown").with_shortcut("Ctrl+C")],
-        })
+            border: false,
+            rounded: false,
+            fill: false,
+            max_width: None,
+            children: cells,
+        });
     }
+
+    UiNode::Stack {
+        direction: Direction::Column,
+        gap: 0.0,
+        padding: 0.0,
+        align: Align::Stretch,
+        justify: Justify::Start,
+        surface: SurfaceStyle::Card,
+        border: true,
+        rounded: true,
+        fill: false,
+        max_width: None,
+        children: table_rows,
+    }
+}
+
+pub fn open_markdown(
+    probe: &FileProbe,
+    session: &MarkdownSession,
+    host: &HostBridge<'_>,
+    cancel: &CancelToken,
+) -> Result<PluginView> {
+    if probe.is_dir {
+        bail!("markdown plugin does not open directories");
+    }
+    if cancel.is_cancelled() {
+        bail!("markdown decode cancelled");
+    }
+
+    let mut raw_bytes = Vec::new();
+    let mut file_truncated = false;
+    if probe.file_size > 0 {
+        let mut file = File::open(&probe.path)?;
+        let to_read = usize::try_from(probe.file_size.min(MAX_MARKDOWN_BYTES as u64))
+            .unwrap_or(MAX_MARKDOWN_BYTES);
+        file_truncated = probe.file_size > to_read as u64;
+        raw_bytes.resize(to_read, 0);
+        let n = file.read(&mut raw_bytes)?;
+        raw_bytes.truncate(n);
+    }
+
+    let raw_markdown = String::from_utf8_lossy(&raw_bytes).into_owned();
+    let base_dir = probe.path.parent();
+    let (blocks, hit_block_limit) = parse_markdown_blocks(&raw_markdown, base_dir, cancel)?;
+    let truncated = file_truncated || hit_block_limit;
+    let heading_count = blocks
+        .iter()
+        .filter(|b| matches!(b, MarkdownBlock::Heading { .. }))
+        .count();
+
+    let is_source = session.mode == "source";
+
+    let (body, left_sidebar) = if is_source {
+        let hl_lines = host
+            .call_capability::<HighlightRequest, HighlightResponse>(
+                cap::TEXT_HIGHLIGHT,
+                &HighlightRequest {
+                    content: raw_markdown.clone(),
+                    language_hint: Some("md".to_string()),
+                    file_name: probe.file_name.clone(),
+                    left_context: None,
+                    max_lines: None,
+                },
+            )
+            .ok()
+            .flatten()
+            .and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
+
+        (
+            UiNode::VirtualText {
+                id: "md-source".to_string(),
+                content: raw_markdown.clone(),
+                language: Some("Markdown".to_string()),
+                file_name: probe.file_name.clone(),
+                highlighted_lines: hl_lines,
+                show_line_numbers: true,
+                allow_word_wrap: true,
+                allow_minimap: true,
+                highlight_capability: Some(cap::TEXT_HIGHLIGHT.to_string()),
+            },
+            None,
+        )
+    } else {
+        let mut list_items = Vec::with_capacity(blocks.len());
+        let mut toc_items = Vec::new();
+
+        for (idx, block) in blocks.iter().enumerate() {
+            match block {
+                MarkdownBlock::Heading { level, spans } => {
+                    let plain = spans_plain_text(spans);
+                    let size = match level {
+                        1 => TextSize::H1,
+                        2 => TextSize::H2,
+                        3 => TextSize::H3,
+                        4 => TextSize::Lg,
+                        _ => TextSize::Md,
+                    };
+                    toc_items.push(ListItem {
+                        id: format!("toc-{idx}"),
+                        depth: level.saturating_sub(1).min(4),
+                        selected: false,
+                        searchable_text: plain.clone(),
+                        on_click: Some(EventTarget::host(HostEffect::ScrollListTo {
+                            list_id: "md-body".to_string(),
+                            index: idx,
+                        })),
+                        content: UiNode::Text {
+                            text: plain.clone(),
+                            size: TextSize::Xs,
+                            weight: if *level <= 2 {
+                                TextWeight::Semibold
+                            } else {
+                                TextWeight::Normal
+                            },
+                            tone: UiTone::Default,
+                            monospace: false,
+                            font_family: None,
+                            selectable: false,
+                            truncate: true,
+                        },
+                    });
+                    list_items.push(ListItem {
+                        id: format!("md-blk-{idx}"),
+                        depth: 0,
+                        selected: false,
+                        searchable_text: plain,
+                        on_click: None,
+                        content: UiNode::RichText {
+                            spans: spans.clone(),
+                            size,
+                            quote_bar: false,
+                            indent_level: 0,
+                            prefix: None,
+                            checked: None,
+                        },
+                    });
+                }
+                MarkdownBlock::Paragraph { spans } => {
+                    list_items.push(ListItem {
+                        id: format!("md-blk-{idx}"),
+                        depth: 0,
+                        selected: false,
+                        searchable_text: spans_plain_text(spans),
+                        on_click: None,
+                        content: UiNode::RichText {
+                            spans: spans.clone(),
+                            size: TextSize::Sm,
+                            quote_bar: false,
+                            indent_level: 0,
+                            prefix: None,
+                            checked: None,
+                        },
+                    });
+                }
+                MarkdownBlock::BlockQuote { spans } => {
+                    list_items.push(ListItem {
+                        id: format!("md-blk-{idx}"),
+                        depth: 0,
+                        selected: false,
+                        searchable_text: spans_plain_text(spans),
+                        on_click: None,
+                        content: UiNode::RichText {
+                            spans: spans.clone(),
+                            size: TextSize::Sm,
+                            quote_bar: true,
+                            indent_level: 0,
+                            prefix: None,
+                            checked: None,
+                        },
+                    });
+                }
+                MarkdownBlock::ListItem {
+                    ordered,
+                    index,
+                    depth,
+                    checked,
+                    spans,
+                } => {
+                    let prefix = if checked.is_some() {
+                        None
+                    } else if *ordered {
+                        Some(format!("{}.", index.unwrap_or(1)))
+                    } else {
+                        Some("•".to_string())
+                    };
+                    list_items.push(ListItem {
+                        id: format!("md-blk-{idx}"),
+                        depth: 0,
+                        selected: false,
+                        searchable_text: spans_plain_text(spans),
+                        on_click: None,
+                        content: UiNode::RichText {
+                            spans: spans.clone(),
+                            size: TextSize::Sm,
+                            quote_bar: false,
+                            indent_level: *depth,
+                            prefix,
+                            checked: *checked,
+                        },
+                    });
+                }
+                MarkdownBlock::Rule => {
+                    list_items.push(ListItem {
+                        id: format!("md-blk-{idx}"),
+                        depth: 0,
+                        selected: false,
+                        searchable_text: String::new(),
+                        on_click: None,
+                        content: UiNode::Divider,
+                    });
+                }
+                MarkdownBlock::Table {
+                    headers,
+                    rows,
+                    alignments,
+                } => {
+                    let mut search_buf = String::new();
+                    for h in headers {
+                        search_buf.push_str(&spans_plain_text(h));
+                        search_buf.push(' ');
+                    }
+                    for r in rows {
+                        for c in r {
+                            search_buf.push_str(&spans_plain_text(c));
+                            search_buf.push(' ');
+                        }
+                    }
+                    list_items.push(ListItem {
+                        id: format!("md-blk-{idx}"),
+                        depth: 0,
+                        selected: false,
+                        searchable_text: search_buf,
+                        on_click: None,
+                        content: render_markdown_table_node(headers, rows, alignments),
+                    });
+                }
+                MarkdownBlock::Image {
+                    alt,
+                    src,
+                    resolved_path,
+                } => {
+                    let (source, click_target) = if let Some(local) = resolved_path {
+                        (
+                            MediaSource::FilePath {
+                                path: local.clone(),
+                            },
+                            Some(EventTarget::host(HostEffect::OpenPath {
+                                path: local.clone(),
+                            })),
+                        )
+                    } else {
+                        (
+                            MediaSource::RemoteUrl { url: src.clone() },
+                            Some(EventTarget::host(HostEffect::OpenUrl { url: src.clone() })),
+                        )
+                    };
+                    list_items.push(ListItem {
+                        id: format!("md-blk-{idx}"),
+                        depth: 0,
+                        selected: false,
+                        searchable_text: alt.clone(),
+                        on_click: None,
+                        content: UiNode::MediaStage {
+                            id: format!("md-img-{idx}"),
+                            source,
+                            width: None,
+                            height: None,
+                            interactive: false,
+                            max_height: Some(460.0),
+                            caption: (!alt.is_empty()).then(|| alt.clone()),
+                            on_click: click_target,
+                        },
+                    });
+                }
+                MarkdownBlock::CodeBlock {
+                    language,
+                    code,
+                    rendered_svg,
+                    render_error,
+                } => {
+                    let show_mermaid_source = session.mermaid_source_blocks.contains(&idx);
+                    let show_diagram = rendered_svg.is_some() && !show_mermaid_source;
+
+                    let hl_resp = if !show_diagram && !code.is_empty() {
+                        host.call_capability::<HighlightRequest, HighlightResponse>(
+                            cap::TEXT_HIGHLIGHT,
+                            &HighlightRequest {
+                                content: code.clone(),
+                                language_hint: language.clone(),
+                                file_name: String::new(),
+                                left_context: None,
+                                max_lines: Some(600),
+                            },
+                        )
+                        .ok()
+                        .flatten()
+                    } else {
+                        None
+                    };
+
+                    let badge_label = language
+                        .clone()
+                        .or_else(|| hl_resp.as_ref().and_then(|r| r.detected_language.clone()))
+                        .unwrap_or_else(|| "Code".to_string());
+
+                    let mut hdr_actions = Vec::new();
+                    if rendered_svg.is_some() {
+                        hdr_actions.push(UiNode::Button {
+                            id: format!("md-mmd-toggle-{idx}"),
+                            label: Some(if show_diagram {
+                                "Source".to_string()
+                            } else {
+                                "Diagram".to_string()
+                            }),
+                            icon: Some(if show_diagram {
+                                IconToken::Code
+                            } else {
+                                IconToken::Eye
+                            }),
+                            tooltip: Some("Switch between Mermaid diagram and source".to_string()),
+                            primary: false,
+                            active: false,
+                            disabled: false,
+                            action: EventTarget::plugin_with("toggle_mermaid", idx.to_string()),
+                        });
+                    }
+                    hdr_actions.push(UiNode::Button {
+                        id: format!("md-copy-code-{idx}"),
+                        label: Some("Copy".to_string()),
+                        icon: Some(IconToken::Copy),
+                        tooltip: Some("Copy code block".to_string()),
+                        primary: false,
+                        active: false,
+                        disabled: false,
+                        action: EventTarget::host(HostEffect::CopyText {
+                            text: code.clone(),
+                            toast: Some("Code copied".to_string()),
+                        }),
+                    });
+
+                    let header_row = UiNode::Stack {
+                        direction: Direction::Row,
+                        gap: 8.0,
+                        padding: 0.0,
+                        align: Align::Center,
+                        justify: Justify::Between,
+                        surface: SurfaceStyle::None,
+                        border: false,
+                        rounded: false,
+                        fill: false,
+                        max_width: None,
+                        children: vec![
+                            UiNode::Badge {
+                                text: badge_label,
+                                tone: UiTone::Muted,
+                            },
+                            UiNode::Stack {
+                                direction: Direction::Row,
+                                gap: 6.0,
+                                padding: 0.0,
+                                align: Align::Center,
+                                justify: Justify::End,
+                                surface: SurfaceStyle::None,
+                                border: false,
+                                rounded: false,
+                                fill: false,
+                                max_width: None,
+                                children: hdr_actions,
+                            },
+                        ],
+                    };
+
+                    let content_node = if let Some(svg) = rendered_svg
+                        && show_diagram
+                    {
+                        UiNode::MediaStage {
+                            id: format!("md-mmd-{idx}"),
+                            source: MediaSource::SvgMarkup { xml: svg.clone() },
+                            width: None,
+                            height: None,
+                            interactive: false,
+                            max_height: Some(520.0),
+                            caption: None,
+                            on_click: None,
+                        }
+                    } else if let Some(resp) = hl_resp
+                        && !resp.lines.is_empty()
+                    {
+                        UiNode::RichText {
+                            spans: styled_lines_to_inline_spans(&resp.lines),
+                            size: TextSize::Xs,
+                            quote_bar: false,
+                            indent_level: 0,
+                            prefix: None,
+                            checked: None,
+                        }
+                    } else {
+                        UiNode::Text {
+                            text: code.clone(),
+                            size: TextSize::Xs,
+                            weight: TextWeight::Normal,
+                            tone: UiTone::Default,
+                            monospace: true,
+                            font_family: None,
+                            selectable: true,
+                            truncate: false,
+                        }
+                    };
+
+                    let mut card_children = vec![header_row, UiNode::Divider, content_node];
+                    if let Some(err) = render_error {
+                        card_children.push(UiNode::Text {
+                            text: format!("Mermaid note: {err}"),
+                            size: TextSize::Xs,
+                            weight: TextWeight::Normal,
+                            tone: UiTone::Warning,
+                            monospace: false,
+                            font_family: None,
+                            selectable: false,
+                            truncate: false,
+                        });
+                    }
+
+                    list_items.push(ListItem {
+                        id: format!("md-blk-{idx}"),
+                        depth: 0,
+                        selected: false,
+                        searchable_text: code.clone(),
+                        on_click: None,
+                        content: UiNode::Stack {
+                            direction: Direction::Column,
+                            gap: 8.0,
+                            padding: 12.0,
+                            align: Align::Stretch,
+                            justify: Justify::Start,
+                            surface: SurfaceStyle::Secondary,
+                            border: true,
+                            rounded: true,
+                            fill: false,
+                            max_width: None,
+                            children: card_children,
+                        },
+                    });
+                }
+            }
+        }
+
+        let sidebar = (!toc_items.is_empty()).then(|| SidebarSlot {
+            id: "md-toc".to_string(),
+            title: Some("Outline".to_string()),
+            default_width: 220.0,
+            min_width: 150.0,
+            max_width: 360.0,
+            default_open: true,
+            body: Box::new(UiNode::VirtualList {
+                id: "md-toc-list".to_string(),
+                items: toc_items,
+                fixed_item_height: Some(28.0),
+                empty_message: Some("No headings".to_string()),
+            }),
+        });
+
+        (
+            UiNode::VirtualList {
+                id: "md-body".to_string(),
+                items: list_items,
+                fixed_item_height: None,
+                empty_message: Some("Empty Markdown document".to_string()),
+            },
+            sidebar,
+        )
+    };
+
+    let mut view = PluginView::new("dev.glimpse.markdown", probe.file_name.clone(), body);
+    view.title_icon = Some(IconToken::File);
+    view.subtitle = Some(format!(
+        "Markdown · {} · {} blocks",
+        format_bytes(probe.file_size),
+        blocks.len()
+    ));
+    view.session_state = serde_json::to_string(session).ok();
+    view.left_sidebar = left_sidebar;
+    view.default_copy = Some(DefaultCopy::Text {
+        text: raw_markdown,
+        toast: None,
+    });
+
+    view.header_items.push(HeaderItem::Segmented {
+        id: "md-mode".to_string(),
+        selected: if is_source { "source" } else { "rendered" }.to_string(),
+        options: vec![
+            SegmentOption {
+                value: "rendered".to_string(),
+                icon: Some(IconToken::Eye),
+                label: "Preview".to_string(),
+                tooltip: Some("Rendered Markdown preview".to_string()),
+                action: EventTarget::plugin_with("mode", "rendered"),
+            },
+            SegmentOption {
+                value: "source".to_string(),
+                icon: Some(IconToken::Code),
+                label: "Source".to_string(),
+                tooltip: Some("Raw Markdown source".to_string()),
+                action: EventTarget::plugin_with("mode", "source"),
+            },
+        ],
+    });
+    if is_source {
+        view.header_items.push(HeaderItem::Button {
+            id: "wrap".to_string(),
+            icon: Some(IconToken::TextWrap),
+            label: None,
+            tooltip: Some("Toggle Word Wrap (Alt+Z)".to_string()),
+            active: false,
+            primary: false,
+            disabled: false,
+            action: EventTarget::host(HostEffect::ToggleWordWrap),
+        });
+        view.header_items.push(HeaderItem::Button {
+            id: "minimap".to_string(),
+            icon: Some(IconToken::Map),
+            label: None,
+            tooltip: Some("Toggle Minimap".to_string()),
+            active: false,
+            primary: false,
+            disabled: false,
+            action: EventTarget::host(HostEffect::ToggleMinimap),
+        });
+    }
+
+    let mut st_type = StatusItem::left("md-type", "Markdown");
+    st_type.priority = 10;
+    let mut st_blocks = StatusItem::left(
+        "md-blocks",
+        format!("{heading_count} headings · {} blocks", blocks.len()),
+    );
+    st_blocks.priority = 20;
+    view.status_items.push(st_type);
+    view.status_items.push(st_blocks);
+    if truncated {
+        let mut st_trunc = StatusItem::left("md-trunc", "Truncated");
+        st_trunc.tone = UiTone::Warning;
+        st_trunc.priority = 30;
+        view.status_items.push(st_trunc);
+    }
+
+    view.inspector_sections.push(InspectorSection {
+        id: "md-details".to_string(),
+        title: "Markdown".to_string(),
+        priority: 20,
+        fields: vec![
+            InspectorField::kv("Type", "Markdown"),
+            InspectorField::kv("Size", format_bytes(probe.file_size)),
+            InspectorField::kv("Headings", heading_count.to_string()),
+            InspectorField::kv("Blocks", blocks.len().to_string()),
+        ],
+    });
+
+    Ok(view)
 }
 
 fn push_inline_span(spans: &mut Vec<InlineSpan>, span: InlineSpan) {
@@ -168,7 +930,7 @@ fn extract_html_images(html: &str, base_dir: Option<&Path>) -> Vec<MarkdownBlock
 
         if let Some(src) = extract_html_attr(attrs, "src") {
             let alt = extract_html_attr(attrs, "alt").unwrap_or_default();
-            let resolved_path = resolve_local_asset_path(&src, base_dir);
+            let resolved_path = resolve_asset(&src, base_dir);
             out.push(MarkdownBlock::Image {
                 alt,
                 src,
@@ -556,8 +1318,6 @@ fn parse_markdown_blocks(
                             MarkdownBlock::CodeBlock {
                                 language,
                                 code,
-                                // Highlighted centrally once in disposable `glimpse-worker`.
-                                highlighted_lines: None,
                                 rendered_svg,
                                 render_error,
                             },
@@ -622,7 +1382,7 @@ fn parse_markdown_blocks(
                             let label = if alt.is_empty() { src } else { alt };
                             push_inline_span(&mut spans, inline.make_text_span(label));
                         } else {
-                            let resolved_path = resolve_local_asset_path(&src, base_dir);
+                            let resolved_path = resolve_asset(&src, base_dir);
                             push_block(
                                 &mut blocks,
                                 MarkdownBlock::Image {

@@ -1,3 +1,108 @@
 mod decoder;
 
-glimpse_plugin_sdk::export_decoder_plugin!(decoder::FolderDecoder);
+use glimpse_plugin_sdk::{
+    CancelToken, FileProbe, HostBridge, PluginRequest, PluginResponse, export_native_plugin,
+};
+
+fn handle_request(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse {
+    match req {
+        PluginRequest::Open { path, .. } => {
+            let probe = match FileProbe::from_path(&path) {
+                Ok(p) => p,
+                Err(err) => {
+                    return PluginResponse::Error {
+                        message: err.to_string(),
+                    };
+                }
+            };
+            if !probe.is_dir {
+                return PluginResponse::Error {
+                    message: format!("not a directory: {}", probe.file_name),
+                };
+            }
+            match decoder::open_folder(
+                &probe,
+                &decoder::FolderSession::default(),
+                &CancelToken::new(),
+            ) {
+                Ok(view) => PluginResponse::View {
+                    view: Box::new(view),
+                },
+                Err(err) => PluginResponse::Error {
+                    message: err.to_string(),
+                },
+            }
+        }
+        PluginRequest::Dispatch {
+            path,
+            session_state,
+            event_id,
+            payload,
+        } => {
+            let probe = match FileProbe::from_path(&path) {
+                Ok(p) => p,
+                Err(err) => {
+                    return PluginResponse::Error {
+                        message: err.to_string(),
+                    };
+                }
+            };
+            let mut session: decoder::FolderSession = session_state
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or_default();
+
+            match event_id.as_str() {
+                "sort" => {
+                    if let Some(col) = payload.as_deref().and_then(|s| s.parse::<usize>().ok()) {
+                        if session.sort_col == col {
+                            session.sort_asc = !session.sort_asc;
+                        } else {
+                            session.sort_col = col;
+                            session.sort_asc = true;
+                        }
+                    }
+                }
+                "toggle_dir" => {
+                    if let Some(dir_path) = payload {
+                        if let Some(pos) = session.expanded_dirs.iter().position(|d| d == &dir_path)
+                        {
+                            session.expanded_dirs.remove(pos);
+                        } else {
+                            session.expanded_dirs.push(dir_path);
+                        }
+                    }
+                }
+                "select_file" => {
+                    session.selected_file = payload;
+                }
+                "close_preview" => {
+                    session.selected_file = None;
+                }
+                "collapse_all" => {
+                    session.expanded_dirs.clear();
+                }
+                "refresh" => {}
+                other => {
+                    return PluginResponse::Error {
+                        message: format!("unknown folder event `{other}`"),
+                    };
+                }
+            }
+
+            match decoder::open_folder(&probe, &session, &CancelToken::new()) {
+                Ok(view) => PluginResponse::View {
+                    view: Box::new(view),
+                },
+                Err(err) => PluginResponse::Error {
+                    message: err.to_string(),
+                },
+            }
+        }
+        PluginRequest::InvokeCapability { capability, .. } => PluginResponse::Error {
+            message: format!("dev.glimpse.folder does not provide capability `{capability}`"),
+        },
+    }
+}
+
+export_native_plugin!(handle_request);

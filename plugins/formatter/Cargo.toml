@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 glimpse-core.workspace = true
 glimpse-plugin-sdk.workspace = true
 prettyplease.workspace = true
+serde_json.workspace = true
 sqlformat.workspace = true
 syn.workspace = true
 taplo.workspace = true

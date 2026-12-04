@@ -1,19 +1,43 @@
-use std::{fs::File, io::Read};
+use std::{cmp::Ordering, fs::File, io::Read};
 
 use anyhow::{Result, bail};
 use calamine::{Data, Reader, open_workbook_auto};
 use chardetng::EncodingDetector;
 use encoding_rs::Encoding;
-use glimpse_core::{
-    CancelToken, Decoder, FileProbe, PreviewBody, PreviewDocument, PropertyItem, TableSheet,
+use glimpse_plugin_sdk::{
+    CancelToken, EventTarget, FileProbe, GridCell, GridColumn, GridRow, IconToken, InspectorField,
+    InspectorSection, PluginView, StatusItem, TabItem, TableAlignment, UiNode, UiTone,
     format_bytes,
 };
+use serde::{Deserialize, Serialize};
 
 const MAX_CSV_BYTES: usize = 2 * 1024 * 1024;
-const MAX_TABLE_ROWS: usize = 300;
+const MAX_TABLE_ROWS: usize = 500;
 const MAX_TABLE_COLS: usize = 40;
 
-pub struct TableDecoder;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TableSession {
+    pub active_sheet: usize,
+    pub sort_col: Option<usize>,
+    pub sort_asc: bool,
+}
+
+impl Default for TableSession {
+    fn default() -> Self {
+        Self {
+            active_sheet: 0,
+            sort_col: None,
+            sort_asc: true,
+        }
+    }
+}
+
+struct TableSheet {
+    name: String,
+    headers: Vec<String>,
+    rows: Vec<Vec<String>>,
+    total_rows: usize,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TableKind {
@@ -22,69 +46,187 @@ enum TableKind {
     Workbook,
 }
 
-impl TableDecoder {
-    fn detect(probe: &FileProbe) -> Option<TableKind> {
-        match probe.extension.as_deref()? {
-            "csv" => Some(TableKind::Csv),
-            "tsv" => Some(TableKind::Tsv),
-            "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => Some(TableKind::Workbook),
-            _ => None,
-        }
+fn detect(probe: &FileProbe) -> Option<TableKind> {
+    match probe.extension.as_deref()? {
+        "csv" => Some(TableKind::Csv),
+        "tsv" => Some(TableKind::Tsv),
+        "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => Some(TableKind::Workbook),
+        _ => None,
     }
 }
 
-impl Decoder for TableDecoder {
-    fn id(&self) -> &'static str {
-        "dev.glimpse.table"
+fn build_sheet_grid(sheet: &TableSheet, sort_col: Option<usize>, sort_asc: bool) -> UiNode {
+    let col_count = sheet
+        .headers
+        .len()
+        .max(sheet.rows.iter().map(Vec::len).max().unwrap_or(0));
+
+    let mut columns = Vec::with_capacity(col_count);
+    for c in 0..col_count {
+        let label = sheet
+            .headers
+            .get(c)
+            .cloned()
+            .filter(|h| !h.trim().is_empty())
+            .unwrap_or_else(|| format!("Col {}", c + 1));
+        columns.push(GridColumn {
+            id: format!("col-{c}"),
+            label,
+            width_weight: 1.0,
+            min_width: 96.0,
+            max_width: None,
+            align: TableAlignment::Left,
+            sortable: true,
+        });
     }
 
-    fn priority(&self) -> i32 {
-        55
+    let mut sorted_rows: Vec<(usize, &Vec<String>)> = sheet.rows.iter().enumerate().collect();
+    if let Some(sc) = sort_col {
+        sorted_rows.sort_by(|(_, a), (_, b)| {
+            let av = a.get(sc).map(String::as_str).unwrap_or("");
+            let bv = b.get(sc).map(String::as_str).unwrap_or("");
+            let ord = compare_cell_values(av, bv);
+            if sort_asc { ord } else { ord.reverse() }
+        });
     }
 
-    fn can_handle(&self, probe: &FileProbe) -> bool {
-        !probe.is_dir && Self::detect(probe).is_some()
-    }
-
-    fn decode(&self, probe: &FileProbe, cancel: &CancelToken) -> Result<PreviewDocument> {
-        let kind = Self::detect(probe).ok_or_else(|| anyhow::anyhow!("unsupported table"))?;
-
-        let (format_label, sheets, truncated) = match kind {
-            TableKind::Csv => read_delimited(probe, b',', "CSV", cancel)?,
-            TableKind::Tsv => read_delimited(probe, b'\t', "TSV", cancel)?,
-            TableKind::Workbook => read_workbook(probe, cancel)?,
-        };
-
-        let first_rows = sheets.first().map_or(0, |s| s.total_rows);
-        let first_cols = sheets.first().map_or(0, |s| s.headers.len());
-
-        let subtitle = Some(format!(
-            "{format_label} · {} sheet(s) · {first_rows} rows × {first_cols} cols · {}",
-            sheets.len(),
-            format_bytes(probe.file_size)
-        ));
-
-        let properties = vec![
-            PropertyItem::new("Format", format_label.clone()),
-            PropertyItem::new("Sheets", sheets.len().to_string()),
-            PropertyItem::new("Rows (active)", first_rows.to_string()),
-            PropertyItem::new("Columns (active)", first_cols.to_string()),
-            PropertyItem::new("Size", format_bytes(probe.file_size)),
-        ];
-
-        Ok(PreviewDocument {
-            title: probe.file_name.clone(),
-            subtitle,
-            decoder_id: self.id().to_string(),
-            body: PreviewBody::Table {
-                format: format_label,
-                sheets,
-                truncated,
-            },
-            properties,
-            actions: Vec::new(),
+    let rows: Vec<GridRow> = sorted_rows
+        .into_iter()
+        .map(|(orig_idx, r)| {
+            let cells: Vec<GridCell> = (0..col_count)
+                .map(|c| GridCell::Text {
+                    text: r.get(c).cloned().unwrap_or_default(),
+                })
+                .collect();
+            let searchable_text = r.join(" ");
+            GridRow {
+                id: format!("row-{orig_idx}"),
+                depth: 0,
+                selected: false,
+                searchable_text,
+                cells,
+                on_click: None,
+            }
         })
+        .collect();
+
+    UiNode::DataGrid {
+        id: "table-grid".to_string(),
+        columns,
+        rows,
+        sort_col,
+        sort_asc,
+        striped: true,
+        compact: true,
+        empty_message: Some("This sheet has no rows".to_string()),
+        on_sort: Some(EventTarget::plugin("sort")),
     }
+}
+
+fn compare_cell_values(a: &str, b: &str) -> Ordering {
+    let at = a.trim();
+    let bt = b.trim();
+    if let (Ok(an), Ok(bn)) = (at.parse::<f64>(), bt.parse::<f64>())
+        && let Some(ord) = an.partial_cmp(&bn)
+    {
+        return ord;
+    }
+    at.to_ascii_lowercase().cmp(&bt.to_ascii_lowercase())
+}
+
+pub fn open_table(
+    probe: &FileProbe,
+    session: &TableSession,
+    cancel: &CancelToken,
+) -> Result<PluginView> {
+    if probe.is_dir {
+        bail!("table plugin does not open directories");
+    }
+    let kind = detect(probe).ok_or_else(|| anyhow::anyhow!("unsupported table"))?;
+
+    let (format_label, sheets, truncated) = match kind {
+        TableKind::Csv => read_delimited(probe, b',', "CSV", cancel)?,
+        TableKind::Tsv => read_delimited(probe, b'\t', "TSV", cancel)?,
+        TableKind::Workbook => read_workbook(probe, cancel)?,
+    };
+
+    let active_idx = session.active_sheet.min(sheets.len().saturating_sub(1));
+    let active_rows = sheets.get(active_idx).map_or(0, |s| s.total_rows);
+    let active_cols = sheets.get(active_idx).map_or(0, |s| s.headers.len());
+
+    let body = if sheets.len() <= 1 {
+        sheets
+            .first()
+            .map(|s| build_sheet_grid(s, session.sort_col, session.sort_asc))
+            .unwrap_or_else(|| UiNode::muted_text("Empty workbook"))
+    } else {
+        let tabs: Vec<TabItem> = sheets
+            .iter()
+            .enumerate()
+            .map(|(idx, s)| TabItem {
+                id: idx.to_string(),
+                label: s.name.clone(),
+                icon: Some(IconToken::Table),
+                on_select: Some(EventTarget::plugin_with("sheet", idx.to_string())),
+                body: if idx == active_idx {
+                    build_sheet_grid(s, session.sort_col, session.sort_asc)
+                } else {
+                    UiNode::Divider
+                },
+            })
+            .collect();
+        UiNode::Tabs {
+            id: "table-sheets".to_string(),
+            active: active_idx.to_string(),
+            tabs,
+        }
+    };
+
+    let mut view = PluginView::new("dev.glimpse.table", probe.file_name.clone(), body);
+    view.title_icon = Some(IconToken::Table);
+    view.subtitle = Some(format!(
+        "{format_label} · {} sheet(s) · {active_rows} rows × {active_cols} cols · {}",
+        sheets.len(),
+        format_bytes(probe.file_size)
+    ));
+    view.session_state = serde_json::to_string(&TableSession {
+        active_sheet: active_idx,
+        sort_col: session.sort_col,
+        sort_asc: session.sort_asc,
+    })
+    .ok();
+
+    let mut fmt_st = StatusItem::left("tbl-fmt", format_label.clone());
+    fmt_st.priority = 10;
+    let mut dim_st = StatusItem::left(
+        "tbl-dim",
+        format!("{active_rows} rows × {active_cols} cols"),
+    );
+    dim_st.priority = 20;
+    view.status_items.push(fmt_st);
+    view.status_items.push(dim_st);
+    if truncated {
+        let mut trunc =
+            StatusItem::left("tbl-trunc", format!("Showing first {MAX_TABLE_ROWS} rows"));
+        trunc.tone = UiTone::Warning;
+        trunc.priority = 30;
+        view.status_items.push(trunc);
+    }
+
+    view.inspector_sections.push(InspectorSection {
+        id: "table-details".to_string(),
+        title: "Spreadsheet".to_string(),
+        priority: 20,
+        fields: vec![
+            InspectorField::kv("Format", format_label),
+            InspectorField::kv("Sheets", sheets.len().to_string()),
+            InspectorField::kv("Rows (active)", active_rows.to_string()),
+            InspectorField::kv("Columns (active)", active_cols.to_string()),
+            InspectorField::kv("Size", format_bytes(probe.file_size)),
+        ],
+    });
+
+    Ok(view)
 }
 
 fn read_delimited(
@@ -251,29 +393,31 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn parses_csv_with_headers_and_rows() {
-        let dir = std::env::temp_dir().join(format!("glimpse-csv-test-{}", std::process::id()));
+    fn parses_and_sorts_csv_into_v2_data_grid() {
+        let dir = std::env::temp_dir().join(format!("glimpse-csv-v2-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("metrics.csv");
-        fs::write(
-            &path,
-            "Name,RAM,Latency\nGlimpse,4MB,20ms\nOldApp,120MB,350ms\n",
-        )
-        .unwrap();
+        fs::write(&path, "Name,RAM,Latency\nOldApp,120,350\nGlimpse,4,20\n").unwrap();
 
         let probe = FileProbe::from_path(&path).unwrap();
-        let decoder = TableDecoder;
-        assert!(decoder.can_handle(&probe));
-
-        let doc = decoder.decode(&probe, &CancelToken::new()).unwrap();
-        match doc.body {
-            PreviewBody::Table { sheets, .. } => {
-                assert_eq!(sheets.len(), 1);
-                assert_eq!(sheets[0].headers, vec!["Name", "RAM", "Latency"]);
-                assert_eq!(sheets[0].rows.len(), 2);
-                assert_eq!(sheets[0].rows[0][0], "Glimpse");
+        let view = open_table(
+            &probe,
+            &TableSession {
+                active_sheet: 0,
+                sort_col: Some(1),
+                sort_asc: true,
+            },
+            &CancelToken::new(),
+        )
+        .unwrap();
+        match &view.body {
+            UiNode::DataGrid { columns, rows, .. } => {
+                assert_eq!(columns.len(), 3);
+                assert_eq!(rows.len(), 2);
+                // Numeric sort by RAM (4 < 120) puts Glimpse first!
+                assert!(matches!(&rows[0].cells[0], GridCell::Text { text } if text == "Glimpse"));
             }
-            other => panic!("expected Table body, got {other:?}"),
+            other => panic!("expected DataGrid body, got {other:?}"),
         }
 
         let _ = fs::remove_dir_all(&dir);

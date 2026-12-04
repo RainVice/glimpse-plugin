@@ -40,6 +40,12 @@
       "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/formatter"
     },
     {
+      "id": "dev.glimpse.highlight",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.highlight-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/highlight"
+    },
+    {
       "id": "dev.glimpse.html",
       "repo": "RainVice/glimpse-plugin",
       "asset_prefix": "dev.glimpse.html-",

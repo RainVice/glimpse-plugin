@@ -695,7 +695,7 @@ dependencies = [
 [[package]]
 name = "glimpse-core"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/RainVice/glimpse?rev=0c999aef2b3f445ce5549305cd5d81a913c3bdbd#0c999aef2b3f445ce5549305cd5d81a913c3bdbd"
+source = "git+https://github.com/RainVice/glimpse?rev=61d7bff47222de4c235550ab08b76339c7925752#61d7bff47222de4c235550ab08b76339c7925752"
 dependencies = [
  "anyhow",
  "infer",
@@ -706,19 +706,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "glimpse-highlight"
-version = "0.1.0-alpha.1"
-source = "git+https://github.com/RainVice/glimpse?rev=0c999aef2b3f445ce5549305cd5d81a913c3bdbd#0c999aef2b3f445ce5549305cd5d81a913c3bdbd"
-dependencies = [
- "anyhow",
- "glimpse-core",
- "two-face",
-]
-
-[[package]]
 name = "glimpse-plugin"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/RainVice/glimpse?rev=0c999aef2b3f445ce5549305cd5d81a913c3bdbd#0c999aef2b3f445ce5549305cd5d81a913c3bdbd"
+source = "git+https://github.com/RainVice/glimpse?rev=61d7bff47222de4c235550ab08b76339c7925752#61d7bff47222de4c235550ab08b76339c7925752"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -732,7 +722,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-archive"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bzip2-rs",
@@ -741,6 +731,8 @@ dependencies = [
  "glimpse-plugin-sdk",
  "lzma-rs",
  "ruzstd",
+ "serde",
+ "serde_json",
  "sevenz-rust2",
  "tar",
  "zip",
@@ -748,7 +740,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-audio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -757,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-design"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -768,81 +760,105 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-folder"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "glimpse-core",
  "glimpse-plugin-sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "glimpse-plugin-font"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "glimpse-core",
  "glimpse-plugin-sdk",
+ "serde",
+ "serde_json",
  "ttf-parser",
 ]
 
 [[package]]
 name = "glimpse-plugin-formatter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glimpse-core",
  "glimpse-plugin-sdk",
  "prettyplease",
+ "serde_json",
  "sqlformat",
  "syn 3.0.10",
  "taplo",
 ]
 
 [[package]]
-name = "glimpse-plugin-html"
-version = "0.1.0"
+name = "glimpse-plugin-highlight"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "glimpse-core",
  "glimpse-plugin-sdk",
+ "serde_json",
+ "two-face",
+]
+
+[[package]]
+name = "glimpse-plugin-html"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "glimpse-core",
+ "glimpse-plugin-sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "glimpse-plugin-image"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "glimpse-core",
  "glimpse-plugin-sdk",
  "image",
  "psd",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "glimpse-plugin-markdown"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "glimpse-core",
  "glimpse-plugin-sdk",
  "mermaid-svg",
  "pulldown-cmark",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "glimpse-plugin-pdf"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "glimpse-core",
  "glimpse-plugin-sdk",
  "hayro",
  "image",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "glimpse-plugin-sdk"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/RainVice/glimpse?rev=0c999aef2b3f445ce5549305cd5d81a913c3bdbd#0c999aef2b3f445ce5549305cd5d81a913c3bdbd"
+source = "git+https://github.com/RainVice/glimpse?rev=61d7bff47222de4c235550ab08b76339c7925752#61d7bff47222de4c235550ab08b76339c7925752"
 dependencies = [
  "glimpse-core",
  "serde",
@@ -851,7 +867,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-table"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "calamine",
@@ -860,21 +876,23 @@ dependencies = [
  "encoding_rs",
  "glimpse-core",
  "glimpse-plugin-sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "glimpse-plugin-tests"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glimpse-core",
- "glimpse-highlight",
  "glimpse-plugin",
+ "serde_json",
  "zip",
 ]
 
 [[package]]
 name = "glimpse-plugin-text"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chardetng",

@@ -1,8 +1,64 @@
-use glimpse_core::normalize_language_tokens;
-use glimpse_plugin_sdk::{PluginRequest, PluginResponse};
+use glimpse_plugin_sdk::{
+    ChromeContributeRequest, ChromeContributeResponse, EventTarget, HeaderItem, HighlightRequest,
+    HighlightResponse, HostBridge, IconToken, PluginRequest, PluginResponse, StatusAlign,
+    StatusItem, TextTransformRequest, TextTransformResponse, UiTone, cap,
+};
 
 const MAX_FORMAT_INPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_INDENT_DEPTH: usize = 64;
+
+fn normalize_language_tokens(
+    language_hint: Option<&str>,
+    file_name: &str,
+    content: &str,
+) -> Vec<String> {
+    let mut tokens = Vec::new();
+    if let Some(hint) = language_hint {
+        let base = hint
+            .trim()
+            .split(['(', ' '])
+            .next()
+            .unwrap_or("")
+            .trim_start_matches('.')
+            .to_ascii_lowercase();
+        if !base.is_empty() {
+            tokens.push(base);
+        }
+    }
+    if let Some((_, ext)) = file_name.rsplit_once('.') {
+        let low = ext.trim().to_ascii_lowercase();
+        if !low.is_empty() && !tokens.contains(&low) {
+            tokens.push(low);
+        }
+    }
+    if tokens.is_empty() || tokens.iter().all(|t| matches!(t.as_str(), "txt" | "plain")) {
+        let trimmed = content.trim_start_matches('\u{FEFF}').trim_start();
+        if (trimmed.starts_with('{') || trimmed.starts_with('[')) && trimmed.contains("\":") {
+            tokens.push("json".to_string());
+        } else if trimmed.starts_with("<?xml")
+            || trimmed.starts_with("<svg")
+            || trimmed.starts_with("<!DOCTYPE html")
+            || trimmed.starts_with("<!doctype html")
+            || trimmed.starts_with("<html")
+        {
+            tokens.push("xml".to_string());
+        }
+    }
+    tokens
+}
+
+fn is_likely_minified(sample: &str) -> bool {
+    if sample.len() < 400 {
+        return false;
+    }
+    let mut lines = 0usize;
+    let mut max_line = 0usize;
+    for line in sample.lines().take(64) {
+        lines += 1;
+        max_line = max_line.max(line.len());
+    }
+    max_line >= 500 || (lines <= 3 && sample.len() >= 1024)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormatKind {
@@ -836,18 +892,119 @@ pub fn format_rust(input: &str) -> String {
     }
 }
 
-fn handle_request(req: PluginRequest) -> PluginResponse {
+fn handle_request(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
     match req {
-        PluginRequest::FormatSource {
-            content,
-            language_hint,
-            file_name,
-        } => match format_source(&content, language_hint.as_deref(), &file_name) {
-            Ok(formatted) => PluginResponse::FormattedSource { content: formatted },
-            Err(message) => PluginResponse::Error { message },
+        PluginRequest::InvokeCapability {
+            capability,
+            payload,
+        } => match capability.as_str() {
+            cap::CHROME_CONTRIBUTE => {
+                let parsed: ChromeContributeRequest = match serde_json::from_value(payload) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        return PluginResponse::Error {
+                            message: format!("invalid chrome.contribute request: {err}"),
+                        };
+                    }
+                };
+                let mut resp = ChromeContributeResponse::default();
+                if parsed.has_virtual_text {
+                    let sample = parsed.text_sample.as_deref().unwrap_or("");
+                    if FormatKind::detect(
+                        parsed.language_hint.as_deref(),
+                        &parsed.file_name,
+                        sample,
+                    )
+                    .is_some()
+                    {
+                        let action = EventTarget::contributor(
+                            "dev.glimpse.formatter",
+                            cap::TEXT_TRANSFORM,
+                            "format",
+                        );
+                        resp.header_items.push(HeaderItem::Button {
+                            id: "format".to_string(),
+                            icon: Some(IconToken::Sparkles),
+                            label: Some("Format".to_string()),
+                            tooltip: Some("Pretty-print / Format code".to_string()),
+                            active: false,
+                            primary: false,
+                            disabled: false,
+                            action: action.clone(),
+                        });
+                        if is_likely_minified(sample) {
+                            resp.status_items.push(StatusItem {
+                                id: "minified-format".to_string(),
+                                align: StatusAlign::Right,
+                                icon: Some(IconToken::Sparkles),
+                                text: "Minified · Format".to_string(),
+                                tooltip: Some("Click to pretty-print minified source".to_string()),
+                                tone: UiTone::Accent,
+                                action: Some(action),
+                                priority: 20,
+                            });
+                        }
+                    }
+                }
+                match serde_json::to_value(resp) {
+                    Ok(val) => PluginResponse::Capability { payload: val },
+                    Err(err) => PluginResponse::Error {
+                        message: err.to_string(),
+                    },
+                }
+            }
+            cap::TEXT_TRANSFORM => {
+                let parsed: TextTransformRequest = match serde_json::from_value(payload) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        return PluginResponse::Error {
+                            message: format!("invalid text.transform request: {err}"),
+                        };
+                    }
+                };
+                match format_source(
+                    &parsed.content,
+                    parsed.language_hint.as_deref(),
+                    &parsed.file_name,
+                ) {
+                    Ok(formatted) => {
+                        // Delegate highlighting of formatted output over the Capability Bus!
+                        let hl_lines = host
+                            .call_capability::<HighlightRequest, HighlightResponse>(
+                                cap::TEXT_HIGHLIGHT,
+                                &HighlightRequest {
+                                    content: formatted.clone(),
+                                    language_hint: parsed.language_hint.clone(),
+                                    file_name: parsed.file_name.clone(),
+                                    left_context: None,
+                                    max_lines: None,
+                                },
+                            )
+                            .ok()
+                            .flatten()
+                            .and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
+
+                        let resp = TextTransformResponse {
+                            content: formatted,
+                            highlighted_lines: hl_lines,
+                            active_status_label: Some("Formatted".to_string()),
+                        };
+                        match serde_json::to_value(resp) {
+                            Ok(val) => PluginResponse::Capability { payload: val },
+                            Err(err) => PluginResponse::Error {
+                                message: err.to_string(),
+                            },
+                        }
+                    }
+                    Err(message) => PluginResponse::Error { message },
+                }
+            }
+            other => PluginResponse::Error {
+                message: format!("dev.glimpse.formatter does not provide capability `{other}`"),
+            },
         },
         _ => PluginResponse::Error {
-            message: "dev.glimpse.formatter only supports FormatSource requests".to_string(),
+            message: "dev.glimpse.formatter only serves capability requests".to_string(),
         },
     }
 }

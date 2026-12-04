@@ -1,15 +1,12 @@
 id = "community.example-wasm"
 name = "Example WASM Inspector"
-version = "0.1.0"
-abi_version = 1
-description = "Starter template for a sandboxed WebAssembly Glimpse plugin"
-kind = "inspector"
-priority = 40
+version = "0.2.0"
+description = "Starter template for a sandboxed WebAssembly Glimpse v2 inspector plugin"
+repository = "https://github.com/your-name/glimpse-plugin-example-wasm"
 runtime = "wasm"
 entry = "glimpse_plugin_example_wasm.wasm"
-extensions = ["*"]
-mime_prefixes = []
-match_directories = false
-match_extensionless = false
-supports_archive_extract = false
 permissions = []
+
+[[capabilities]]
+name = "inspector.extract"
+priority = 40

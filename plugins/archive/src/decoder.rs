@@ -1,4 +1,5 @@
 use std::{
+    collections::{BTreeMap, HashSet},
     fs::File,
     io::{BufReader, Cursor, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -8,11 +9,14 @@ use std::{
 use anyhow::{Context, Result, bail};
 use bzip2_rs::DecoderReader as Bz2Decoder;
 use flate2::read::GzDecoder;
-use glimpse_core::{
-    ArchiveEntry, CancelToken, Decoder, FileProbe, PreviewBody, PreviewDocument, PropertyItem,
-    configure_no_window, format_bytes,
+use glimpse_core::configure_no_window;
+use glimpse_plugin_sdk::{
+    Align, CancelToken, Direction, EmbeddedTarget, EventTarget, FileProbe, GridCell, GridColumn,
+    GridRow, HeaderItem, IconToken, InspectorField, InspectorSection, Justify, PluginView,
+    StatusItem, SurfaceStyle, TableAlignment, TextSize, TextWeight, UiNode, UiTone, format_bytes,
 };
 use ruzstd::decoding::StreamingDecoder as ZstdDecoder;
+use serde::{Deserialize, Serialize};
 use sevenz_rust2::{ArchiveReader as SevenZReader, Password};
 
 const MAX_ARCHIVE_ENTRIES: usize = 500;
@@ -20,6 +24,33 @@ const MAX_NESTED_PREVIEW_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_STREAM_SCAN_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_RAR_HEADER_BYTES: usize = 64 * 1024;
 const MAX_RAR_BLOCKS: usize = 200_000;
+
+#[derive(Debug, Clone)]
+pub struct ArchiveEntry {
+    pub path: String,
+    pub is_dir: bool,
+    pub uncompressed_size: u64,
+    pub compressed_size: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchiveSession {
+    pub expanded_dirs: Vec<String>,
+    pub expand_all: bool,
+    pub selected_entry: Option<String>,
+    pub extracted_temp: Option<String>,
+}
+
+impl Default for ArchiveSession {
+    fn default() -> Self {
+        Self {
+            expanded_dirs: Vec::new(),
+            expand_all: true,
+            selected_entry: None,
+            extracted_temp: None,
+        }
+    }
+}
 
 pub struct ArchiveDecoder;
 
@@ -85,87 +116,406 @@ impl ArchiveDecoder {
     }
 }
 
-impl Decoder for ArchiveDecoder {
-    fn id(&self) -> &'static str {
-        "dev.glimpse.archive"
-    }
+#[derive(Default)]
+struct TreeNode {
+    dirs: BTreeMap<String, TreeNode>,
+    files: Vec<(String, ArchiveEntry)>,
+}
 
-    fn priority(&self) -> i32 {
-        50
-    }
-
-    fn can_handle(&self, probe: &FileProbe) -> bool {
-        !probe.is_dir && Self::detect(probe).is_some()
-    }
-
-    fn decode(&self, probe: &FileProbe, cancel: &CancelToken) -> Result<PreviewDocument> {
-        let kind =
-            Self::detect(probe).ok_or_else(|| anyhow::anyhow!("unsupported archive format"))?;
-
-        let (format_label, entries, total_entries, total_uncompressed, total_compressed, truncated) =
-            match kind {
-                ArchiveKind::Zip => read_zip(probe, cancel)?,
-                ArchiveKind::SevenZ => read_7z(probe, cancel)?,
-                ArchiveKind::Tar => read_tar(File::open(&probe.path)?, "TAR", cancel)?,
-                ArchiveKind::TarGz => {
-                    read_tar(GzDecoder::new(File::open(&probe.path)?), "TAR.GZ", cancel)?
-                }
-                ArchiveKind::TarBz2 => {
-                    read_tar(Bz2Decoder::new(File::open(&probe.path)?), "TAR.BZ2", cancel)?
-                }
-                ArchiveKind::TarXz => {
-                    let raw = decompress_xz_bounded(&probe.path, MAX_STREAM_SCAN_BYTES)?;
-                    read_tar(Cursor::new(raw), "TAR.XZ", cancel)?
-                }
-                ArchiveKind::TarZst => {
-                    let dec = ZstdDecoder::new(File::open(&probe.path)?)
-                        .map_err(|e| anyhow::anyhow!("zstd header error: {e}"))?;
-                    read_tar(dec, "TAR.ZST", cancel)?
-                }
-                ArchiveKind::SingleGz => read_single_compressed(probe, "GZIP", ".gz"),
-                ArchiveKind::SingleBz2 => read_single_compressed(probe, "BZIP2", ".bz2"),
-                ArchiveKind::SingleXz => read_single_compressed(probe, "XZ", ".xz"),
-                ArchiveKind::SingleZst => read_single_compressed(probe, "ZSTD", ".zst"),
-                ArchiveKind::Rar => read_rar(probe, cancel)?,
-            };
-
-        let ratio = if total_uncompressed > 0 && total_compressed > 0 {
-            let pct = (total_compressed as f64 / total_uncompressed as f64) * 100.0;
-            format!("{pct:.1}%")
+fn build_archive_tree(entries: &[ArchiveEntry]) -> TreeNode {
+    let mut root = TreeNode::default();
+    for entry in entries {
+        let normalized = entry
+            .path
+            .replace('\\', "/")
+            .trim_start_matches("./")
+            .trim_matches('/')
+            .to_string();
+        if normalized.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+        if parts.is_empty() {
+            continue;
+        }
+        let mut cursor = &mut root;
+        if entry.is_dir {
+            for part in parts {
+                cursor = cursor.dirs.entry(part.to_string()).or_default();
+            }
         } else {
-            "—".to_string()
+            for part in &parts[..parts.len() - 1] {
+                cursor = cursor.dirs.entry((*part).to_string()).or_default();
+            }
+            let leaf = parts[parts.len() - 1].to_string();
+            cursor.files.push((leaf, entry.clone()));
+        }
+    }
+    root
+}
+
+fn flatten_tree(
+    node: &TreeNode,
+    prefix: &str,
+    depth: u8,
+    expand_all: bool,
+    expanded: &HashSet<&str>,
+    selected_entry: Option<&str>,
+    rows: &mut Vec<GridRow>,
+) {
+    for (dir_name, child) in &node.dirs {
+        let key = if prefix.is_empty() {
+            dir_name.clone()
+        } else {
+            format!("{prefix}/{dir_name}")
+        };
+        let is_open = expand_all || expanded.contains(key.as_str());
+        let child_count = child.dirs.len() + child.files.len();
+
+        let name_node = UiNode::Stack {
+            direction: Direction::Row,
+            gap: 6.0,
+            padding: 0.0,
+            align: Align::Center,
+            justify: Justify::Start,
+            surface: SurfaceStyle::None,
+            border: false,
+            rounded: false,
+            fill: false,
+            max_width: None,
+            children: vec![
+                UiNode::Icon {
+                    icon: if is_open {
+                        IconToken::ChevronDown
+                    } else {
+                        IconToken::ChevronRight
+                    },
+                    size: 12.0,
+                    tone: UiTone::Muted,
+                },
+                UiNode::Icon {
+                    icon: if is_open {
+                        IconToken::FolderOpen
+                    } else {
+                        IconToken::Folder
+                    },
+                    size: 14.0,
+                    tone: UiTone::Accent,
+                },
+                UiNode::Text {
+                    text: dir_name.clone(),
+                    size: TextSize::Xs,
+                    weight: TextWeight::Medium,
+                    tone: UiTone::Default,
+                    monospace: false,
+                    font_family: None,
+                    selectable: false,
+                    truncate: true,
+                },
+            ],
         };
 
-        let subtitle = Some(format!(
-            "{format_label} · {total_entries} items · {} (uncompressed {})",
-            format_bytes(probe.file_size),
-            format_bytes(total_uncompressed)
-        ));
+        rows.push(GridRow {
+            id: format!("dir:{key}"),
+            depth,
+            selected: false,
+            searchable_text: key.clone(),
+            cells: vec![
+                GridCell::Node {
+                    node: Box::new(name_node),
+                },
+                GridCell::Text {
+                    text: format!(
+                        "{child_count} {}",
+                        if child_count == 1 { "item" } else { "items" }
+                    ),
+                },
+                GridCell::Text {
+                    text: "—".to_string(),
+                },
+            ],
+            on_click: Some(EventTarget::plugin_with("toggle_dir", key.clone())),
+        });
 
-        let properties = vec![
-            PropertyItem::new("Format", format_label.clone()),
-            PropertyItem::new("Entries", total_entries.to_string()),
-            PropertyItem::new("Archive Size", format_bytes(probe.file_size)),
-            PropertyItem::new("Uncompressed", format_bytes(total_uncompressed)),
-            PropertyItem::new("Compressed Ratio", ratio),
-        ];
-
-        Ok(PreviewDocument {
-            title: probe.file_name.clone(),
-            subtitle,
-            decoder_id: self.id().to_string(),
-            body: PreviewBody::Archive {
-                format: format_label,
-                entries,
-                total_entries,
-                total_uncompressed,
-                total_compressed,
-                truncated,
-            },
-            properties,
-            actions: Vec::new(),
-        })
+        if is_open {
+            flatten_tree(
+                child,
+                &key,
+                depth.saturating_add(1),
+                expand_all,
+                expanded,
+                selected_entry,
+                rows,
+            );
+        }
     }
+
+    let mut files = node.files.clone();
+    files.sort_by_key(|a| a.0.to_ascii_lowercase());
+    for (leaf, entry) in files {
+        let is_selected = selected_entry == Some(entry.path.as_str());
+        let name_node = UiNode::Stack {
+            direction: Direction::Row,
+            gap: 6.0,
+            padding: 0.0,
+            align: Align::Center,
+            justify: Justify::Start,
+            surface: SurfaceStyle::None,
+            border: false,
+            rounded: false,
+            fill: false,
+            max_width: None,
+            children: vec![
+                UiNode::Icon {
+                    icon: IconToken::File,
+                    size: 13.0,
+                    tone: UiTone::Muted,
+                },
+                UiNode::Text {
+                    text: leaf.clone(),
+                    size: TextSize::Xs,
+                    weight: TextWeight::Normal,
+                    tone: UiTone::Default,
+                    monospace: false,
+                    font_family: None,
+                    selectable: false,
+                    truncate: true,
+                },
+            ],
+        };
+
+        rows.push(GridRow {
+            id: format!("file:{}", entry.path),
+            depth,
+            selected: is_selected,
+            searchable_text: entry.path.clone(),
+            cells: vec![
+                GridCell::Node {
+                    node: Box::new(name_node),
+                },
+                GridCell::Text {
+                    text: format_bytes(entry.uncompressed_size),
+                },
+                GridCell::Text {
+                    text: if entry.compressed_size > 0 {
+                        format_bytes(entry.compressed_size)
+                    } else {
+                        "—".to_string()
+                    },
+                },
+            ],
+            on_click: Some(EventTarget::plugin_with(
+                "preview_entry",
+                entry.path.clone(),
+            )),
+        });
+    }
+}
+
+pub fn open_archive(
+    probe: &FileProbe,
+    session: &ArchiveSession,
+    cancel: &CancelToken,
+) -> Result<PluginView> {
+    if probe.is_dir {
+        bail!("archive plugin does not open directories");
+    }
+    let kind = ArchiveDecoder::detect(probe)
+        .ok_or_else(|| anyhow::anyhow!("unsupported archive format"))?;
+
+    let (format_label, entries, total_entries, total_uncompressed, total_compressed, truncated) =
+        match kind {
+            ArchiveKind::Zip => read_zip(probe, cancel)?,
+            ArchiveKind::SevenZ => read_7z(probe, cancel)?,
+            ArchiveKind::Tar => read_tar(File::open(&probe.path)?, "TAR", cancel)?,
+            ArchiveKind::TarGz => {
+                read_tar(GzDecoder::new(File::open(&probe.path)?), "TAR.GZ", cancel)?
+            }
+            ArchiveKind::TarBz2 => {
+                read_tar(Bz2Decoder::new(File::open(&probe.path)?), "TAR.BZ2", cancel)?
+            }
+            ArchiveKind::TarXz => {
+                let raw = decompress_xz_bounded(&probe.path, MAX_STREAM_SCAN_BYTES)?;
+                read_tar(Cursor::new(raw), "TAR.XZ", cancel)?
+            }
+            ArchiveKind::TarZst => {
+                let dec = ZstdDecoder::new(File::open(&probe.path)?)
+                    .map_err(|e| anyhow::anyhow!("zstd header error: {e}"))?;
+                read_tar(dec, "TAR.ZST", cancel)?
+            }
+            ArchiveKind::SingleGz => read_single_compressed(probe, "GZIP", ".gz"),
+            ArchiveKind::SingleBz2 => read_single_compressed(probe, "BZIP2", ".bz2"),
+            ArchiveKind::SingleXz => read_single_compressed(probe, "XZ", ".xz"),
+            ArchiveKind::SingleZst => read_single_compressed(probe, "ZSTD", ".zst"),
+            ArchiveKind::Rar => read_rar(probe, cancel)?,
+        };
+
+    let ratio = if total_uncompressed > 0 && total_compressed > 0 {
+        let pct = (total_compressed as f64 / total_uncompressed as f64) * 100.0;
+        format!("{pct:.1}%")
+    } else {
+        "—".to_string()
+    };
+
+    let tree = build_archive_tree(&entries);
+    let expanded_set: HashSet<&str> = session.expanded_dirs.iter().map(String::as_str).collect();
+    let mut rows = Vec::new();
+    flatten_tree(
+        &tree,
+        "",
+        0,
+        session.expand_all,
+        &expanded_set,
+        session.selected_entry.as_deref(),
+        &mut rows,
+    );
+
+    let grid = UiNode::DataGrid {
+        id: "archive-grid".to_string(),
+        columns: vec![
+            GridColumn {
+                id: "name".to_string(),
+                label: "Entry".to_string(),
+                width_weight: 1.0,
+                min_width: 180.0,
+                max_width: None,
+                align: TableAlignment::Left,
+                sortable: false,
+            },
+            GridColumn {
+                id: "uncompressed".to_string(),
+                label: "Uncompressed".to_string(),
+                width_weight: 0.0,
+                min_width: 100.0,
+                max_width: Some(130.0),
+                align: TableAlignment::Right,
+                sortable: false,
+            },
+            GridColumn {
+                id: "compressed".to_string(),
+                label: "Compressed".to_string(),
+                width_weight: 0.0,
+                min_width: 96.0,
+                max_width: Some(124.0),
+                align: TableAlignment::Right,
+                sortable: false,
+            },
+        ],
+        rows,
+        sort_col: None,
+        sort_asc: true,
+        striped: false,
+        compact: false,
+        empty_message: Some("This archive is empty".to_string()),
+        on_sort: None,
+    };
+
+    let body = if let (Some(sel_entry), Some(temp_path)) =
+        (&session.selected_entry, &session.extracted_temp)
+    {
+        let leaf = Path::new(sel_entry)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| sel_entry.clone());
+        UiNode::Split {
+            id: "archive-split".to_string(),
+            left_width: 340.0,
+            min_left_width: 220.0,
+            max_left_width: 640.0,
+            left: Box::new(grid),
+            right: Box::new(UiNode::EmbeddedPreview {
+                slot_id: "archive-entry".to_string(),
+                target: EmbeddedTarget::TempFile {
+                    path: PathBuf::from(temp_path),
+                    display_name: sel_entry.clone(),
+                },
+                title_override: Some(leaf),
+            }),
+        }
+    } else {
+        grid
+    };
+
+    let mut view = PluginView::new("dev.glimpse.archive", probe.file_name.clone(), body);
+    view.title_icon = Some(IconToken::Archive);
+    view.subtitle = Some(format!(
+        "{format_label} · {total_entries} items · {} (uncompressed {})",
+        format_bytes(probe.file_size),
+        format_bytes(total_uncompressed)
+    ));
+    view.session_state = serde_json::to_string(session).ok();
+
+    view.header_items.push(HeaderItem::Button {
+        id: "expand-toggle".to_string(),
+        icon: Some(if session.expand_all {
+            IconToken::Folder
+        } else {
+            IconToken::FolderOpen
+        }),
+        label: Some(if session.expand_all {
+            "Collapse All".to_string()
+        } else {
+            "Expand All".to_string()
+        }),
+        tooltip: Some("Toggle archive folder tree expansion".to_string()),
+        active: false,
+        primary: false,
+        disabled: false,
+        action: EventTarget::plugin(if session.expand_all {
+            "collapse_all"
+        } else {
+            "expand_all"
+        }),
+    });
+    if session.selected_entry.is_some() {
+        view.header_items.push(HeaderItem::Button {
+            id: "close-split".to_string(),
+            icon: Some(IconToken::Close),
+            label: Some("Close Split".to_string()),
+            tooltip: Some("Close embedded entry preview".to_string()),
+            active: false,
+            primary: false,
+            disabled: false,
+            action: EventTarget::plugin("close_preview"),
+        });
+    }
+
+    let mut fmt_item = StatusItem::left("archive-fmt", format_label.clone());
+    fmt_item.priority = 10;
+    let mut cnt_item = StatusItem::left("archive-count", format!("{total_entries} entries"));
+    cnt_item.priority = 20;
+    let mut unp_item = StatusItem::left(
+        "archive-unp",
+        format!("Uncompressed {}", format_bytes(total_uncompressed)),
+    );
+    unp_item.priority = 30;
+    view.status_items.push(fmt_item);
+    view.status_items.push(cnt_item);
+    view.status_items.push(unp_item);
+    if truncated {
+        let mut trunc = StatusItem::left(
+            "archive-trunc",
+            format!("Showing first {MAX_ARCHIVE_ENTRIES} entries"),
+        );
+        trunc.tone = UiTone::Warning;
+        trunc.priority = 40;
+        view.status_items.push(trunc);
+    }
+
+    view.inspector_sections.push(InspectorSection {
+        id: "archive-details".to_string(),
+        title: "Archive".to_string(),
+        priority: 20,
+        fields: vec![
+            InspectorField::kv("Format", format_label),
+            InspectorField::kv("Entries", total_entries.to_string()),
+            InspectorField::kv("Archive Size", format_bytes(probe.file_size)),
+            InspectorField::kv("Uncompressed", format_bytes(total_uncompressed)),
+            InspectorField::kv("Compressed Ratio", ratio),
+        ],
+    });
+
+    Ok(view)
 }
 
 type ArchiveScanResult = (String, Vec<ArchiveEntry>, usize, u64, u64, bool);
@@ -825,22 +1175,13 @@ mod tests {
         }
 
         let probe = FileProbe::from_path(&zip_path).unwrap();
-        let decoder = ArchiveDecoder;
-        assert!(decoder.can_handle(&probe));
-
-        let doc = decoder.decode(&probe, &CancelToken::new()).unwrap();
-        match doc.body {
-            PreviewBody::Archive {
-                format,
-                entries,
-                total_entries,
-                ..
-            } => {
-                assert_eq!(format, "ZIP");
-                assert_eq!(total_entries, 1);
-                assert_eq!(entries[0].path, "src/main.rs");
+        let view = open_archive(&probe, &ArchiveSession::default(), &CancelToken::new()).unwrap();
+        assert!(view.subtitle.as_deref().unwrap_or("").starts_with("ZIP"));
+        match &view.body {
+            UiNode::DataGrid { rows, .. } => {
+                assert!(rows.iter().any(|r| r.searchable_text == "src/main.rs"));
             }
-            other => panic!("expected Archive body, got {other:?}"),
+            other => panic!("expected DataGrid body, got {other:?}"),
         }
 
         let extracted = extract_archive_entry_to_temp(&zip_path, "src/main.rs").unwrap();
@@ -876,15 +1217,13 @@ mod tests {
         std::fs::write(&txz_path, xz_bytes).unwrap();
 
         let probe = FileProbe::from_path(&txz_path).unwrap();
-        let doc = ArchiveDecoder.decode(&probe, &CancelToken::new()).unwrap();
-        match doc.body {
-            PreviewBody::Archive {
-                format, entries, ..
-            } => {
-                assert_eq!(format, "TAR.XZ");
-                assert_eq!(entries[0].path, "docs/readme.txt");
+        let view = open_archive(&probe, &ArchiveSession::default(), &CancelToken::new()).unwrap();
+        assert!(view.subtitle.as_deref().unwrap_or("").starts_with("TAR.XZ"));
+        match &view.body {
+            UiNode::DataGrid { rows, .. } => {
+                assert!(rows.iter().any(|r| r.searchable_text == "docs/readme.txt"));
             }
-            other => panic!("expected Archive body, got {other:?}"),
+            other => panic!("expected DataGrid body, got {other:?}"),
         }
 
         let extracted = extract_archive_entry_to_temp(&txz_path, "docs/readme.txt").unwrap();

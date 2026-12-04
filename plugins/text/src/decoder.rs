@@ -3,9 +3,10 @@ use std::{fs::File, io::Read};
 use anyhow::{Result, bail};
 use chardetng::EncodingDetector;
 use encoding_rs::Encoding;
-use glimpse_core::{
-    CancelToken, Decoder, FileProbe, PreviewAction, PreviewBody, PreviewDocument, PropertyItem,
-    format_bytes, priority,
+use glimpse_plugin_sdk::{
+    CancelToken, DefaultCopy, EventTarget, FileProbe, HeaderItem, HighlightRequest,
+    HighlightResponse, HostBridge, HostEffect, IconToken, InspectorField, InspectorSection,
+    PluginView, StatusItem, UiNode, UiTone, cap, format_bytes,
 };
 use memmap2::Mmap;
 
@@ -130,24 +131,8 @@ impl TextDecoder {
     pub const fn new(max_bytes: usize) -> Self {
         Self { max_bytes }
     }
-}
 
-impl Default for TextDecoder {
-    fn default() -> Self {
-        Self::new(2 * 1024 * 1024)
-    }
-}
-
-impl Decoder for TextDecoder {
-    fn id(&self) -> &'static str {
-        "dev.glimpse.text"
-    }
-
-    fn priority(&self) -> i32 {
-        priority::TEXT
-    }
-
-    fn can_handle(&self, probe: &FileProbe) -> bool {
+    pub fn can_handle(&self, probe: &FileProbe) -> bool {
         if probe.is_dir {
             return false;
         }
@@ -163,47 +148,132 @@ impl Decoder for TextDecoder {
         {
             return true;
         }
-        // Handle extensionless text files (README, LICENSE, Makefile, Dockerfile, .env, scripts)
         probe.mime.is_none() && !probe.looks_binary()
     }
 
-    fn decode(&self, probe: &FileProbe, cancel: &CancelToken) -> Result<PreviewDocument> {
+    pub fn open(
+        &self,
+        probe: &FileProbe,
+        host: &HostBridge<'_>,
+        cancel: &CancelToken,
+    ) -> Result<PluginView> {
         let (raw, truncated) = read_bounded_bytes(probe, self.max_bytes, cancel)?;
         let (encoding, content) = decode_with_charset(&raw);
 
-        let language_hint = probe.extension.clone();
-        let syntax_label = language_hint
+        // Request syntax highlighting over the Capability Bus (gracefully degrades to plain text
+        // if no `text.highlight` capability plugin is installed).
+        let hl_resp: Option<HighlightResponse> = if !content.is_empty() {
+            host.call_capability(
+                cap::TEXT_HIGHLIGHT,
+                &HighlightRequest {
+                    content: content.clone(),
+                    language_hint: probe.extension.clone(),
+                    file_name: probe.file_name.clone(),
+                    left_context: None,
+                    max_lines: None,
+                },
+            )
+            .ok()
+            .flatten()
+        } else {
+            None
+        };
+
+        let detected_language = hl_resp
+            .as_ref()
+            .and_then(|r| r.detected_language.clone())
+            .or_else(|| probe.extension.clone());
+        let highlighted_lines = hl_resp.and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
+
+        let syntax_label = detected_language
             .clone()
             .unwrap_or_else(|| "Plain Text".to_string());
+        let line_count = content.lines().count();
 
-        let subtitle = Some(format!(
+        let body = UiNode::VirtualText {
+            id: "text-main".to_string(),
+            content: content.clone(),
+            language: detected_language.clone(),
+            file_name: probe.file_name.clone(),
+            highlighted_lines,
+            show_line_numbers: true,
+            allow_word_wrap: true,
+            allow_minimap: true,
+            highlight_capability: Some(cap::TEXT_HIGHLIGHT.to_string()),
+        };
+
+        let mut view = PluginView::new("dev.glimpse.text", probe.file_name.clone(), body);
+        view.title_icon = Some(IconToken::Code);
+        view.subtitle = Some(format!(
             "{syntax_label} · {} · {encoding}",
             format_bytes(probe.file_size)
         ));
 
-        let properties = vec![
-            PropertyItem::new("Type", syntax_label),
-            PropertyItem::new("Encoding", encoding.clone()),
-            PropertyItem::new("Size", format_bytes(probe.file_size)),
-            PropertyItem::new("Lines (loaded)", content.lines().count().to_string()),
-        ];
+        view.header_items.push(HeaderItem::Button {
+            id: "wrap".to_string(),
+            icon: Some(IconToken::TextWrap),
+            label: None,
+            tooltip: Some("Toggle Word Wrap (Alt+Z)".to_string()),
+            active: false,
+            primary: false,
+            disabled: false,
+            action: EventTarget::host(HostEffect::ToggleWordWrap),
+        });
+        view.header_items.push(HeaderItem::Button {
+            id: "minimap".to_string(),
+            icon: Some(IconToken::Map),
+            label: None,
+            tooltip: Some("Toggle Minimap".to_string()),
+            active: false,
+            primary: false,
+            disabled: false,
+            action: EventTarget::host(HostEffect::ToggleMinimap),
+        });
 
-        Ok(PreviewDocument {
-            title: probe.file_name.clone(),
-            subtitle,
-            decoder_id: self.id().to_string(),
-            body: PreviewBody::Text {
-                content,
-                encoding,
-                language_hint,
-                // Syntax highlighting is enriched centrally once in disposable `glimpse-worker`.
-                highlighted_lines: None,
-                truncated,
-                total_bytes: probe.file_size,
-            },
-            properties,
-            actions: vec![PreviewAction::new("copy_text", "Copy").with_shortcut("Ctrl+C")],
-        })
+        let mut lang_item = StatusItem::left("text-lang", syntax_label.clone());
+        lang_item.priority = 10;
+        let mut enc_item = StatusItem::left("text-enc", encoding.clone());
+        enc_item.priority = 20;
+        let mut lines_item = StatusItem::left("text-lines", format!("{line_count} lines"));
+        lines_item.priority = 30;
+        view.status_items.push(lang_item);
+        view.status_items.push(enc_item);
+        view.status_items.push(lines_item);
+
+        if truncated {
+            let mut trunc_item = StatusItem::left(
+                "text-trunc",
+                format!("Truncated ({})", format_bytes(self.max_bytes as u64)),
+            );
+            trunc_item.tone = UiTone::Warning;
+            trunc_item.priority = 40;
+            view.status_items.push(trunc_item);
+        }
+
+        view.inspector_sections.push(InspectorSection {
+            id: "text-details".to_string(),
+            title: "Text & Code".to_string(),
+            priority: 20,
+            fields: vec![
+                InspectorField::kv("Language", syntax_label),
+                InspectorField::kv("Encoding", encoding),
+                InspectorField::kv("Lines (loaded)", line_count.to_string()),
+                InspectorField::kv("File Size", format_bytes(probe.file_size)),
+            ],
+        });
+
+        view.default_copy = Some(DefaultCopy::Text {
+            text: content,
+            toast: None,
+        });
+
+        Ok(view)
+    }
+}
+
+impl Default for TextDecoder {
+    fn default() -> Self {
+        Self::new(2 * 1024 * 1024)
     }
 }
 
@@ -308,62 +378,12 @@ mod tests {
         let decoder = TextDecoder::default();
         assert!(decoder.can_handle(&probe));
 
-        let doc = decoder.decode(&probe, &CancelToken::new()).unwrap();
-        match doc.body {
-            PreviewBody::Text { content, .. } => assert_eq!(content, original),
-            other => panic!("expected Text body, got {other:?}"),
-        }
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn decodes_utf8_and_records_extension_hints_for_host_highlighting() {
-        let dir = std::env::temp_dir().join(format!("glimpse-text-2f-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-
-        let cases: &[(&str, &str, Option<&str>)] = &[
-            (
-                "demo.rs",
-                "pub fn answer() -> u32 {\n    42\n}\n",
-                Some("rs"),
-            ),
-            (
-                "deploy.sh",
-                "export APP=glimpse\necho \"deploying $APP\"\n",
-                Some("sh"),
-            ),
-            (
-                "Cargo.toml",
-                "[package]\nname = \"glimpse\"\n",
-                Some("toml"),
-            ),
-            ("README", "Extensionless readme text\n", None),
-        ];
-
-        for &(name, body, expected_ext) in cases {
-            let path = dir.join(name);
-            fs::write(&path, body).unwrap();
-            let probe = FileProbe::from_path(&path).unwrap();
-            let doc = TextDecoder::default()
-                .decode(&probe, &CancelToken::new())
-                .unwrap();
-            match doc.body {
-                PreviewBody::Text {
-                    content,
-                    highlighted_lines,
-                    language_hint,
-                    ..
-                } => {
-                    assert_eq!(content, body);
-                    assert_eq!(language_hint.as_deref(), expected_ext);
-                    assert!(
-                        highlighted_lines.is_none(),
-                        "text plugin should defer syntax highlighting to shared glimpse-worker"
-                    );
-                }
-                other => panic!("expected Text body for {name}, got {other:?}"),
-            }
+        let view = decoder
+            .open(&probe, &HostBridge::noop(), &CancelToken::new())
+            .unwrap();
+        match view.body {
+            UiNode::VirtualText { content, .. } => assert_eq!(content, original),
+            other => panic!("expected VirtualText body, got {other:?}"),
         }
 
         let _ = fs::remove_dir_all(&dir);
@@ -374,26 +394,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("glimpse-text-utf8-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("cjk.json");
-        // 10 Chinese chars = 30 UTF-8 bytes; cap at 10 bytes splits the 4th char.
         fs::write(&path, "你好世界测试中文内容").unwrap();
 
         let probe = FileProbe::from_path(&path).unwrap();
-        let doc = TextDecoder::new(10)
-            .decode(&probe, &CancelToken::new())
+        let view = TextDecoder::new(10)
+            .open(&probe, &HostBridge::noop(), &CancelToken::new())
             .unwrap();
-        match doc.body {
-            PreviewBody::Text {
-                content,
-                encoding,
-                truncated,
-                ..
-            } => {
-                assert!(truncated);
-                assert_eq!(encoding, "UTF-8");
+        match view.body {
+            UiNode::VirtualText { content, .. } => {
                 assert_eq!(content, "你好世");
             }
-            other => panic!("expected Text body, got {other:?}"),
+            other => panic!("expected VirtualText body, got {other:?}"),
         }
+        assert!(view.subtitle.as_deref().unwrap_or("").contains("UTF-8"));
+        assert!(view.status_items.iter().any(|s| s.id == "text-trunc"));
 
         let _ = fs::remove_dir_all(&dir);
     }

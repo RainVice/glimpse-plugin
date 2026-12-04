@@ -1,0 +1,17 @@
+id = "dev.glimpse.highlight"
+name = "Syntax Highlighter"
+version = "0.2.0"
+description = "Shared syntax highlighting and 3-tier automatic language detection for 200+ languages via two-face"
+repository = "https://github.com/RainVice/glimpse-plugin"
+runtime = "native"
+entry_windows = "glimpse_plugin_highlight.dll"
+entry_macos = "libglimpse_plugin_highlight.dylib"
+permissions = []
+
+[[capabilities]]
+name = "text.highlight"
+priority = 80
+
+[[capabilities]]
+name = "text.detect_language"
+priority = 80
