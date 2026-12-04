@@ -30,7 +30,7 @@
 ## 2. Image & SVG Plugin Rules (`plugins/image`)
 
 1. **UTF-8 Safe SVG Dimensions & Routing**:
-   - Use `glimpse_plugin_sdk::{parse_svg_dimensions, parse_svg_viewbox, svg_requires_browser_renderer}`.
+   - Use `glimpse_plugin_sdk::{parse_svg_dimensions, parse_svg_viewbox}` for SVG dimensions, and keep browser-feature detection (`svg_requires_browser_renderer`) local inside `plugins/image`.
    - Simple SVGs render natively via GPUI `UiNode::MediaStage` (0 WebView); complex SVGs (`<foreignObject>`, `var(--)`, `color-mix()`, SMIL) route to `UiNode::WebFrame` with `wait_ipc_ready: true` and `window.ipc.postMessage('glimpse:ready')`.
 2. **Lossless Rotation & EXIF Auto-Orientation**:
    - Preserve JPEG APP1 EXIF Orientation (`0x0112`, values 2–8) upright correction and lossless 90°/180°/270° SVG + raster rotation via `Dispatch("rotate_cw")`.

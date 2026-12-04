@@ -6,7 +6,6 @@ use glimpse_plugin_sdk::{
     HeaderItem, HostEffect, IconToken, ImageFormatKind, InspectorField, InspectorSection, Justify,
     MediaSource, PluginView, StatusItem, SurfaceStyle, TextSize, TextWeight, UiNode, UiTone,
     WebFrameSource, format_bytes, parse_svg_dimensions, parse_svg_viewbox,
-    svg_requires_browser_renderer,
 };
 use serde::{Deserialize, Serialize};
 
@@ -752,6 +751,27 @@ fn strip_svg_dim_attrs(attrs: &str) -> String {
     out
 }
 
+/// Returns `true` when an SVG uses modern browser-only features (`<foreignObject>`, CSS variables,
+/// `color-mix()`, SMIL animations, `<script>`, `@import`, `@keyframes`) that pure-Rust `usvg/resvg`
+/// cannot faithfully render, routing it on demand to `UiNode::WebFrame`.
+fn svg_requires_browser_renderer(bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(bytes);
+    let lower = text.to_ascii_lowercase();
+    [
+        "<foreignobject",
+        "var(--",
+        "color-mix(",
+        "<animate",
+        "<set ",
+        "<set>",
+        "<script",
+        "@import",
+        "@keyframes",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
 /// Pure-Rust JPEG APP1 EXIF Orientation tag (`0x0112`) reader.
 /// Returns values 1..=8 when present.
 fn parse_jpeg_exif_orientation(bytes: &[u8]) -> Option<u16> {
@@ -915,6 +935,10 @@ mod tests {
     fn parses_svg_viewbox_dimensions() {
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120"><rect/></svg>"#;
         assert_eq!(parse_svg_dimensions(svg), (Some(240), Some(120)));
+        assert!(!svg_requires_browser_renderer(svg));
+
+        let complex = br#"<svg viewBox="0 0 400 200"><foreignObject width="100" height="24"><div>Node</div></foreignObject></svg>"#;
+        assert!(svg_requires_browser_renderer(complex));
     }
 
     #[test]

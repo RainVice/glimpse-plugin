@@ -1,7 +1,7 @@
 use glimpse_plugin_sdk::{
-    ChromeContributeRequest, ChromeContributeResponse, EventTarget, HeaderItem, HighlightRequest,
-    HighlightResponse, HostBridge, IconToken, PluginRequest, PluginResponse, StatusAlign,
-    StatusItem, TextTransformRequest, TextTransformResponse, UiTone, cap,
+    ChromeContributeRequest, ChromeContributeResponse, ContributorActionRequest,
+    ContributorActionResponse, EventTarget, HeaderItem, HighlightRequest, HighlightResponse,
+    HostBridge, IconToken, PluginRequest, PluginResponse, StatusAlign, StatusItem, UiTone, cap,
 };
 
 const MAX_FORMAT_INPUT_BYTES: usize = 16 * 1024 * 1024;
@@ -908,42 +908,41 @@ fn handle_request(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
                     }
                 };
                 let mut resp = ChromeContributeResponse::default();
-                if parsed.has_virtual_text {
-                    let sample = parsed.text_sample.as_deref().unwrap_or("");
-                    if FormatKind::detect(
-                        parsed.language_hint.as_deref(),
+                if let Some(vt) = &parsed.virtual_text
+                    && FormatKind::detect(
+                        vt.language_hint.as_deref(),
                         &parsed.file_name,
-                        sample,
+                        &vt.sample,
                     )
                     .is_some()
-                    {
-                        let action = EventTarget::contributor(
-                            "dev.glimpse.formatter",
-                            cap::TEXT_TRANSFORM,
-                            "format",
-                        );
-                        resp.header_items.push(HeaderItem::Button {
-                            id: "format".to_string(),
+                {
+                    let action = EventTarget::contributor_with_busy(
+                        "dev.glimpse.formatter",
+                        cap::TEXT_TRANSFORM,
+                        "format",
+                        "Formatting...",
+                    );
+                    resp.header_items.push(HeaderItem::Button {
+                        id: "format".to_string(),
+                        icon: Some(IconToken::Sparkles),
+                        label: Some("Format".to_string()),
+                        tooltip: Some("Pretty-print / Format code".to_string()),
+                        active: false,
+                        primary: false,
+                        disabled: false,
+                        action: action.clone(),
+                    });
+                    if is_likely_minified(&vt.sample) {
+                        resp.status_items.push(StatusItem {
+                            id: "minified-format".to_string(),
+                            align: StatusAlign::Right,
                             icon: Some(IconToken::Sparkles),
-                            label: Some("Format".to_string()),
-                            tooltip: Some("Pretty-print / Format code".to_string()),
-                            active: false,
-                            primary: false,
-                            disabled: false,
-                            action: action.clone(),
+                            text: "Minified · Format".to_string(),
+                            tooltip: Some("Click to pretty-print minified source".to_string()),
+                            tone: UiTone::Accent,
+                            action: Some(action),
+                            priority: 20,
                         });
-                        if is_likely_minified(sample) {
-                            resp.status_items.push(StatusItem {
-                                id: "minified-format".to_string(),
-                                align: StatusAlign::Right,
-                                icon: Some(IconToken::Sparkles),
-                                text: "Minified · Format".to_string(),
-                                tooltip: Some("Click to pretty-print minified source".to_string()),
-                                tone: UiTone::Accent,
-                                action: Some(action),
-                                priority: 20,
-                            });
-                        }
                     }
                 }
                 match serde_json::to_value(resp) {
@@ -954,19 +953,20 @@ fn handle_request(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
                 }
             }
             cap::TEXT_TRANSFORM => {
-                let parsed: TextTransformRequest = match serde_json::from_value(payload) {
+                let parsed: ContributorActionRequest = match serde_json::from_value(payload) {
                     Ok(v) => v,
                     Err(err) => {
                         return PluginResponse::Error {
-                            message: format!("invalid text.transform request: {err}"),
+                            message: format!("invalid contributor action request: {err}"),
                         };
                     }
                 };
-                match format_source(
-                    &parsed.content,
-                    parsed.language_hint.as_deref(),
-                    &parsed.file_name,
-                ) {
+                let Some(vt) = parsed.virtual_text else {
+                    return PluginResponse::Error {
+                        message: "no virtual text content available to format".to_string(),
+                    };
+                };
+                match format_source(&vt.content, vt.language_hint.as_deref(), &vt.file_name) {
                     Ok(formatted) => {
                         // Delegate highlighting of formatted output over the Capability Bus!
                         let hl_lines = host
@@ -974,8 +974,8 @@ fn handle_request(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
                                 cap::TEXT_HIGHLIGHT,
                                 &HighlightRequest {
                                     content: formatted.clone(),
-                                    language_hint: parsed.language_hint.clone(),
-                                    file_name: parsed.file_name.clone(),
+                                    language_hint: vt.language_hint.clone(),
+                                    file_name: vt.file_name.clone(),
                                     left_context: None,
                                     max_lines: None,
                                 },
@@ -984,10 +984,11 @@ fn handle_request(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
                             .flatten()
                             .and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
 
-                        let resp = TextTransformResponse {
+                        let resp = ContributorActionResponse::ReplaceVirtualText {
+                            node_id: vt.node_id,
                             content: formatted,
                             highlighted_lines: hl_lines,
-                            active_status_label: Some("Formatted".to_string()),
+                            active_label: Some("Formatted".to_string()),
                         };
                         match serde_json::to_value(resp) {
                             Ok(val) => PluginResponse::Capability { payload: val },

@@ -5,9 +5,9 @@ use std::{
 };
 
 use glimpse_core::{
-    CancelToken, DecoderRegistry, EmbeddedTarget, GridCell, HeaderItem, HighlightRequest,
-    HighlightResponse, ImageFormatKind, MediaSource, TextTransformRequest, TextTransformResponse,
-    UiNode, WebFrameSource, cap,
+    CancelToken, ContributorActionRequest, ContributorActionResponse, DecoderRegistry,
+    EmbeddedTarget, GridCell, HeaderItem, HighlightRequest, HighlightResponse, ImageFormatKind,
+    MediaSource, UiNode, VirtualTextSnapshot, WebFrameSource, cap,
 };
 use glimpse_plugin::{DispatchOutcome, PluginHost, PluginRegistry};
 
@@ -251,27 +251,44 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
                 &host,
                 cap::TEXT_TRANSFORM,
                 Some("dev.glimpse.formatter"),
-                serde_json::to_value(TextTransformRequest {
+                serde_json::to_value(ContributorActionRequest {
                     action_id: "format".into(),
-                    content: src.into(),
-                    language_hint: Some(lang.into()),
+                    path: fixtures.join(file_name),
                     file_name: file_name.into(),
+                    payload: None,
+                    virtual_text: Some(VirtualTextSnapshot {
+                        node_id: "main".into(),
+                        content: src.into(),
+                        language_hint: Some(lang.into()),
+                        file_name: file_name.into(),
+                    }),
                 })
                 .unwrap(),
                 &cancel,
             )
             .unwrap()
             .expect("formatter should respond");
-        let tf_resp: TextTransformResponse = serde_json::from_value(tf_val).unwrap();
-        assert!(
-            tf_resp.content.contains(expected_substr),
-            "formatted {file_name} missing `{expected_substr}`:\n{}",
-            tf_resp.content
-        );
-        assert!(
-            tf_resp.highlighted_lines.is_some_and(|l| !l.is_empty()),
-            "formatter should return highlighted lines via Capability Bus for {file_name}"
-        );
+        let tf_resp: ContributorActionResponse = serde_json::from_value(tf_val).unwrap();
+        match tf_resp {
+            ContributorActionResponse::ReplaceVirtualText {
+                node_id,
+                content,
+                highlighted_lines,
+                active_label,
+            } => {
+                assert_eq!(node_id, "main");
+                assert_eq!(active_label.as_deref(), Some("Formatted"));
+                assert!(
+                    content.contains(expected_substr),
+                    "formatted {file_name} missing `{expected_substr}`:\n{content}"
+                );
+                assert!(
+                    highlighted_lines.is_some_and(|l| !l.is_empty()),
+                    "formatter should return highlighted lines via Capability Bus for {file_name}"
+                );
+            }
+            other => panic!("expected ReplaceVirtualText for {file_name}, got {other:?}"),
+        }
     }
 
     // 5. Markdown plugin: renders Mermaid SVG + calls `text.highlight` on fenced bash + switches to Source mode
