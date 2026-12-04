@@ -34,6 +34,12 @@
       "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/font"
     },
     {
+      "id": "dev.glimpse.formatter",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.formatter-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/formatter"
+    },
+    {
       "id": "dev.glimpse.html",
       "repo": "RainVice/glimpse-plugin",
       "asset_prefix": "dev.glimpse.html-",

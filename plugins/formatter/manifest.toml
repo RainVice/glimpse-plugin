@@ -1,0 +1,16 @@
+id = "dev.glimpse.formatter"
+name = "Code Formatter"
+version = "0.1.0"
+abi_version = 1
+description = "Pretty-print source code formatter for JSON/JSONC/JSONL, XML/SVG/HTML, CSS/SCSS/Less, JS/TS/JSX/TSX, SQL, TOML, and Rust"
+kind = "formatter"
+priority = 80
+runtime = "native"
+entry_windows = "glimpse_plugin_formatter.dll"
+entry_macos = "libglimpse_plugin_formatter.dylib"
+extensions = ["json", "jsonc", "jsonl", "ndjson", "jsonlines", "webmanifest", "arb", "xml", "svg", "html", "htm", "xhtml", "plist", "xaml", "axaml", "csproj", "fsproj", "vbproj", "props", "targets", "pom", "config", "css", "scss", "less", "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "sql", "toml", "rs"]
+mime_prefixes = []
+match_directories = false
+match_extensionless = false
+supports_archive_extract = false
+permissions = []

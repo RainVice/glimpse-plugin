@@ -17,7 +17,10 @@
    - Always check `cancel.is_cancelled()` during potentially long decode loops.
 4. **Markdown & HTML Rich Inline Fidelity (`plugins/markdown`, `plugins/html`)**:
    - Store rich `InlineSpan` formatting (`Code`, `Bold`, `Italic`, `BoldItalic`, `Strike`, `Link`, `<br>` line breaks) directly as the single source of truth in table `headers`/`rows`, heading `spans`, blockquotes, and nested list items (`depth`).
-5. **Zero Pre-Release Backward-Compatibility Baggage**:
+5. **Standalone Code Formatter Plugin (`plugins/formatter`, `kind = "formatter"`)**:
+   - Handles `PluginRequest::FormatSource` -> `PluginResponse::FormattedSource` inside disposable `glimpse-worker` using mature pure-Rust formatters (`sqlformat`, `taplo`, `prettyplease`/`syn`) plus streaming truncated-file-safe formatters for JSON/JSONC/JSONL, XML/SVG/HTML, CSS/SCSS/Less, and JS/TS/JSX/TSX.
+   - Always tolerate truncated preview buffers gracefully (streaming or graceful fallback when AST parsing hits EOF).
+6. **Zero Pre-Release Backward-Compatibility Baggage**:
    - Until an official v1.0 release ships, **DO NOT** keep duplicated legacy fields, old-schema fallbacks, or deprecated aliases — evolve `RainVice/glimpse` and `RainVice/glimpse-plugin` cleanly in lockstep.
 
 ---

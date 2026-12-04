@@ -1,0 +1,18 @@
+[package]
+name = "glimpse-plugin-formatter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native formatter plugin for pretty-printing JSON/JSONC/JSONL, XML/SVG/HTML, CSS/SCSS/Less, JS/TS/JSX/TSX, SQL, TOML, and Rust."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+glimpse-core.workspace = true
+glimpse-plugin-sdk.workspace = true
+prettyplease.workspace = true
+sqlformat.workspace = true
+syn.workspace = true
+taplo.workspace = true

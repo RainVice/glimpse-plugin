@@ -11,8 +11,9 @@ Every plugin in this repository is a first-class, standalone `.glimpseplugin` pa
 | `dev.glimpse.archive` | [`plugins/archive`](plugins/archive) | Collapsible tree & on-demand extraction for ZIP, 7Z, TAR, GZ, BZ2, XZ, ZST, RAR |
 | `dev.glimpse.audio` | [`plugins/audio`](plugins/audio) | Audio metadata, embedded cover art, and WAV PCM waveform preview |
 | `dev.glimpse.design` | [`plugins/design`](plugins/design) | Embedded thumbnail preview for Figma (`.fig`), Sketch, XMind, and Krita |
-| `dev.glimpse.folder` | [`plugins/folder`](plugins/folder) | Lazy-loading hierarchical directory tree with split-pane preview |
+| `dev.glimpse.folder` | [`plugins/folder`](plugins/folder) | Lazy-loading hierarchical directory tree with sort headers, modified dates & split-pane preview |
 | `dev.glimpse.font` | [`plugins/font`](plugins/font) | TrueType / OpenType / TTC font inspector with live native font-face waterfall |
+| `dev.glimpse.formatter` | [`plugins/formatter`](plugins/formatter) | Standalone `formatter` plugin for pretty-printing JSON/JSONC/JSONL, XML/SVG/HTML, CSS/SCSS/Less, JS/TS/JSX/TSX, SQL, TOML & Rust |
 | `dev.glimpse.html` | [`plugins/html`](plugins/html) | Fast structured preview, native WebView handoff, HTML source, `.url` & `.lnk` |
 | `dev.glimpse.image` | [`plugins/image`](plugins/image) | EXIF auto-orientation, lossless rotation, PNG/JPEG/GIF/WebP/SVG/PSD/TGA/HDR/DDS |
 | `dev.glimpse.markdown` | [`plugins/markdown`](plugins/markdown) | CommonMark + GFM tables/tasks, local & remote images, pure-Rust **Mermaid SVG** diagrams (`图表`/`源码` toggle), 200+ language code highlighting |

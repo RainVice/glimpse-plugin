@@ -35,8 +35,18 @@ fn target_debug_dir() -> PathBuf {
 fn loads_and_executes_compiled_native_plugins_end_to_end() {
     let target_dir = target_debug_dir();
     let all_plugins = [
-        "archive", "audio", "design", "folder", "font", "html", "image", "markdown", "pdf",
-        "table", "text",
+        "archive",
+        "audio",
+        "design",
+        "folder",
+        "font",
+        "formatter",
+        "html",
+        "image",
+        "markdown",
+        "pdf",
+        "table",
+        "text",
     ];
 
     // If cdylib plugins haven't been built yet (e.g. `cargo test` run before `cargo build`),
@@ -81,14 +91,17 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
         .try_render_format(&host, &folder_probe, i32::MIN, &cancel)
         .expect("folder plugin should not error")
         .expect("folder plugin should decode directory");
-    assert!(matches!(
-        folder_doc.body,
+    match folder_doc.body {
         PreviewBody::Folder {
             file_count: 1,
             dir_count: 1,
+            entries,
             ..
+        } => {
+            assert!(entries.iter().all(|e| e.modified_epoch.is_some()));
         }
-    ));
+        other => panic!("expected Folder body with 1 dir and 1 file, got {other:?}"),
+    }
 
     // 2. Text plugin + shared host highlighter (Rust + auto-detected Bash inside .txt!)
     let text_probe = FileProbe::from_path(&rs_path).unwrap();
@@ -275,6 +288,69 @@ fn loads_and_executes_compiled_native_plugins_end_to_end() {
         }
         other => panic!("expected rotated Image body, got {other:?}"),
     }
+
+    // 8. Formatter plugin: JSON, SQL, TOML, Rust, and JS via native C-ABI FormatSource
+    let fmt_json = registry
+        .try_format_source(
+            &host,
+            r#"{"a":1,"b":[2,3]}"#,
+            Some("JSON"),
+            "data.json",
+            &cancel,
+        )
+        .expect("formatter plugin should not error on JSON")
+        .expect("formatter plugin should match JSON");
+    assert!(fmt_json.contains("\"a\": 1,"));
+    assert!(fmt_json.lines().count() >= 5);
+
+    let fmt_sql = registry
+        .try_format_source(
+            &host,
+            "select id,name from users where active=1;",
+            Some("SQL"),
+            "query.sql",
+            &cancel,
+        )
+        .expect("formatter plugin should not error on SQL")
+        .expect("formatter plugin should match SQL");
+    assert!(fmt_sql.contains("SELECT"));
+    assert!(fmt_sql.contains("FROM"));
+
+    let fmt_toml = registry
+        .try_format_source(
+            &host,
+            "[app]\nname=\"glimpse\"\n",
+            Some("TOML"),
+            "a.toml",
+            &cancel,
+        )
+        .expect("formatter plugin should not error on TOML")
+        .expect("formatter plugin should match TOML");
+    assert!(fmt_toml.contains("name = \"glimpse\""));
+
+    let fmt_rust = registry
+        .try_format_source(
+            &host,
+            "fn main(){let x=1+2;}",
+            Some("Rust"),
+            "main.rs",
+            &cancel,
+        )
+        .expect("formatter plugin should not error on Rust")
+        .expect("formatter plugin should match Rust");
+    assert!(fmt_rust.contains("let x = 1 + 2;"));
+
+    let fmt_js = registry
+        .try_format_source(
+            &host,
+            "function f(n){for(let i=0;i<n;i++){console.log(i);}}",
+            Some("JavaScript"),
+            "app.min.js",
+            &cancel,
+        )
+        .expect("formatter plugin should not error on JS")
+        .expect("formatter plugin should match JS");
+    assert!(fmt_js.contains("for(let i=0; i<n; i++) {"));
 
     let _ = fs::remove_dir_all(&tmp);
 }

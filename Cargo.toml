@@ -6,6 +6,7 @@ members = [
     "plugins/design",
     "plugins/folder",
     "plugins/font",
+    "plugins/formatter",
     "plugins/html",
     "plugins/image",
     "plugins/markdown",
@@ -25,12 +26,12 @@ license = "MIT OR Apache-2.0"
 anyhow = "1.0"
 
 # Core SDK, IR & shared host highlighter pinned to verified RainVice/glimpse commit
-glimpse-core = { git = "https://github.com/RainVice/glimpse", rev = "f54f6157af0ab9f7f2d9a07a07514b69e1e51125" }
-glimpse-plugin-sdk = { git = "https://github.com/RainVice/glimpse", rev = "f54f6157af0ab9f7f2d9a07a07514b69e1e51125" }
-glimpse-plugin = { git = "https://github.com/RainVice/glimpse", rev = "f54f6157af0ab9f7f2d9a07a07514b69e1e51125" }
-glimpse-highlight = { git = "https://github.com/RainVice/glimpse", rev = "f54f6157af0ab9f7f2d9a07a07514b69e1e51125" }
+glimpse-core = { git = "https://github.com/RainVice/glimpse", rev = "0c999aef2b3f445ce5549305cd5d81a913c3bdbd" }
+glimpse-plugin-sdk = { git = "https://github.com/RainVice/glimpse", rev = "0c999aef2b3f445ce5549305cd5d81a913c3bdbd" }
+glimpse-plugin = { git = "https://github.com/RainVice/glimpse", rev = "0c999aef2b3f445ce5549305cd5d81a913c3bdbd" }
+glimpse-highlight = { git = "https://github.com/RainVice/glimpse", rev = "0c999aef2b3f445ce5549305cd5d81a913c3bdbd" }
 
-# Pure-Rust format decoding & Mermaid SVG rendering (syntax highlighting is hosted once in glimpse-worker)
+# Pure-Rust format decoding, code formatting & Mermaid SVG rendering
 mermaid-svg = "0.8"
 pulldown-cmark = "0.13"
 chardetng = "0.1"
@@ -49,6 +50,10 @@ csv = "1.3"
 calamine = "0.39"
 hayro = { version = "0.9", features = ["embed-fonts"] }
 ttf-parser = "0.25"
+sqlformat = "0.5"
+taplo = { version = "0.14", default-features = false }
+prettyplease = "0.3"
+syn = { version = "3", features = ["full"] }
 
 [profile.release]
 opt-level = 3

@@ -85,12 +85,18 @@ impl Decoder for FolderDecoder {
                 } else {
                     (None, None)
                 };
+                let modified_epoch = meta
+                    .as_ref()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs());
                 entries.push(DirectoryEntry {
                     name: entry.file_name().to_string_lossy().into_owned(),
                     is_dir,
                     size,
                     child_dirs,
                     child_files,
+                    modified_epoch,
                 });
             } else {
                 truncated = true;
@@ -164,6 +170,7 @@ mod tests {
                 assert_eq!(dir_count, 2);
                 assert_eq!(file_count, 1);
                 assert_eq!(entries.len(), 3);
+                assert!(entries.iter().all(|e| e.modified_epoch.is_some()));
                 assert_eq!(entries[0].name, "empty-sub");
                 assert_eq!(entries[0].child_dirs, Some(0));
                 assert_eq!(entries[0].child_files, Some(0));
