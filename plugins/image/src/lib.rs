@@ -7,7 +7,7 @@ use glimpse_plugin_sdk::{
 
 fn handle(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse {
     match req {
-        PluginRequest::Open { path, .. } => {
+        PluginRequest::Open { path, context, .. } => {
             let probe = match FileProbe::from_path(&path) {
                 Ok(p) => p,
                 Err(err) => {
@@ -16,7 +16,12 @@ fn handle(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse {
                     };
                 }
             };
-            match open_image(&probe, &ImageSession::default(), &CancelToken::new()) {
+            match open_image(
+                &probe,
+                &ImageSession::default(),
+                &context,
+                &CancelToken::new(),
+            ) {
                 Ok(view) => PluginResponse::View {
                     view: Box::new(view),
                 },
@@ -29,6 +34,7 @@ fn handle(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse {
             path,
             session_state,
             event_id,
+            context,
             ..
         } => {
             let probe = match FileProbe::from_path(&path) {
@@ -58,7 +64,7 @@ fn handle(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse {
                 }
             }
 
-            match open_image(&probe, &session, &CancelToken::new()) {
+            match open_image(&probe, &session, &context, &CancelToken::new()) {
                 Ok(view) => PluginResponse::View {
                     view: Box::new(view),
                 },

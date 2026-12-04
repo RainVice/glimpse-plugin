@@ -312,16 +312,111 @@ fn flatten_tree(
     }
 }
 
+struct ArchiveStrings {
+    col_entry: &'static str,
+    col_uncompressed: &'static str,
+    col_compressed: &'static str,
+    empty_archive: &'static str,
+    collapse_all: &'static str,
+    expand_all: &'static str,
+    toggle_tree_tip: &'static str,
+    close_split: &'static str,
+    close_split_tip: &'static str,
+    inspector_title: &'static str,
+    prop_format: &'static str,
+    prop_entries: &'static str,
+    prop_archive_size: &'static str,
+    prop_uncompressed: &'static str,
+    prop_ratio: &'static str,
+}
+
+fn archive_strings(locale: glimpse_plugin_sdk::Locale) -> ArchiveStrings {
+    use glimpse_plugin_sdk::Locale;
+    match locale {
+        Locale::ZhCn => ArchiveStrings {
+            col_entry: "条目",
+            col_uncompressed: "解压大小",
+            col_compressed: "压缩大小",
+            empty_archive: "此压缩包为空",
+            collapse_all: "全部折叠",
+            expand_all: "全部展开",
+            toggle_tree_tip: "展开或折叠压缩包目录树",
+            close_split: "关闭分栏",
+            close_split_tip: "关闭内嵌条目预览",
+            inspector_title: "压缩包",
+            prop_format: "格式",
+            prop_entries: "条目数",
+            prop_archive_size: "压缩包大小",
+            prop_uncompressed: "解压后大小",
+            prop_ratio: "压缩率",
+        },
+        Locale::ZhTw => ArchiveStrings {
+            col_entry: "項目",
+            col_uncompressed: "解壓大小",
+            col_compressed: "壓縮大小",
+            empty_archive: "此壓縮檔為空",
+            collapse_all: "全部摺疊",
+            expand_all: "全部展開",
+            toggle_tree_tip: "展開或摺疊壓縮檔目錄樹",
+            close_split: "關閉分割",
+            close_split_tip: "關閉內嵌項目預覽",
+            inspector_title: "壓縮檔",
+            prop_format: "格式",
+            prop_entries: "項目數",
+            prop_archive_size: "壓縮檔大小",
+            prop_uncompressed: "解壓後大小",
+            prop_ratio: "壓縮率",
+        },
+        Locale::Ja => ArchiveStrings {
+            col_entry: "エントリ",
+            col_uncompressed: "展開後サイズ",
+            col_compressed: "圧縮サイズ",
+            empty_archive: "このアーカイブは空です",
+            collapse_all: "すべて折りたたむ",
+            expand_all: "すべて展開",
+            toggle_tree_tip: "アーカイブのフォルダツリーを切替",
+            close_split: "分割を閉じる",
+            close_split_tip: "埋め込みエントリプレビューを閉じる",
+            inspector_title: "アーカイブ",
+            prop_format: "形式",
+            prop_entries: "エントリ数",
+            prop_archive_size: "アーカイブサイズ",
+            prop_uncompressed: "展開後サイズ",
+            prop_ratio: "圧縮率",
+        },
+        Locale::En => ArchiveStrings {
+            col_entry: "Entry",
+            col_uncompressed: "Uncompressed",
+            col_compressed: "Compressed",
+            empty_archive: "This archive is empty",
+            collapse_all: "Collapse All",
+            expand_all: "Expand All",
+            toggle_tree_tip: "Toggle archive folder tree expansion",
+            close_split: "Close Split",
+            close_split_tip: "Close embedded entry preview",
+            inspector_title: "Archive",
+            prop_format: "Format",
+            prop_entries: "Entries",
+            prop_archive_size: "Archive Size",
+            prop_uncompressed: "Uncompressed",
+            prop_ratio: "Compressed Ratio",
+        },
+    }
+}
+
 pub fn open_archive(
     probe: &FileProbe,
     session: &ArchiveSession,
+    locale: glimpse_plugin_sdk::Locale,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
+    use glimpse_plugin_sdk::Locale;
     if probe.is_dir {
         bail!("archive plugin does not open directories");
     }
     let kind = ArchiveDecoder::detect(probe)
         .ok_or_else(|| anyhow::anyhow!("unsupported archive format"))?;
+    let s = archive_strings(locale);
 
     let (format_label, entries, total_entries, total_uncompressed, total_compressed, truncated) =
         match kind {
@@ -375,7 +470,7 @@ pub fn open_archive(
         columns: vec![
             GridColumn {
                 id: "name".to_string(),
-                label: "Entry".to_string(),
+                label: s.col_entry.to_string(),
                 width_weight: 1.0,
                 min_width: 180.0,
                 max_width: None,
@@ -384,7 +479,7 @@ pub fn open_archive(
             },
             GridColumn {
                 id: "uncompressed".to_string(),
-                label: "Uncompressed".to_string(),
+                label: s.col_uncompressed.to_string(),
                 width_weight: 0.0,
                 min_width: 100.0,
                 max_width: Some(130.0),
@@ -393,7 +488,7 @@ pub fn open_archive(
             },
             GridColumn {
                 id: "compressed".to_string(),
-                label: "Compressed".to_string(),
+                label: s.col_compressed.to_string(),
                 width_weight: 0.0,
                 min_width: 96.0,
                 max_width: Some(124.0),
@@ -406,7 +501,7 @@ pub fn open_archive(
         sort_asc: true,
         striped: false,
         compact: false,
-        empty_message: Some("This archive is empty".to_string()),
+        empty_message: Some(s.empty_archive.to_string()),
         on_sort: None,
     };
 
@@ -438,11 +533,18 @@ pub fn open_archive(
 
     let mut view = PluginView::new("dev.glimpse.archive", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::Archive);
-    view.subtitle = Some(format!(
-        "{format_label} · {total_entries} items · {} (uncompressed {})",
-        format_bytes(probe.file_size),
-        format_bytes(total_uncompressed)
-    ));
+    let sz_arc = format_bytes(probe.file_size);
+    let sz_unp = format_bytes(total_uncompressed);
+    view.subtitle = Some(match locale {
+        Locale::ZhCn => format!("{format_label} · {total_entries} 项 · {sz_arc}（解压 {sz_unp}）"),
+        Locale::ZhTw => format!("{format_label} · {total_entries} 項 · {sz_arc}（解壓 {sz_unp}）"),
+        Locale::Ja => {
+            format!("{format_label} · {total_entries} 項目 · {sz_arc}（展開後 {sz_unp}）")
+        }
+        Locale::En => {
+            format!("{format_label} · {total_entries} items · {sz_arc} (uncompressed {sz_unp})")
+        }
+    });
     view.session_state = serde_json::to_string(session).ok();
 
     view.header_items.push(HeaderItem::Button {
@@ -453,11 +555,11 @@ pub fn open_archive(
             IconToken::FolderOpen
         }),
         label: Some(if session.expand_all {
-            "Collapse All".to_string()
+            s.collapse_all.to_string()
         } else {
-            "Expand All".to_string()
+            s.expand_all.to_string()
         }),
-        tooltip: Some("Toggle archive folder tree expansion".to_string()),
+        tooltip: Some(s.toggle_tree_tip.to_string()),
         active: false,
         primary: false,
         disabled: false,
@@ -471,8 +573,8 @@ pub fn open_archive(
         view.header_items.push(HeaderItem::Button {
             id: "close-split".to_string(),
             icon: Some(IconToken::Close),
-            label: Some("Close Split".to_string()),
-            tooltip: Some("Close embedded entry preview".to_string()),
+            label: Some(s.close_split.to_string()),
+            tooltip: Some(s.close_split_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
@@ -482,21 +584,33 @@ pub fn open_archive(
 
     let mut fmt_item = StatusItem::left("archive-fmt", format_label.clone());
     fmt_item.priority = 10;
-    let mut cnt_item = StatusItem::left("archive-count", format!("{total_entries} entries"));
+    let cnt_text = match locale {
+        Locale::ZhCn => format!("{total_entries} 个条目"),
+        Locale::ZhTw => format!("{total_entries} 個項目"),
+        Locale::Ja => format!("{total_entries} エントリ"),
+        Locale::En => format!("{total_entries} entries"),
+    };
+    let mut cnt_item = StatusItem::left("archive-count", cnt_text);
     cnt_item.priority = 20;
-    let mut unp_item = StatusItem::left(
-        "archive-unp",
-        format!("Uncompressed {}", format_bytes(total_uncompressed)),
-    );
+    let unp_text = match locale {
+        Locale::ZhCn => format!("解压后 {sz_unp}"),
+        Locale::ZhTw => format!("解壓後 {sz_unp}"),
+        Locale::Ja => format!("展開後 {sz_unp}"),
+        Locale::En => format!("Uncompressed {sz_unp}"),
+    };
+    let mut unp_item = StatusItem::left("archive-unp", unp_text);
     unp_item.priority = 30;
     view.status_items.push(fmt_item);
     view.status_items.push(cnt_item);
     view.status_items.push(unp_item);
     if truncated {
-        let mut trunc = StatusItem::left(
-            "archive-trunc",
-            format!("Showing first {MAX_ARCHIVE_ENTRIES} entries"),
-        );
+        let trunc_text = match locale {
+            Locale::ZhCn => format!("仅显示前 {MAX_ARCHIVE_ENTRIES} 个条目"),
+            Locale::ZhTw => format!("僅顯示前 {MAX_ARCHIVE_ENTRIES} 個項目"),
+            Locale::Ja => format!("最初の {MAX_ARCHIVE_ENTRIES} 件を表示中"),
+            Locale::En => format!("Showing first {MAX_ARCHIVE_ENTRIES} entries"),
+        };
+        let mut trunc = StatusItem::left("archive-trunc", trunc_text);
         trunc.tone = UiTone::Warning;
         trunc.priority = 40;
         view.status_items.push(trunc);
@@ -504,14 +618,14 @@ pub fn open_archive(
 
     view.inspector_sections.push(InspectorSection {
         id: "archive-details".to_string(),
-        title: "Archive".to_string(),
+        title: s.inspector_title.to_string(),
         priority: 20,
         fields: vec![
-            InspectorField::kv("Format", format_label),
-            InspectorField::kv("Entries", total_entries.to_string()),
-            InspectorField::kv("Archive Size", format_bytes(probe.file_size)),
-            InspectorField::kv("Uncompressed", format_bytes(total_uncompressed)),
-            InspectorField::kv("Compressed Ratio", ratio),
+            InspectorField::kv(s.prop_format, format_label),
+            InspectorField::kv(s.prop_entries, total_entries.to_string()),
+            InspectorField::kv(s.prop_archive_size, sz_arc),
+            InspectorField::kv(s.prop_uncompressed, sz_unp),
+            InspectorField::kv(s.prop_ratio, ratio),
         ],
     });
 
@@ -1175,7 +1289,13 @@ mod tests {
         }
 
         let probe = FileProbe::from_path(&zip_path).unwrap();
-        let view = open_archive(&probe, &ArchiveSession::default(), &CancelToken::new()).unwrap();
+        let view = open_archive(
+            &probe,
+            &ArchiveSession::default(),
+            glimpse_plugin_sdk::Locale::En,
+            &CancelToken::new(),
+        )
+        .unwrap();
         assert!(view.subtitle.as_deref().unwrap_or("").starts_with("ZIP"));
         match &view.body {
             UiNode::DataGrid { rows, .. } => {
@@ -1217,7 +1337,13 @@ mod tests {
         std::fs::write(&txz_path, xz_bytes).unwrap();
 
         let probe = FileProbe::from_path(&txz_path).unwrap();
-        let view = open_archive(&probe, &ArchiveSession::default(), &CancelToken::new()).unwrap();
+        let view = open_archive(
+            &probe,
+            &ArchiveSession::default(),
+            glimpse_plugin_sdk::Locale::En,
+            &CancelToken::new(),
+        )
+        .unwrap();
         assert!(view.subtitle.as_deref().unwrap_or("").starts_with("TAR.XZ"));
         match &view.body {
             UiNode::DataGrid { rows, .. } => {

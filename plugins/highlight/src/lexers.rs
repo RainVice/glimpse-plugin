@@ -3,24 +3,60 @@ use glimpse_core::{CancelToken, StyledSpan};
 
 use crate::{SpecialSyntax, push_span};
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SpecialPalette {
+    pub text: u32,
+    pub comment: u32,
+    pub section: u32,
+    pub key: u32,
+    pub keyword: u32,
+    pub string: u32,
+    pub number: u32,
+    pub var: u32,
+    pub punct: u32,
+    pub warn: u32,
+}
+
 // GitHub-Light-harmonized semantic palette for specialized fallbacks (PowerShell, Inno Setup, Log, Mermaid).
-pub(crate) const COL_TEXT: u32 = 0x24292F;
-pub(crate) const COL_COMMENT: u32 = 0x6A737D;
-pub(crate) const COL_SECTION: u32 = 0x6F42C1;
-pub(crate) const COL_KEY: u32 = 0x005CC5;
-pub(crate) const COL_KEYWORD: u32 = 0xCF222E;
-pub(crate) const COL_STRING: u32 = 0x116329;
-pub(crate) const COL_NUMBER: u32 = 0x953800;
-pub(crate) const COL_VAR: u32 = 0x8250DF;
-pub(crate) const COL_PUNCT: u32 = 0x57606A;
-pub(crate) const COL_WARN: u32 = 0x9A6700;
+pub(crate) const LIGHT_PALETTE: SpecialPalette = SpecialPalette {
+    text: 0x24292F,
+    comment: 0x6A737D,
+    section: 0x6F42C1,
+    key: 0x005CC5,
+    keyword: 0xCF222E,
+    string: 0x116329,
+    number: 0x953800,
+    var: 0x8250DF,
+    punct: 0x57606A,
+    warn: 0x9A6700,
+};
+
+// OneHalfDark-harmonized semantic palette for dark mode specialized fallbacks.
+pub(crate) const DARK_PALETTE: SpecialPalette = SpecialPalette {
+    text: 0xDCDFE4,
+    comment: 0x7F848E,
+    section: 0xC678DD,
+    key: 0x61AFEF,
+    keyword: 0xE06C75,
+    string: 0x98C379,
+    number: 0xD19A66,
+    var: 0x56B6C2,
+    punct: 0xABB2BF,
+    warn: 0xE5C07B,
+};
 
 pub(crate) fn highlight_special(
     content: &str,
     kind: SpecialSyntax,
     max_lines: usize,
+    dark_mode: bool,
     cancel: &CancelToken,
 ) -> Result<Vec<Vec<StyledSpan>>> {
+    let pal = if dark_mode {
+        &DARK_PALETTE
+    } else {
+        &LIGHT_PALETTE
+    };
     let mut out = Vec::new();
     for line in content.lines().take(max_lines) {
         if cancel.is_cancelled() {
@@ -31,10 +67,10 @@ pub(crate) fn highlight_special(
             continue;
         }
         let spans = match kind {
-            SpecialSyntax::PowerShell => highlight_powershell_line(line),
-            SpecialSyntax::InnoSetup => highlight_inno_setup_line(line),
-            SpecialSyntax::Log => highlight_log_line(line),
-            SpecialSyntax::Mermaid => highlight_mermaid_line(line),
+            SpecialSyntax::PowerShell => highlight_powershell_line(line, pal),
+            SpecialSyntax::InnoSetup => highlight_inno_setup_line(line, pal),
+            SpecialSyntax::Log => highlight_log_line(line, pal),
+            SpecialSyntax::Mermaid => highlight_mermaid_line(line, pal),
         };
         out.push(spans);
     }
@@ -129,30 +165,35 @@ fn looks_like_number_or_date(tok: &str) -> bool {
     })
 }
 
-fn highlight_string_with_braces(quoted: &str, spans: &mut Vec<StyledSpan>) {
+fn highlight_string_with_braces(quoted: &str, spans: &mut Vec<StyledSpan>, pal: &SpecialPalette) {
     let mut pos = 0;
     while pos < quoted.len() {
         if let Some(rel_open) = quoted[pos..].find('{') {
             let open = pos + rel_open;
             if open > pos {
-                push_span(spans, &quoted[pos..open], COL_STRING);
+                push_span(spans, &quoted[pos..open], pal.string);
             }
             if let Some(rel_close) = quoted[open..].find('}') {
                 let close = open + rel_close + 1;
-                push_span(spans, &quoted[open..close], COL_VAR);
+                push_span(spans, &quoted[open..close], pal.var);
                 pos = close;
             } else {
-                push_span(spans, &quoted[open..], COL_STRING);
+                push_span(spans, &quoted[open..], pal.string);
                 break;
             }
         } else {
-            push_span(spans, &quoted[pos..], COL_STRING);
+            push_span(spans, &quoted[pos..], pal.string);
             break;
         }
     }
 }
 
-fn highlight_value_tokens(s: &str, spans: &mut Vec<StyledSpan>, highlight_braces_as_var: bool) {
+fn highlight_value_tokens(
+    s: &str,
+    spans: &mut Vec<StyledSpan>,
+    highlight_braces_as_var: bool,
+    pal: &SpecialPalette,
+) {
     let bytes = s.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -168,7 +209,7 @@ fn highlight_value_tokens(s: &str, spans: &mut Vec<StyledSpan>, highlight_braces
                     break;
                 }
             }
-            push_span(spans, &s[start..i], COL_TEXT);
+            push_span(spans, &s[start..i], pal.text);
             continue;
         }
         if ch == '"' || ch == '\'' {
@@ -189,9 +230,9 @@ fn highlight_value_tokens(s: &str, spans: &mut Vec<StyledSpan>, highlight_braces
             }
             let quoted = &s[start..i];
             if highlight_braces_as_var && quoted.contains('{') {
-                highlight_string_with_braces(quoted, spans);
+                highlight_string_with_braces(quoted, spans, pal);
             } else {
-                push_span(spans, quoted, COL_STRING);
+                push_span(spans, quoted, pal.string);
             }
             continue;
         }
@@ -199,7 +240,7 @@ fn highlight_value_tokens(s: &str, spans: &mut Vec<StyledSpan>, highlight_braces
             let start = i;
             if let Some(rel_end) = s[i..].find('}') {
                 i += rel_end + 1;
-                push_span(spans, &s[start..i], COL_VAR);
+                push_span(spans, &s[start..i], pal.var);
                 continue;
             }
         }
@@ -207,7 +248,7 @@ fn highlight_value_tokens(s: &str, spans: &mut Vec<StyledSpan>, highlight_braces
             ch,
             '[' | ']' | '{' | '}' | ',' | ':' | '=' | ';' | '(' | ')'
         ) {
-            push_span(spans, &s[i..i + 1], COL_PUNCT);
+            push_span(spans, &s[i..i + 1], pal.punct);
             i += 1;
             continue;
         }
@@ -227,17 +268,17 @@ fn highlight_value_tokens(s: &str, spans: &mut Vec<StyledSpan>, highlight_braces
         let tok = &s[start..i];
         let lower = tok.to_ascii_lowercase();
         let color = if matches!(lower.as_str(), "true" | "false" | "yes" | "no" | "null") {
-            COL_KEYWORD
+            pal.keyword
         } else if looks_like_number_or_date(tok) {
-            COL_NUMBER
+            pal.number
         } else {
-            COL_TEXT
+            pal.text
         };
         push_span(spans, tok, color);
     }
 }
 
-fn highlight_inno_setup_line(line: &str) -> Vec<StyledSpan> {
+fn highlight_inno_setup_line(line: &str, pal: &SpecialPalette) -> Vec<StyledSpan> {
     let mut spans = Vec::new();
     let trimmed_start = line.trim_start();
     let lead_len = line.len() - trimmed_start.len();
@@ -251,22 +292,22 @@ fn highlight_inno_setup_line(line: &str) -> Vec<StyledSpan> {
             directive.to_ascii_lowercase().as_str(),
             "define" | "include" | "if" | "ifdef" | "ifndef" | "else" | "elif" | "endif" | "pragma"
         ) {
-            push_span(&mut spans, &line[..lead_len], COL_TEXT);
-            push_span(&mut spans, &trimmed_start[..1 + directive_end], COL_KEYWORD);
-            highlight_value_tokens(&trimmed_start[1 + directive_end..], &mut spans, true);
+            push_span(&mut spans, &line[..lead_len], pal.text);
+            push_span(&mut spans, &trimmed_start[..1 + directive_end], pal.keyword);
+            highlight_value_tokens(&trimmed_start[1 + directive_end..], &mut spans, true, pal);
             return spans;
         }
     }
 
     if trimmed_start.starts_with(';') || trimmed_start.starts_with("//") {
-        push_span(&mut spans, line, COL_COMMENT);
+        push_span(&mut spans, line, pal.comment);
         return spans;
     }
 
     let trimmed = trimmed_start.trim_end();
     if trimmed.starts_with('[') && trimmed.ends_with(']') {
-        push_span(&mut spans, &line[..lead_len], COL_TEXT);
-        push_span(&mut spans, &line[lead_len..], COL_SECTION);
+        push_span(&mut spans, &line[..lead_len], pal.text);
+        push_span(&mut spans, &line[lead_len..], pal.section);
         return spans;
     }
 
@@ -278,34 +319,34 @@ fn highlight_inno_setup_line(line: &str) -> Vec<StyledSpan> {
             .all(|c| c.is_ascii_alphanumeric() || c == '_')
         && !trimmed_start[..colon].trim().is_empty()
     {
-        push_span(&mut spans, &line[..lead_len], COL_TEXT);
+        push_span(&mut spans, &line[..lead_len], pal.text);
         for (idx, seg) in trimmed_start.split(';').enumerate() {
             if idx > 0 {
-                push_span(&mut spans, ";", COL_PUNCT);
+                push_span(&mut spans, ";", pal.punct);
             }
             if let Some(c) = find_unquoted(seg, ':') {
-                push_span(&mut spans, &seg[..c], COL_KEY);
-                push_span(&mut spans, ":", COL_PUNCT);
-                highlight_value_tokens(&seg[c + 1..], &mut spans, true);
+                push_span(&mut spans, &seg[..c], pal.key);
+                push_span(&mut spans, ":", pal.punct);
+                highlight_value_tokens(&seg[c + 1..], &mut spans, true, pal);
             } else {
-                highlight_value_tokens(seg, &mut spans, true);
+                highlight_value_tokens(seg, &mut spans, true, pal);
             }
         }
         return spans;
     }
 
     if let Some(eq) = find_unquoted(line, '=') {
-        push_span(&mut spans, &line[..eq], COL_KEY);
-        push_span(&mut spans, "=", COL_PUNCT);
-        highlight_value_tokens(&line[eq + 1..], &mut spans, true);
+        push_span(&mut spans, &line[..eq], pal.key);
+        push_span(&mut spans, "=", pal.punct);
+        highlight_value_tokens(&line[eq + 1..], &mut spans, true, pal);
         return spans;
     }
 
-    highlight_value_tokens(line, &mut spans, true);
+    highlight_value_tokens(line, &mut spans, true, pal);
     spans
 }
 
-fn highlight_powershell_line(line: &str) -> Vec<StyledSpan> {
+fn highlight_powershell_line(line: &str, pal: &SpecialPalette) -> Vec<StyledSpan> {
     let mut spans = Vec::new();
     let (code, comment) = split_comment(line, &["#"]);
     let bytes = code.as_bytes();
@@ -324,7 +365,7 @@ fn highlight_powershell_line(line: &str) -> Vec<StyledSpan> {
                     break;
                 }
             }
-            push_span(&mut spans, &code[start..i], COL_TEXT);
+            push_span(&mut spans, &code[start..i], pal.text);
             continue;
         }
         if ch == '"' || ch == '\'' {
@@ -343,7 +384,7 @@ fn highlight_powershell_line(line: &str) -> Vec<StyledSpan> {
                     break;
                 }
             }
-            push_span(&mut spans, &code[start..i], COL_STRING);
+            push_span(&mut spans, &code[start..i], pal.string);
             continue;
         }
         if ch == '$' {
@@ -357,14 +398,14 @@ fn highlight_powershell_line(line: &str) -> Vec<StyledSpan> {
                     break;
                 }
             }
-            push_span(&mut spans, &code[start..i], COL_VAR);
+            push_span(&mut spans, &code[start..i], pal.var);
             continue;
         }
         if matches!(
             ch,
             '{' | '}' | '(' | ')' | '[' | ']' | '|' | ',' | ';' | '='
         ) {
-            push_span(&mut spans, &code[i..i + 1], COL_PUNCT);
+            push_span(&mut spans, &code[i..i + 1], pal.punct);
             i += 1;
             continue;
         }
@@ -405,27 +446,27 @@ fn highlight_powershell_line(line: &str) -> Vec<StyledSpan> {
                 | "process"
                 | "end"
         ) {
-            COL_KEYWORD
+            pal.keyword
         } else if tok.starts_with('-') && tok.len() > 1 {
-            COL_KEY
+            pal.key
         } else if tok.contains('-')
             && tok.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
             && tok.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
         {
-            COL_SECTION
+            pal.section
         } else if looks_like_number_or_date(tok) {
-            COL_NUMBER
+            pal.number
         } else {
-            COL_TEXT
+            pal.text
         };
         push_span(&mut spans, tok, color);
     }
 
-    push_span(&mut spans, comment, COL_COMMENT);
+    push_span(&mut spans, comment, pal.comment);
     spans
 }
 
-fn highlight_log_line(line: &str) -> Vec<StyledSpan> {
+fn highlight_log_line(line: &str, pal: &SpecialPalette) -> Vec<StyledSpan> {
     let mut spans = Vec::new();
     let mut i = 0;
     let bytes = line.as_bytes();
@@ -442,7 +483,7 @@ fn highlight_log_line(line: &str) -> Vec<StyledSpan> {
                     break;
                 }
             }
-            push_span(&mut spans, &line[start..i], COL_TEXT);
+            push_span(&mut spans, &line[start..i], pal.text);
             continue;
         }
         if ch == '['
@@ -451,15 +492,15 @@ fn highlight_log_line(line: &str) -> Vec<StyledSpan> {
             let tag = &line[i..i + rel_end + 1];
             let upper = tag.to_ascii_uppercase();
             let color = if upper.contains("ERROR") || upper.contains("FATAL") {
-                COL_KEYWORD
+                pal.keyword
             } else if upper.contains("WARN") {
-                COL_WARN
+                pal.warn
             } else if upper.contains("INFO") {
-                COL_KEY
+                pal.key
             } else if upper.contains("DEBUG") || upper.contains("TRACE") {
-                COL_COMMENT
+                pal.comment
             } else {
-                COL_SECTION
+                pal.section
             };
             push_span(&mut spans, tag, color);
             i += rel_end + 1;
@@ -480,7 +521,7 @@ fn highlight_log_line(line: &str) -> Vec<StyledSpan> {
                     break;
                 }
             }
-            push_span(&mut spans, &line[start..i], COL_STRING);
+            push_span(&mut spans, &line[start..i], pal.string);
             continue;
         }
         let start = i;
@@ -494,19 +535,19 @@ fn highlight_log_line(line: &str) -> Vec<StyledSpan> {
         let tok = &line[start..i];
         let upper = tok.trim_end_matches(':').to_ascii_uppercase();
         let color = match upper.as_str() {
-            "ERROR" | "FATAL" | "PANIC" | "FAIL" | "FAILED" => COL_KEYWORD,
-            "WARN" | "WARNING" => COL_WARN,
-            "INFO" | "OK" => COL_KEY,
-            "DEBUG" | "TRACE" => COL_COMMENT,
-            _ if looks_like_number_or_date(tok) => COL_NUMBER,
-            _ => COL_TEXT,
+            "ERROR" | "FATAL" | "PANIC" | "FAIL" | "FAILED" => pal.keyword,
+            "WARN" | "WARNING" => pal.warn,
+            "INFO" | "OK" => pal.key,
+            "DEBUG" | "TRACE" => pal.comment,
+            _ if looks_like_number_or_date(tok) => pal.number,
+            _ => pal.text,
         };
         push_span(&mut spans, tok, color);
     }
     spans
 }
 
-fn highlight_mermaid_line(line: &str) -> Vec<StyledSpan> {
+fn highlight_mermaid_line(line: &str, pal: &SpecialPalette) -> Vec<StyledSpan> {
     let mut spans = Vec::new();
     let (code, comment) = split_comment(line, &["%%"]);
     let bytes = code.as_bytes();
@@ -525,7 +566,7 @@ fn highlight_mermaid_line(line: &str) -> Vec<StyledSpan> {
                     break;
                 }
             }
-            push_span(&mut spans, &code[start..i], COL_TEXT);
+            push_span(&mut spans, &code[start..i], pal.text);
             continue;
         }
         if ch == '"' {
@@ -543,7 +584,7 @@ fn highlight_mermaid_line(line: &str) -> Vec<StyledSpan> {
                     break;
                 }
             }
-            push_span(&mut spans, &code[start..i], COL_STRING);
+            push_span(&mut spans, &code[start..i], pal.string);
             continue;
         }
         // Arrows & connectors (`-->`, `-.->`, `==>`, `-->>`, `->>`, `---`, `<-->`)
@@ -555,12 +596,12 @@ fn highlight_mermaid_line(line: &str) -> Vec<StyledSpan> {
         .copied()
         .find(|a| rest.starts_with(a));
         if let Some(a) = arrow {
-            push_span(&mut spans, a, COL_VAR);
+            push_span(&mut spans, a, pal.var);
             i += a.len();
             continue;
         }
         if matches!(ch, '[' | ']' | '(' | ')' | '{' | '}' | '|' | ':' | ';') {
-            push_span(&mut spans, &code[i..i + 1], COL_PUNCT);
+            push_span(&mut spans, &code[i..i + 1], pal.punct);
             i += 1;
             continue;
         }
@@ -590,7 +631,7 @@ fn highlight_mermaid_line(line: &str) -> Vec<StyledSpan> {
             i += c.len_utf8();
         }
         if start == i {
-            push_span(&mut spans, &code[i..i + ch.len_utf8()], COL_PUNCT);
+            push_span(&mut spans, &code[i..i + ch.len_utf8()], pal.punct);
             i += ch.len_utf8();
             continue;
         }
@@ -633,17 +674,17 @@ fn highlight_mermaid_line(line: &str) -> Vec<StyledSpan> {
                 | "title"
                 | "state"
         ) {
-            COL_KEYWORD
+            pal.keyword
         } else if matches!(tok, "TD" | "TB" | "BT" | "RL" | "LR") {
-            COL_SECTION
+            pal.section
         } else if looks_like_number_or_date(tok) {
-            COL_NUMBER
+            pal.number
         } else {
-            COL_KEY
+            pal.key
         };
         push_span(&mut spans, tok, color);
     }
 
-    push_span(&mut spans, comment, COL_COMMENT);
+    push_span(&mut spans, comment, pal.comment);
     spans
 }

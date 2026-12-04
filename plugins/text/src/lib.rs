@@ -6,7 +6,7 @@ use glimpse_plugin_sdk::{
 
 fn handle_request(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
     match req {
-        PluginRequest::Open { path, .. } => {
+        PluginRequest::Open { path, context, .. } => {
             let probe = match FileProbe::from_path(&path) {
                 Ok(p) => p,
                 Err(err) => {
@@ -21,7 +21,7 @@ fn handle_request(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
                     message: format!("not a text file: {}", probe.file_name),
                 };
             }
-            match decoder.open(&probe, host, &CancelToken::new()) {
+            match decoder.open(&probe, &context, host, &CancelToken::new()) {
                 Ok(view) => PluginResponse::View {
                     view: Box::new(view),
                 },

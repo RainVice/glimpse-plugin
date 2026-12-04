@@ -189,12 +189,140 @@ fn sort_entries(entries: &mut [ScannedEntry], sort_col: usize, sort_asc: bool) {
     });
 }
 
-fn format_subdir_summary(child_dirs: Option<u64>, child_files: Option<u64>) -> String {
+struct FolderStrings {
+    empty_short: &'static str,
+    empty_folder: &'static str,
+    col_name: &'static str,
+    col_modified: &'static str,
+    col_size_items: &'static str,
+    empty_list: &'static str,
+    collapse: &'static str,
+    collapse_tip: &'static str,
+    close_split: &'static str,
+    close_split_tip: &'static str,
+    refresh_tip: &'static str,
+    truncated: &'static str,
+    inspector_title: &'static str,
+    prop_folders: &'static str,
+    prop_files: &'static str,
+    prop_direct_size: &'static str,
+}
+
+fn folder_strings(locale: glimpse_plugin_sdk::Locale) -> FolderStrings {
+    use glimpse_plugin_sdk::Locale;
+    match locale {
+        Locale::ZhCn => FolderStrings {
+            empty_short: "空",
+            empty_folder: "空文件夹",
+            col_name: "名称",
+            col_modified: "修改时间",
+            col_size_items: "大小 / 项目",
+            empty_list: "此文件夹为空",
+            collapse: "全部折叠",
+            collapse_tip: "折叠所有已展开的文件夹",
+            close_split: "关闭分栏",
+            close_split_tip: "关闭内嵌文件预览",
+            refresh_tip: "刷新文件夹列表",
+            truncated: "列表已截断",
+            inspector_title: "文件夹",
+            prop_folders: "子文件夹",
+            prop_files: "文件数",
+            prop_direct_size: "直属大小",
+        },
+        Locale::ZhTw => FolderStrings {
+            empty_short: "空",
+            empty_folder: "空資料夾",
+            col_name: "名稱",
+            col_modified: "修改時間",
+            col_size_items: "大小 / 項目",
+            empty_list: "此資料夾為空",
+            collapse: "全部摺疊",
+            collapse_tip: "摺疊所有已展開的資料夾",
+            close_split: "關閉分割",
+            close_split_tip: "關閉內嵌檔案預覽",
+            refresh_tip: "重新整理資料夾清單",
+            truncated: "清單已截斷",
+            inspector_title: "資料夾",
+            prop_folders: "子資料夾",
+            prop_files: "檔案數",
+            prop_direct_size: "直屬大小",
+        },
+        Locale::Ja => FolderStrings {
+            empty_short: "空",
+            empty_folder: "空のフォルダ",
+            col_name: "名前",
+            col_modified: "更新日時",
+            col_size_items: "サイズ / 項目",
+            empty_list: "このフォルダは空です",
+            collapse: "すべて折りたたむ",
+            collapse_tip: "展開されたフォルダをすべて折りたたむ",
+            close_split: "分割を閉じる",
+            close_split_tip: "埋め込みファイルプレビューを閉じる",
+            refresh_tip: "フォルダ一覧を更新",
+            truncated: "一覧を切り詰めました",
+            inspector_title: "フォルダ",
+            prop_folders: "フォルダ数",
+            prop_files: "ファイル数",
+            prop_direct_size: "直下のサイズ",
+        },
+        Locale::En => FolderStrings {
+            empty_short: "Empty",
+            empty_folder: "Empty folder",
+            col_name: "Name",
+            col_modified: "Modified",
+            col_size_items: "Size / Items",
+            empty_list: "This folder is empty",
+            collapse: "Collapse",
+            collapse_tip: "Collapse all expanded folders",
+            close_split: "Close Split",
+            close_split_tip: "Close embedded file preview",
+            refresh_tip: "Refresh folder listing",
+            truncated: "List truncated",
+            inspector_title: "Folder",
+            prop_folders: "Folders",
+            prop_files: "Files",
+            prop_direct_size: "Direct Size",
+        },
+    }
+}
+
+fn format_folder_counts(locale: glimpse_plugin_sdk::Locale, dirs: u64, files: u64) -> String {
+    use glimpse_plugin_sdk::Locale;
+    match locale {
+        Locale::ZhCn => format!("{dirs} 个文件夹 · {files} 个文件"),
+        Locale::ZhTw => format!("{dirs} 個資料夾 · {files} 個檔案"),
+        Locale::Ja => format!("{dirs} フォルダ · {files} ファイル"),
+        Locale::En => format!("{dirs} folders · {files} files"),
+    }
+}
+
+fn format_subdir_summary(
+    locale: glimpse_plugin_sdk::Locale,
+    child_dirs: Option<u64>,
+    child_files: Option<u64>,
+) -> String {
+    use glimpse_plugin_sdk::Locale;
+    let s = folder_strings(locale);
     match (child_dirs, child_files) {
-        (Some(0), Some(0)) => "Empty".to_string(),
-        (Some(d), Some(0)) => format!("{d} {}", if d == 1 { "folder" } else { "folders" }),
-        (Some(0), Some(f)) => format!("{f} {}", if f == 1 { "file" } else { "files" }),
-        (Some(d), Some(f)) => format!("{d}d · {f}f"),
+        (Some(0), Some(0)) => s.empty_short.to_string(),
+        (Some(d), Some(0)) => match locale {
+            Locale::ZhCn => format!("{d} 个文件夹"),
+            Locale::ZhTw => format!("{d} 個資料夾"),
+            Locale::Ja => format!("{d} フォルダ"),
+            Locale::En => format!("{d} {}", if d == 1 { "folder" } else { "folders" }),
+        },
+        (Some(0), Some(f)) => match locale {
+            Locale::ZhCn => format!("{f} 个文件"),
+            Locale::ZhTw => format!("{f} 個檔案"),
+            Locale::Ja => format!("{f} ファイル"),
+            Locale::En => format!("{f} {}", if f == 1 { "file" } else { "files" }),
+        },
+        (Some(d), Some(f)) => match locale {
+            Locale::ZhCn => format!("{d} 夹 · {f} 项"),
+            Locale::ZhTw => format!("{d} 夾 · {f} 項"),
+            Locale::Ja => format!("{d} フォルダ · {f} 件"),
+            Locale::En => format!("{d}d · {f}f"),
+        },
         _ => "—".to_string(),
     }
 }
@@ -207,10 +335,12 @@ fn append_tree_rows(
     selected_file: Option<&str>,
     sort_col: usize,
     sort_asc: bool,
+    locale: glimpse_plugin_sdk::Locale,
     rows: &mut Vec<GridRow>,
     truncated: &mut bool,
     cancel: &CancelToken,
 ) {
+    let s = folder_strings(locale);
     for entry in entries {
         if rows.len() >= MAX_TOTAL_VISIBLE_ROWS {
             *truncated = true;
@@ -300,7 +430,7 @@ fn append_tree_rows(
             .map(format_epoch_utc)
             .unwrap_or_else(|| "—".to_string());
         let size_text = if entry.is_dir {
-            format_subdir_summary(entry.child_dirs, entry.child_files)
+            format_subdir_summary(locale, entry.child_dirs, entry.child_files)
         } else {
             format_bytes(entry.size)
         };
@@ -341,7 +471,7 @@ fn append_tree_rows(
                     searchable_text: String::new(),
                     cells: vec![
                         GridCell::Node {
-                            node: Box::new(UiNode::muted_text("Empty folder")),
+                            node: Box::new(UiNode::muted_text(s.empty_folder)),
                         },
                         GridCell::Text {
                             text: String::new(),
@@ -360,6 +490,7 @@ fn append_tree_rows(
                     selected_file,
                     sort_col,
                     sort_asc,
+                    locale,
                     rows,
                     truncated,
                     cancel,
@@ -372,8 +503,10 @@ fn append_tree_rows(
 pub fn open_folder(
     probe: &FileProbe,
     session: &FolderSession,
+    locale: glimpse_plugin_sdk::Locale,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
+    let s = folder_strings(locale);
     let root_scan = scan_directory(&probe.path, session.sort_col, session.sort_asc, cancel)?;
     let expanded_set: HashSet<&str> = session.expanded_dirs.iter().map(String::as_str).collect();
     let mut rows = Vec::with_capacity(root_scan.entries.len());
@@ -386,6 +519,7 @@ pub fn open_folder(
         session.selected_file.as_deref(),
         session.sort_col,
         session.sort_asc,
+        locale,
         &mut rows,
         &mut truncated,
         cancel,
@@ -396,7 +530,7 @@ pub fn open_folder(
         columns: vec![
             GridColumn {
                 id: "name".to_string(),
-                label: "Name".to_string(),
+                label: s.col_name.to_string(),
                 width_weight: 1.0,
                 min_width: 180.0,
                 max_width: None,
@@ -405,7 +539,7 @@ pub fn open_folder(
             },
             GridColumn {
                 id: "modified".to_string(),
-                label: "Modified".to_string(),
+                label: s.col_modified.to_string(),
                 width_weight: 0.0,
                 min_width: 126.0,
                 max_width: Some(150.0),
@@ -414,7 +548,7 @@ pub fn open_folder(
             },
             GridColumn {
                 id: "size".to_string(),
-                label: "Size / Items".to_string(),
+                label: s.col_size_items.to_string(),
                 width_weight: 0.0,
                 min_width: 112.0,
                 max_width: Some(140.0),
@@ -427,7 +561,7 @@ pub fn open_folder(
         sort_asc: session.sort_asc,
         striped: false,
         compact: false,
-        empty_message: Some("This folder is empty".to_string()),
+        empty_message: Some(s.empty_list.to_string()),
         on_sort: Some(EventTarget::plugin("sort")),
     };
 
@@ -452,12 +586,11 @@ pub fn open_folder(
         grid
     };
 
+    let counts_label = format_folder_counts(locale, root_scan.dir_count, root_scan.file_count);
     let mut view = PluginView::new("dev.glimpse.folder", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::Folder);
     view.subtitle = Some(format!(
-        "{} folders · {} files · {}",
-        root_scan.dir_count,
-        root_scan.file_count,
+        "{counts_label} · {}",
         format_bytes(root_scan.total_bytes)
     ));
     view.session_state = serde_json::to_string(session).ok();
@@ -466,8 +599,8 @@ pub fn open_folder(
         view.header_items.push(HeaderItem::Button {
             id: "collapse-all".to_string(),
             icon: Some(IconToken::Folder),
-            label: Some("Collapse".to_string()),
-            tooltip: Some("Collapse all expanded folders".to_string()),
+            label: Some(s.collapse.to_string()),
+            tooltip: Some(s.collapse_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
@@ -478,8 +611,8 @@ pub fn open_folder(
         view.header_items.push(HeaderItem::Button {
             id: "close-split".to_string(),
             icon: Some(IconToken::Close),
-            label: Some("Close Split".to_string()),
-            tooltip: Some("Close embedded file preview".to_string()),
+            label: Some(s.close_split.to_string()),
+            tooltip: Some(s.close_split_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
@@ -490,20 +623,14 @@ pub fn open_folder(
         id: "refresh".to_string(),
         icon: Some(IconToken::Refresh),
         label: None,
-        tooltip: Some("Refresh folder listing".to_string()),
+        tooltip: Some(s.refresh_tip.to_string()),
         active: false,
         primary: false,
         disabled: false,
         action: EventTarget::plugin("refresh"),
     });
 
-    let mut counts = StatusItem::left(
-        "folder-counts",
-        format!(
-            "{} folders · {} files",
-            root_scan.dir_count, root_scan.file_count
-        ),
-    );
+    let mut counts = StatusItem::left("folder-counts", counts_label);
     counts.priority = 10;
     let mut bytes_item = StatusItem::left("folder-bytes", format_bytes(root_scan.total_bytes));
     bytes_item.priority = 20;
@@ -511,7 +638,7 @@ pub fn open_folder(
     view.status_items.push(bytes_item);
 
     if truncated {
-        let mut trunc = StatusItem::left("folder-trunc", "List truncated");
+        let mut trunc = StatusItem::left("folder-trunc", s.truncated);
         trunc.tone = UiTone::Warning;
         trunc.priority = 30;
         view.status_items.push(trunc);
@@ -519,12 +646,12 @@ pub fn open_folder(
 
     view.inspector_sections.push(InspectorSection {
         id: "folder-details".to_string(),
-        title: "Folder".to_string(),
+        title: s.inspector_title.to_string(),
         priority: 20,
         fields: vec![
-            InspectorField::kv("Folders", root_scan.dir_count.to_string()),
-            InspectorField::kv("Files", root_scan.file_count.to_string()),
-            InspectorField::kv("Direct Size", format_bytes(root_scan.total_bytes)),
+            InspectorField::kv(s.prop_folders, root_scan.dir_count.to_string()),
+            InspectorField::kv(s.prop_files, root_scan.file_count.to_string()),
+            InspectorField::kv(s.prop_direct_size, format_bytes(root_scan.total_bytes)),
         ],
     });
 
@@ -534,6 +661,7 @@ pub fn open_folder(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glimpse_plugin_sdk::Locale;
 
     #[test]
     fn reports_empty_folders_subfolder_counts_and_nested_split() {
@@ -550,7 +678,13 @@ mod tests {
         fs::write(&readme, b"# hi").unwrap();
 
         let probe = FileProbe::from_path(&root).unwrap();
-        let view = open_folder(&probe, &FolderSession::default(), &CancelToken::new()).unwrap();
+        let view = open_folder(
+            &probe,
+            &FolderSession::default(),
+            Locale::En,
+            &CancelToken::new(),
+        )
+        .unwrap();
         match &view.body {
             UiNode::DataGrid { rows, .. } => {
                 assert_eq!(rows.len(), 3);
@@ -568,7 +702,8 @@ mod tests {
             selected_file: Some(readme.to_string_lossy().into_owned()),
             ..Default::default()
         };
-        let split_view = open_folder(&probe, &sel, &CancelToken::new()).unwrap();
+        let split_view = open_folder(&probe, &sel, Locale::ZhCn, &CancelToken::new()).unwrap();
+        assert_eq!(split_view.inspector_sections[0].title, "文件夹");
         match split_view.body {
             UiNode::Split { right, .. } => {
                 assert!(matches!(*right, UiNode::EmbeddedPreview { .. }));

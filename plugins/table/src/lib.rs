@@ -6,6 +6,7 @@ use glimpse_plugin_sdk::{
 };
 
 fn handle(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse {
+    let locale = req.locale();
     match req {
         PluginRequest::Open { path, .. } => {
             let probe = match FileProbe::from_path(&path) {
@@ -16,7 +17,12 @@ fn handle(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse {
                     };
                 }
             };
-            match open_table(&probe, &TableSession::default(), &CancelToken::new()) {
+            match open_table(
+                &probe,
+                &TableSession::default(),
+                locale,
+                &CancelToken::new(),
+            ) {
                 Ok(view) => PluginResponse::View {
                     view: Box::new(view),
                 },
@@ -30,6 +36,7 @@ fn handle(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse {
             session_state,
             event_id,
             payload,
+            ..
         } => {
             let probe = match FileProbe::from_path(&path) {
                 Ok(p) => p,
@@ -69,7 +76,7 @@ fn handle(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse {
                 }
             }
 
-            match open_table(&probe, &session, &CancelToken::new()) {
+            match open_table(&probe, &session, locale, &CancelToken::new()) {
                 Ok(view) => PluginResponse::View {
                     view: Box::new(view),
                 },

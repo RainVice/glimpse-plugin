@@ -4,15 +4,161 @@ use anyhow::{Result, bail};
 use glimpse_plugin_sdk::{
     Align, CancelToken, DefaultCopy, Direction, EventTarget, FileProbe, HeaderItem,
     HighlightRequest, HighlightResponse, HostBridge, HostEffect, IconToken, InlineSpan,
-    InspectorField, InspectorSection, Justify, ListItem, MediaSource, PluginView, SegmentOption,
-    SidebarSlot, StatusItem, StyledSpan, SurfaceStyle, TableAlignment, TextSize, TextWeight,
-    UiNode, UiTone, cap, format_bytes, resolve_local_asset_path, spans_plain_text,
+    InspectorField, InspectorSection, Justify, ListItem, Locale, MediaSource, PluginView,
+    RenderContext, SegmentOption, SidebarSlot, StatusItem, StyledSpan, SurfaceStyle,
+    TableAlignment, TextSize, TextWeight, UiNode, UiTone, cap, format_bytes,
+    resolve_local_asset_path, spans_plain_text,
 };
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 
 const MAX_MARKDOWN_BYTES: usize = 512 * 1024;
 const MAX_BLOCKS: usize = 4_000;
+
+struct MdStrings {
+    preview: &'static str,
+    preview_tip: &'static str,
+    source: &'static str,
+    source_tip: &'static str,
+    wrap_tip: &'static str,
+    minimap_tip: &'static str,
+    outline: &'static str,
+    no_headings: &'static str,
+    empty_doc: &'static str,
+    copy: &'static str,
+    copy_code_tip: &'static str,
+    code_copied: &'static str,
+    diagram: &'static str,
+    mermaid_toggle_tip: &'static str,
+    mermaid_note: &'static str,
+    code_fallback_lang: &'static str,
+    truncated: &'static str,
+    inspector_title: &'static str,
+    prop_type: &'static str,
+    prop_size: &'static str,
+    prop_headings: &'static str,
+    prop_blocks: &'static str,
+}
+
+fn md_strings(locale: Locale) -> MdStrings {
+    match locale {
+        Locale::ZhCn => MdStrings {
+            preview: "预览",
+            preview_tip: "渲染后的 Markdown 预览",
+            source: "源码",
+            source_tip: "原始 Markdown 源码",
+            wrap_tip: "切换自动换行 (Alt+Z)",
+            minimap_tip: "切换迷你地图",
+            outline: "目录大纲",
+            no_headings: "无标题",
+            empty_doc: "空白 Markdown 文档",
+            copy: "复制",
+            copy_code_tip: "复制代码块",
+            code_copied: "代码已复制",
+            diagram: "图表",
+            mermaid_toggle_tip: "切换 Mermaid 图表与源码",
+            mermaid_note: "Mermaid 提示",
+            code_fallback_lang: "纯文本",
+            truncated: "已截断",
+            inspector_title: "Markdown 文档",
+            prop_type: "类型",
+            prop_size: "大小",
+            prop_headings: "标题数",
+            prop_blocks: "内容块",
+        },
+        Locale::ZhTw => MdStrings {
+            preview: "預覽",
+            preview_tip: "渲染後的 Markdown 預覽",
+            source: "原始碼",
+            source_tip: "原始 Markdown 內容",
+            wrap_tip: "切換自動換行 (Alt+Z)",
+            minimap_tip: "切換迷你地圖",
+            outline: "目錄大綱",
+            no_headings: "無標題",
+            empty_doc: "空白 Markdown 文件",
+            copy: "複製",
+            copy_code_tip: "複製程式碼區塊",
+            code_copied: "程式碼已複製",
+            diagram: "圖表",
+            mermaid_toggle_tip: "切換 Mermaid 圖表與原始碼",
+            mermaid_note: "Mermaid 提示",
+            code_fallback_lang: "純文字",
+            truncated: "已截斷",
+            inspector_title: "Markdown 文件",
+            prop_type: "類型",
+            prop_size: "大小",
+            prop_headings: "標題數",
+            prop_blocks: "內容區塊",
+        },
+        Locale::Ja => MdStrings {
+            preview: "プレビュー",
+            preview_tip: "レンダリング済み Markdown プレビュー",
+            source: "ソース",
+            source_tip: "Markdown ソースコード",
+            wrap_tip: "折り返し切替 (Alt+Z)",
+            minimap_tip: "ミニマップ切替",
+            outline: "目次",
+            no_headings: "見出しなし",
+            empty_doc: "空の Markdown ドキュメント",
+            copy: "コピー",
+            copy_code_tip: "コードブロックをコピー",
+            code_copied: "コードをコピーしました",
+            diagram: "図表",
+            mermaid_toggle_tip: "Mermaid 図表とソースを切替",
+            mermaid_note: "Mermaid 注記",
+            code_fallback_lang: "テキスト",
+            truncated: "切り詰め済み",
+            inspector_title: "Markdown ドキュメント",
+            prop_type: "種類",
+            prop_size: "サイズ",
+            prop_headings: "見出し数",
+            prop_blocks: "ブロック数",
+        },
+        Locale::En => MdStrings {
+            preview: "Preview",
+            preview_tip: "Rendered Markdown preview",
+            source: "Source",
+            source_tip: "Raw Markdown source",
+            wrap_tip: "Toggle Word Wrap (Alt+Z)",
+            minimap_tip: "Toggle Minimap",
+            outline: "Outline",
+            no_headings: "No headings",
+            empty_doc: "Empty Markdown document",
+            copy: "Copy",
+            copy_code_tip: "Copy code block",
+            code_copied: "Code copied",
+            diagram: "Diagram",
+            mermaid_toggle_tip: "Switch between Mermaid diagram and source",
+            mermaid_note: "Mermaid note",
+            code_fallback_lang: "Text",
+            truncated: "Truncated",
+            inspector_title: "Markdown Document",
+            prop_type: "Type",
+            prop_size: "Size",
+            prop_headings: "Headings",
+            prop_blocks: "Blocks",
+        },
+    }
+}
+
+fn format_md_counts(locale: Locale, headings: usize, blocks: usize) -> String {
+    match locale {
+        Locale::ZhCn => format!("{headings} 个标题 · {blocks} 个内容块"),
+        Locale::ZhTw => format!("{headings} 個標題 · {blocks} 個區塊"),
+        Locale::Ja => format!("見出し {headings} · {blocks} ブロック"),
+        Locale::En => format!("{headings} headings · {blocks} blocks"),
+    }
+}
+
+fn format_md_subtitle(locale: Locale, size: u64, blocks: usize) -> String {
+    let sz = format_bytes(size);
+    match locale {
+        Locale::ZhCn => format!("Markdown · {sz} · {blocks} 个内容块"),
+        Locale::ZhTw => format!("Markdown · {sz} · {blocks} 個區塊"),
+        Locale::Ja => format!("Markdown · {sz} · {blocks} ブロック"),
+        Locale::En => format!("Markdown · {sz} · {blocks} blocks"),
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MarkdownSession {
@@ -181,6 +327,17 @@ fn styled_lines_to_inline_spans(lines: &[Vec<StyledSpan>]) -> Vec<InlineSpan> {
     out
 }
 
+fn boldify_header_spans(spans: Vec<InlineSpan>) -> Vec<InlineSpan> {
+    spans
+        .into_iter()
+        .map(|sp| match sp {
+            InlineSpan::Plain { text } => InlineSpan::Bold { text },
+            InlineSpan::Italic { text } => InlineSpan::BoldItalic { text },
+            other => other,
+        })
+        .collect()
+}
+
 fn render_markdown_table_node(
     headers: &[Vec<InlineSpan>],
     rows: &[Vec<Vec<InlineSpan>>],
@@ -191,11 +348,11 @@ fn render_markdown_table_node(
         .max(rows.iter().map(Vec::len).max().unwrap_or(0))
         .max(1);
 
-    let mut table_rows = Vec::with_capacity(rows.len() + 2);
+    let mut table_rows = Vec::with_capacity(rows.len() * 2 + 2);
     if !headers.is_empty() {
         let header_cells: Vec<UiNode> = (0..col_count)
             .map(|c| {
-                let spans = headers.get(c).cloned().unwrap_or_default();
+                let spans = boldify_header_spans(headers.get(c).cloned().unwrap_or_default());
                 let justify = match alignments.get(c).copied().unwrap_or(TableAlignment::None) {
                     TableAlignment::Right => Justify::End,
                     TableAlignment::Center => Justify::Center,
@@ -204,7 +361,7 @@ fn render_markdown_table_node(
                 UiNode::Stack {
                     direction: Direction::Row,
                     gap: 0.0,
-                    padding: 6.0,
+                    padding: 8.0,
                     align: Align::Center,
                     justify,
                     surface: SurfaceStyle::None,
@@ -214,11 +371,16 @@ fn render_markdown_table_node(
                     max_width: None,
                     children: vec![UiNode::RichText {
                         spans,
-                        size: TextSize::Xs,
+                        size: TextSize::Sm,
                         quote_bar: false,
                         indent_level: 0,
                         prefix: None,
                         checked: None,
+                        monospace: false,
+                        margin_top: 0.0,
+                        margin_bottom: 0.0,
+                        line_height: Some(1.45),
+                        bottom_divider: false,
                     }],
                 }
             })
@@ -226,7 +388,7 @@ fn render_markdown_table_node(
         table_rows.push(UiNode::Stack {
             direction: Direction::Row,
             gap: 8.0,
-            padding: 4.0,
+            padding: 2.0,
             align: Align::Center,
             justify: Justify::Start,
             surface: SurfaceStyle::Secondary,
@@ -240,6 +402,9 @@ fn render_markdown_table_node(
     }
 
     for (r_idx, row) in rows.iter().enumerate() {
+        if r_idx > 0 {
+            table_rows.push(UiNode::Divider);
+        }
         let cells: Vec<UiNode> = (0..col_count)
             .map(|c| {
                 let spans = row.get(c).cloned().unwrap_or_default();
@@ -251,7 +416,7 @@ fn render_markdown_table_node(
                 UiNode::Stack {
                     direction: Direction::Row,
                     gap: 0.0,
-                    padding: 6.0,
+                    padding: 8.0,
                     align: Align::Center,
                     justify,
                     surface: SurfaceStyle::None,
@@ -261,11 +426,16 @@ fn render_markdown_table_node(
                     max_width: None,
                     children: vec![UiNode::RichText {
                         spans,
-                        size: TextSize::Xs,
+                        size: TextSize::Sm,
                         quote_bar: false,
                         indent_level: 0,
                         prefix: None,
                         checked: None,
+                        monospace: false,
+                        margin_top: 0.0,
+                        margin_bottom: 0.0,
+                        line_height: Some(1.5),
+                        bottom_divider: false,
                     }],
                 }
             })
@@ -273,14 +443,10 @@ fn render_markdown_table_node(
         table_rows.push(UiNode::Stack {
             direction: Direction::Row,
             gap: 8.0,
-            padding: 4.0,
+            padding: 2.0,
             align: Align::Center,
             justify: Justify::Start,
-            surface: if r_idx % 2 == 1 {
-                SurfaceStyle::Secondary
-            } else {
-                SurfaceStyle::None
-            },
+            surface: SurfaceStyle::None,
             border: false,
             rounded: false,
             fill: false,
@@ -304,9 +470,31 @@ fn render_markdown_table_node(
     }
 }
 
+/// Merges adjacent `BlockQuote` blocks so multi-line / multi-paragraph quotes render as one
+/// cohesive editorial callout with a single continuous left rule.
+fn merge_adjacent_blockquotes(blocks: Vec<MarkdownBlock>) -> Vec<MarkdownBlock> {
+    let mut merged: Vec<MarkdownBlock> = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        if let MarkdownBlock::BlockQuote { spans } = block {
+            if let Some(MarkdownBlock::BlockQuote { spans: prev_spans }) = merged.last_mut() {
+                prev_spans.push(InlineSpan::Plain {
+                    text: "\n".to_string(),
+                });
+                prev_spans.extend(spans);
+            } else {
+                merged.push(MarkdownBlock::BlockQuote { spans });
+            }
+        } else {
+            merged.push(block);
+        }
+    }
+    merged
+}
+
 pub fn open_markdown(
     probe: &FileProbe,
     session: &MarkdownSession,
+    ctx: &RenderContext,
     host: &HostBridge<'_>,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
@@ -316,6 +504,9 @@ pub fn open_markdown(
     if cancel.is_cancelled() {
         bail!("markdown decode cancelled");
     }
+
+    let locale = Locale::from_tag(&ctx.locale).unwrap_or(Locale::En);
+    let s = md_strings(locale);
 
     let mut raw_bytes = Vec::new();
     let mut file_truncated = false;
@@ -331,7 +522,8 @@ pub fn open_markdown(
 
     let raw_markdown = String::from_utf8_lossy(&raw_bytes).into_owned();
     let base_dir = probe.path.parent();
-    let (blocks, hit_block_limit) = parse_markdown_blocks(&raw_markdown, base_dir, cancel)?;
+    let (parsed_blocks, hit_block_limit) = parse_markdown_blocks(&raw_markdown, base_dir, cancel)?;
+    let blocks = merge_adjacent_blockquotes(parsed_blocks);
     let truncated = file_truncated || hit_block_limit;
     let heading_count = blocks
         .iter()
@@ -350,6 +542,7 @@ pub fn open_markdown(
                     file_name: probe.file_name.clone(),
                     left_context: None,
                     max_lines: None,
+                    dark_mode: ctx.dark_mode,
                 },
             )
             .ok()
@@ -375,15 +568,26 @@ pub fn open_markdown(
         let mut toc_items = Vec::new();
 
         for (idx, block) in blocks.iter().enumerate() {
+            let prev_is_visual = idx > 0
+                && matches!(
+                    blocks[idx - 1],
+                    MarkdownBlock::CodeBlock { .. }
+                        | MarkdownBlock::Table { .. }
+                        | MarkdownBlock::Image { .. }
+                        | MarkdownBlock::Rule
+                );
+            let next_is_list = matches!(blocks.get(idx + 1), Some(MarkdownBlock::ListItem { .. }));
+            let prev_is_list = idx > 0 && matches!(blocks[idx - 1], MarkdownBlock::ListItem { .. });
+
             match block {
                 MarkdownBlock::Heading { level, spans } => {
                     let plain = spans_plain_text(spans);
-                    let size = match level {
-                        1 => TextSize::H1,
-                        2 => TextSize::H2,
-                        3 => TextSize::H3,
-                        4 => TextSize::Lg,
-                        _ => TextSize::Md,
+                    let (size, margin_top, margin_bottom, bottom_divider) = match level {
+                        1 => (TextSize::H1, if idx == 0 { 0.0 } else { 26.0 }, 10.0, true),
+                        2 => (TextSize::H2, if idx == 0 { 0.0 } else { 22.0 }, 8.0, true),
+                        3 => (TextSize::H3, if idx == 0 { 0.0 } else { 18.0 }, 6.0, false),
+                        4 => (TextSize::Lg, if idx == 0 { 0.0 } else { 14.0 }, 4.0, false),
+                        _ => (TextSize::Md, if idx == 0 { 0.0 } else { 12.0 }, 4.0, false),
                     };
                     toc_items.push(ListItem {
                         id: format!("toc-{idx}"),
@@ -402,7 +606,11 @@ pub fn open_markdown(
                             } else {
                                 TextWeight::Normal
                             },
-                            tone: UiTone::Default,
+                            tone: if *level <= 2 {
+                                UiTone::Default
+                            } else {
+                                UiTone::Muted
+                            },
                             monospace: false,
                             font_family: None,
                             selectable: false,
@@ -422,6 +630,11 @@ pub fn open_markdown(
                             indent_level: 0,
                             prefix: None,
                             checked: None,
+                            monospace: false,
+                            margin_top,
+                            margin_bottom,
+                            line_height: None,
+                            bottom_divider,
                         },
                     });
                 }
@@ -434,11 +647,16 @@ pub fn open_markdown(
                         on_click: None,
                         content: UiNode::RichText {
                             spans: spans.clone(),
-                            size: TextSize::Sm,
+                            size: TextSize::Md,
                             quote_bar: false,
                             indent_level: 0,
                             prefix: None,
                             checked: None,
+                            monospace: false,
+                            margin_top: if prev_is_visual { 8.0 } else { 0.0 },
+                            margin_bottom: 6.0,
+                            line_height: Some(1.68),
+                            bottom_divider: false,
                         },
                     });
                 }
@@ -451,11 +669,16 @@ pub fn open_markdown(
                         on_click: None,
                         content: UiNode::RichText {
                             spans: spans.clone(),
-                            size: TextSize::Sm,
+                            size: TextSize::Md,
                             quote_bar: true,
                             indent_level: 0,
                             prefix: None,
                             checked: None,
+                            monospace: false,
+                            margin_top: if prev_is_visual { 8.0 } else { 4.0 },
+                            margin_bottom: 8.0,
+                            line_height: Some(1.62),
+                            bottom_divider: false,
                         },
                     });
                 }
@@ -481,11 +704,20 @@ pub fn open_markdown(
                         on_click: None,
                         content: UiNode::RichText {
                             spans: spans.clone(),
-                            size: TextSize::Sm,
+                            size: TextSize::Md,
                             quote_bar: false,
                             indent_level: *depth,
                             prefix,
                             checked: *checked,
+                            monospace: false,
+                            margin_top: if !prev_is_list && prev_is_visual {
+                                8.0
+                            } else {
+                                0.0
+                            },
+                            margin_bottom: if next_is_list { 0.0 } else { 8.0 },
+                            line_height: Some(1.60),
+                            bottom_divider: false,
                         },
                     });
                 }
@@ -496,7 +728,19 @@ pub fn open_markdown(
                         selected: false,
                         searchable_text: String::new(),
                         on_click: None,
-                        content: UiNode::Divider,
+                        content: UiNode::Stack {
+                            direction: Direction::Column,
+                            gap: 0.0,
+                            padding: 10.0,
+                            align: Align::Stretch,
+                            justify: Justify::Center,
+                            surface: SurfaceStyle::None,
+                            border: false,
+                            rounded: false,
+                            fill: false,
+                            max_width: None,
+                            children: vec![UiNode::Divider],
+                        },
                     });
                 }
                 MarkdownBlock::Table {
@@ -556,7 +800,7 @@ pub fn open_markdown(
                             width: None,
                             height: None,
                             interactive: false,
-                            max_height: Some(460.0),
+                            max_height: Some(480.0),
                             caption: (!alt.is_empty()).then(|| alt.clone()),
                             on_click: click_target,
                         },
@@ -580,6 +824,7 @@ pub fn open_markdown(
                                 file_name: String::new(),
                                 left_context: None,
                                 max_lines: Some(600),
+                                dark_mode: ctx.dark_mode,
                             },
                         )
                         .ok()
@@ -588,26 +833,26 @@ pub fn open_markdown(
                         None
                     };
 
-                    let badge_label = language
+                    let lang_label = language
                         .clone()
                         .or_else(|| hl_resp.as_ref().and_then(|r| r.detected_language.clone()))
-                        .unwrap_or_else(|| "Code".to_string());
+                        .unwrap_or_else(|| s.code_fallback_lang.to_string());
 
                     let mut hdr_actions = Vec::new();
                     if rendered_svg.is_some() {
                         hdr_actions.push(UiNode::Button {
                             id: format!("md-mmd-toggle-{idx}"),
                             label: Some(if show_diagram {
-                                "Source".to_string()
+                                s.source.to_string()
                             } else {
-                                "Diagram".to_string()
+                                s.diagram.to_string()
                             }),
                             icon: Some(if show_diagram {
                                 IconToken::Code
                             } else {
                                 IconToken::Eye
                             }),
-                            tooltip: Some("Switch between Mermaid diagram and source".to_string()),
+                            tooltip: Some(s.mermaid_toggle_tip.to_string()),
                             primary: false,
                             active: false,
                             disabled: false,
@@ -616,33 +861,39 @@ pub fn open_markdown(
                     }
                     hdr_actions.push(UiNode::Button {
                         id: format!("md-copy-code-{idx}"),
-                        label: Some("Copy".to_string()),
+                        label: Some(s.copy.to_string()),
                         icon: Some(IconToken::Copy),
-                        tooltip: Some("Copy code block".to_string()),
+                        tooltip: Some(s.copy_code_tip.to_string()),
                         primary: false,
                         active: false,
                         disabled: false,
                         action: EventTarget::host(HostEffect::CopyText {
                             text: code.clone(),
-                            toast: Some("Code copied".to_string()),
+                            toast: Some(s.code_copied.to_string()),
                         }),
                     });
 
                     let header_row = UiNode::Stack {
                         direction: Direction::Row,
                         gap: 8.0,
-                        padding: 0.0,
+                        padding: 8.0,
                         align: Align::Center,
                         justify: Justify::Between,
-                        surface: SurfaceStyle::None,
+                        surface: SurfaceStyle::Secondary,
                         border: false,
                         rounded: false,
                         fill: false,
                         max_width: None,
                         children: vec![
-                            UiNode::Badge {
-                                text: badge_label,
+                            UiNode::Text {
+                                text: lang_label,
+                                size: TextSize::Xs,
+                                weight: TextWeight::Medium,
                                 tone: UiTone::Muted,
+                                monospace: true,
+                                font_family: None,
+                                selectable: false,
+                                truncate: true,
                             },
                             UiNode::Stack {
                                 direction: Direction::Row,
@@ -660,54 +911,102 @@ pub fn open_markdown(
                         ],
                     };
 
-                    let content_node = if let Some(svg) = rendered_svg
+                    let content_area = if let Some(svg) = rendered_svg
                         && show_diagram
                     {
-                        UiNode::MediaStage {
-                            id: format!("md-mmd-{idx}"),
-                            source: MediaSource::SvgMarkup { xml: svg.clone() },
-                            width: None,
-                            height: None,
-                            interactive: false,
-                            max_height: Some(520.0),
-                            caption: None,
-                            on_click: None,
-                        }
-                    } else if let Some(resp) = hl_resp
-                        && !resp.lines.is_empty()
-                    {
-                        UiNode::RichText {
-                            spans: styled_lines_to_inline_spans(&resp.lines),
-                            size: TextSize::Xs,
-                            quote_bar: false,
-                            indent_level: 0,
-                            prefix: None,
-                            checked: None,
+                        UiNode::Stack {
+                            direction: Direction::Column,
+                            gap: 0.0,
+                            padding: 14.0,
+                            align: Align::Center,
+                            justify: Justify::Center,
+                            surface: SurfaceStyle::Card,
+                            border: false,
+                            rounded: false,
+                            fill: false,
+                            max_width: None,
+                            children: vec![UiNode::MediaStage {
+                                id: format!("md-mmd-{idx}"),
+                                source: MediaSource::SvgMarkup { xml: svg.clone() },
+                                width: None,
+                                height: None,
+                                interactive: false,
+                                max_height: Some(520.0),
+                                caption: None,
+                                on_click: None,
+                            }],
                         }
                     } else {
-                        UiNode::Text {
-                            text: code.clone(),
-                            size: TextSize::Xs,
-                            weight: TextWeight::Normal,
-                            tone: UiTone::Default,
-                            monospace: true,
-                            font_family: None,
-                            selectable: true,
-                            truncate: false,
+                        let code_node = if let Some(resp) = hl_resp
+                            && !resp.lines.is_empty()
+                        {
+                            UiNode::RichText {
+                                spans: styled_lines_to_inline_spans(&resp.lines),
+                                size: TextSize::Sm,
+                                quote_bar: false,
+                                indent_level: 0,
+                                prefix: None,
+                                checked: None,
+                                monospace: true,
+                                margin_top: 0.0,
+                                margin_bottom: 0.0,
+                                line_height: Some(1.55),
+                                bottom_divider: false,
+                            }
+                        } else {
+                            UiNode::Text {
+                                text: code.clone(),
+                                size: TextSize::Sm,
+                                weight: TextWeight::Normal,
+                                tone: UiTone::Default,
+                                monospace: true,
+                                font_family: None,
+                                selectable: true,
+                                truncate: false,
+                            }
+                        };
+                        UiNode::Stack {
+                            direction: Direction::Column,
+                            gap: 0.0,
+                            padding: 14.0,
+                            align: Align::Stretch,
+                            justify: Justify::Start,
+                            surface: SurfaceStyle::Code,
+                            border: false,
+                            rounded: false,
+                            fill: false,
+                            max_width: None,
+                            children: vec![UiNode::Scroll {
+                                id: format!("md-code-scroll-{idx}"),
+                                horizontal: true,
+                                child: Box::new(code_node),
+                            }],
                         }
                     };
 
-                    let mut card_children = vec![header_row, UiNode::Divider, content_node];
+                    let mut card_children = vec![header_row, UiNode::Divider, content_area];
                     if let Some(err) = render_error {
-                        card_children.push(UiNode::Text {
-                            text: format!("Mermaid note: {err}"),
-                            size: TextSize::Xs,
-                            weight: TextWeight::Normal,
-                            tone: UiTone::Warning,
-                            monospace: false,
-                            font_family: None,
-                            selectable: false,
-                            truncate: false,
+                        card_children.push(UiNode::Stack {
+                            direction: Direction::Row,
+                            gap: 0.0,
+                            padding: 8.0,
+                            align: Align::Center,
+                            justify: Justify::Start,
+                            surface: SurfaceStyle::None,
+                            border: false,
+                            rounded: false,
+                            fill: false,
+                            max_width: None,
+                            children: vec![UiNode::Text {
+                                text: format!("{}: {err}", s.mermaid_note),
+                                size: TextSize::Xs,
+                                weight: TextWeight::Normal,
+                                tone: UiTone::Warning,
+                                monospace: false,
+                                font_family: None,
+                                selectable: false,
+                                truncate: false,
+                            }],
                         });
                     }
 
@@ -719,11 +1018,11 @@ pub fn open_markdown(
                         on_click: None,
                         content: UiNode::Stack {
                             direction: Direction::Column,
-                            gap: 8.0,
-                            padding: 12.0,
+                            gap: 0.0,
+                            padding: 0.0,
                             align: Align::Stretch,
                             justify: Justify::Start,
-                            surface: SurfaceStyle::Secondary,
+                            surface: SurfaceStyle::Code,
                             border: true,
                             rounded: true,
                             fill: false,
@@ -737,8 +1036,8 @@ pub fn open_markdown(
 
         let sidebar = (!toc_items.is_empty()).then(|| SidebarSlot {
             id: "md-toc".to_string(),
-            title: Some("Outline".to_string()),
-            default_width: 220.0,
+            title: Some(s.outline.to_string()),
+            default_width: 224.0,
             min_width: 150.0,
             max_width: 360.0,
             default_open: true,
@@ -746,7 +1045,11 @@ pub fn open_markdown(
                 id: "md-toc-list".to_string(),
                 items: toc_items,
                 fixed_item_height: Some(28.0),
-                empty_message: Some("No headings".to_string()),
+                empty_message: Some(s.no_headings.to_string()),
+                max_content_width: None,
+                padding_x: Some(8.0),
+                padding_y: Some(6.0),
+                item_gap: Some(1.0),
             }),
         });
 
@@ -755,7 +1058,11 @@ pub fn open_markdown(
                 id: "md-body".to_string(),
                 items: list_items,
                 fixed_item_height: None,
-                empty_message: Some("Empty Markdown document".to_string()),
+                empty_message: Some(s.empty_doc.to_string()),
+                max_content_width: Some(780.0),
+                padding_x: Some(40.0),
+                padding_y: Some(28.0),
+                item_gap: Some(6.0),
             },
             sidebar,
         )
@@ -763,11 +1070,7 @@ pub fn open_markdown(
 
     let mut view = PluginView::new("dev.glimpse.markdown", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::File);
-    view.subtitle = Some(format!(
-        "Markdown · {} · {} blocks",
-        format_bytes(probe.file_size),
-        blocks.len()
-    ));
+    view.subtitle = Some(format_md_subtitle(locale, probe.file_size, blocks.len()));
     view.session_state = serde_json::to_string(session).ok();
     view.left_sidebar = left_sidebar;
     view.default_copy = Some(DefaultCopy::Text {
@@ -782,15 +1085,15 @@ pub fn open_markdown(
             SegmentOption {
                 value: "rendered".to_string(),
                 icon: Some(IconToken::Eye),
-                label: "Preview".to_string(),
-                tooltip: Some("Rendered Markdown preview".to_string()),
+                label: s.preview.to_string(),
+                tooltip: Some(s.preview_tip.to_string()),
                 action: EventTarget::plugin_with("mode", "rendered"),
             },
             SegmentOption {
                 value: "source".to_string(),
                 icon: Some(IconToken::Code),
-                label: "Source".to_string(),
-                tooltip: Some("Raw Markdown source".to_string()),
+                label: s.source.to_string(),
+                tooltip: Some(s.source_tip.to_string()),
                 action: EventTarget::plugin_with("mode", "source"),
             },
         ],
@@ -800,7 +1103,7 @@ pub fn open_markdown(
             id: "wrap".to_string(),
             icon: Some(IconToken::TextWrap),
             label: None,
-            tooltip: Some("Toggle Word Wrap (Alt+Z)".to_string()),
+            tooltip: Some(s.wrap_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
@@ -810,7 +1113,7 @@ pub fn open_markdown(
             id: "minimap".to_string(),
             icon: Some(IconToken::Map),
             label: None,
-            tooltip: Some("Toggle Minimap".to_string()),
+            tooltip: Some(s.minimap_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
@@ -822,13 +1125,13 @@ pub fn open_markdown(
     st_type.priority = 10;
     let mut st_blocks = StatusItem::left(
         "md-blocks",
-        format!("{heading_count} headings · {} blocks", blocks.len()),
+        format_md_counts(locale, heading_count, blocks.len()),
     );
     st_blocks.priority = 20;
     view.status_items.push(st_type);
     view.status_items.push(st_blocks);
     if truncated {
-        let mut st_trunc = StatusItem::left("md-trunc", "Truncated");
+        let mut st_trunc = StatusItem::left("md-trunc", s.truncated);
         st_trunc.tone = UiTone::Warning;
         st_trunc.priority = 30;
         view.status_items.push(st_trunc);
@@ -836,13 +1139,13 @@ pub fn open_markdown(
 
     view.inspector_sections.push(InspectorSection {
         id: "md-details".to_string(),
-        title: "Markdown".to_string(),
+        title: s.inspector_title.to_string(),
         priority: 20,
         fields: vec![
-            InspectorField::kv("Type", "Markdown"),
-            InspectorField::kv("Size", format_bytes(probe.file_size)),
-            InspectorField::kv("Headings", heading_count.to_string()),
-            InspectorField::kv("Blocks", blocks.len().to_string()),
+            InspectorField::kv(s.prop_type, "Markdown"),
+            InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
+            InspectorField::kv(s.prop_headings, heading_count.to_string()),
+            InspectorField::kv(s.prop_blocks, blocks.len().to_string()),
         ],
     });
 

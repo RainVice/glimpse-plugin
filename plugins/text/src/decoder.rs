@@ -5,10 +5,85 @@ use chardetng::EncodingDetector;
 use encoding_rs::Encoding;
 use glimpse_plugin_sdk::{
     CancelToken, DefaultCopy, EventTarget, FileProbe, HeaderItem, HighlightRequest,
-    HighlightResponse, HostBridge, HostEffect, IconToken, InspectorField, InspectorSection,
-    PluginView, StatusItem, UiNode, UiTone, cap, format_bytes,
+    HighlightResponse, HostBridge, HostEffect, IconToken, InspectorField, InspectorSection, Locale,
+    PluginView, RenderContext, StatusItem, UiNode, UiTone, cap, format_bytes,
 };
 use memmap2::Mmap;
+
+struct TextStrings {
+    plain_text: &'static str,
+    wrap_tip: &'static str,
+    minimap_tip: &'static str,
+    inspector_title: &'static str,
+    prop_language: &'static str,
+    prop_encoding: &'static str,
+    prop_lines: &'static str,
+    prop_size: &'static str,
+}
+
+fn text_strings(locale: Locale) -> TextStrings {
+    match locale {
+        Locale::ZhCn => TextStrings {
+            plain_text: "纯文本",
+            wrap_tip: "切换自动换行 (Alt+Z)",
+            minimap_tip: "切换迷你地图",
+            inspector_title: "文本与代码",
+            prop_language: "语言",
+            prop_encoding: "编码",
+            prop_lines: "已加载行数",
+            prop_size: "文件大小",
+        },
+        Locale::ZhTw => TextStrings {
+            plain_text: "純文字",
+            wrap_tip: "切換自動換行 (Alt+Z)",
+            minimap_tip: "切換迷你地圖",
+            inspector_title: "文字與程式碼",
+            prop_language: "語言",
+            prop_encoding: "編碼",
+            prop_lines: "已載入行數",
+            prop_size: "檔案大小",
+        },
+        Locale::Ja => TextStrings {
+            plain_text: "プレーンテキスト",
+            wrap_tip: "折り返し切替 (Alt+Z)",
+            minimap_tip: "ミニマップ切替",
+            inspector_title: "テキスト / コード",
+            prop_language: "言語",
+            prop_encoding: "エンコーディング",
+            prop_lines: "読み込み行数",
+            prop_size: "ファイルサイズ",
+        },
+        Locale::En => TextStrings {
+            plain_text: "Plain Text",
+            wrap_tip: "Toggle Word Wrap (Alt+Z)",
+            minimap_tip: "Toggle Minimap",
+            inspector_title: "Text & Code",
+            prop_language: "Language",
+            prop_encoding: "Encoding",
+            prop_lines: "Lines (loaded)",
+            prop_size: "File Size",
+        },
+    }
+}
+
+fn format_line_count(locale: Locale, lines: usize) -> String {
+    match locale {
+        Locale::ZhCn => format!("{lines} 行"),
+        Locale::ZhTw => format!("{lines} 行"),
+        Locale::Ja => format!("{lines} 行"),
+        Locale::En => format!("{lines} lines"),
+    }
+}
+
+fn format_truncated_limit(locale: Locale, max_bytes: u64) -> String {
+    let limit = format_bytes(max_bytes);
+    match locale {
+        Locale::ZhCn => format!("已截断（上限 {limit}）"),
+        Locale::ZhTw => format!("已截斷（上限 {limit}）"),
+        Locale::Ja => format!("切り詰め済み（上限 {limit}）"),
+        Locale::En => format!("Truncated ({limit})"),
+    }
+}
 
 const KNOWN_TEXT_EXTENSIONS: &[&str] = &[
     "txt",
@@ -154,9 +229,12 @@ impl TextDecoder {
     pub fn open(
         &self,
         probe: &FileProbe,
+        ctx: &RenderContext,
         host: &HostBridge<'_>,
         cancel: &CancelToken,
     ) -> Result<PluginView> {
+        let locale = Locale::from_tag(&ctx.locale).unwrap_or(Locale::En);
+        let s = text_strings(locale);
         let (raw, truncated) = read_bounded_bytes(probe, self.max_bytes, cancel)?;
         let (encoding, content) = decode_with_charset(&raw);
 
@@ -171,6 +249,7 @@ impl TextDecoder {
                     file_name: probe.file_name.clone(),
                     left_context: None,
                     max_lines: None,
+                    dark_mode: ctx.dark_mode,
                 },
             )
             .ok()
@@ -187,7 +266,7 @@ impl TextDecoder {
 
         let syntax_label = detected_language
             .clone()
-            .unwrap_or_else(|| "Plain Text".to_string());
+            .unwrap_or_else(|| s.plain_text.to_string());
         let line_count = content.lines().count();
 
         let body = UiNode::VirtualText {
@@ -213,7 +292,7 @@ impl TextDecoder {
             id: "wrap".to_string(),
             icon: Some(IconToken::TextWrap),
             label: None,
-            tooltip: Some("Toggle Word Wrap (Alt+Z)".to_string()),
+            tooltip: Some(s.wrap_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
@@ -223,7 +302,7 @@ impl TextDecoder {
             id: "minimap".to_string(),
             icon: Some(IconToken::Map),
             label: None,
-            tooltip: Some("Toggle Minimap".to_string()),
+            tooltip: Some(s.minimap_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
@@ -234,7 +313,7 @@ impl TextDecoder {
         lang_item.priority = 10;
         let mut enc_item = StatusItem::left("text-enc", encoding.clone());
         enc_item.priority = 20;
-        let mut lines_item = StatusItem::left("text-lines", format!("{line_count} lines"));
+        let mut lines_item = StatusItem::left("text-lines", format_line_count(locale, line_count));
         lines_item.priority = 30;
         view.status_items.push(lang_item);
         view.status_items.push(enc_item);
@@ -243,7 +322,7 @@ impl TextDecoder {
         if truncated {
             let mut trunc_item = StatusItem::left(
                 "text-trunc",
-                format!("Truncated ({})", format_bytes(self.max_bytes as u64)),
+                format_truncated_limit(locale, self.max_bytes as u64),
             );
             trunc_item.tone = UiTone::Warning;
             trunc_item.priority = 40;
@@ -252,13 +331,13 @@ impl TextDecoder {
 
         view.inspector_sections.push(InspectorSection {
             id: "text-details".to_string(),
-            title: "Text & Code".to_string(),
+            title: s.inspector_title.to_string(),
             priority: 20,
             fields: vec![
-                InspectorField::kv("Language", syntax_label),
-                InspectorField::kv("Encoding", encoding),
-                InspectorField::kv("Lines (loaded)", line_count.to_string()),
-                InspectorField::kv("File Size", format_bytes(probe.file_size)),
+                InspectorField::kv(s.prop_language, syntax_label),
+                InspectorField::kv(s.prop_encoding, encoding),
+                InspectorField::kv(s.prop_lines, line_count.to_string()),
+                InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
             ],
         });
 
@@ -379,7 +458,12 @@ mod tests {
         assert!(decoder.can_handle(&probe));
 
         let view = decoder
-            .open(&probe, &HostBridge::noop(), &CancelToken::new())
+            .open(
+                &probe,
+                &RenderContext::default(),
+                &HostBridge::noop(),
+                &CancelToken::new(),
+            )
             .unwrap();
         match view.body {
             UiNode::VirtualText { content, .. } => assert_eq!(content, original),
@@ -398,7 +482,12 @@ mod tests {
 
         let probe = FileProbe::from_path(&path).unwrap();
         let view = TextDecoder::new(10)
-            .open(&probe, &HostBridge::noop(), &CancelToken::new())
+            .open(
+                &probe,
+                &RenderContext::default(),
+                &HostBridge::noop(),
+                &CancelToken::new(),
+            )
             .unwrap();
         match view.body {
             UiNode::VirtualText { content, .. } => {

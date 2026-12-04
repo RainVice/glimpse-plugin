@@ -13,13 +13,106 @@ use glimpse_plugin_sdk::{
 const MAX_TAG_SCAN_BYTES: usize = 8 * 1024 * 1024;
 const WAVEFORM_BARS: usize = 64;
 
-pub fn open_audio(probe: &FileProbe, cancel: &CancelToken) -> Result<PluginView> {
+struct AudioStrings {
+    mono: &'static str,
+    stereo: &'static str,
+    mono_detail: &'static str,
+    stereo_detail: &'static str,
+    inspector_title: &'static str,
+    prop_format: &'static str,
+    prop_size: &'static str,
+    prop_title: &'static str,
+    prop_artist: &'static str,
+    prop_album: &'static str,
+    prop_duration: &'static str,
+    prop_sample_rate: &'static str,
+    prop_channels: &'static str,
+    prop_bitrate: &'static str,
+}
+
+fn audio_strings(locale: glimpse_plugin_sdk::Locale) -> AudioStrings {
+    use glimpse_plugin_sdk::Locale;
+    match locale {
+        Locale::ZhCn => AudioStrings {
+            mono: "单声道",
+            stereo: "立体声",
+            mono_detail: "单声道 (1 声道)",
+            stereo_detail: "立体声 (2 声道)",
+            inspector_title: "音频",
+            prop_format: "格式",
+            prop_size: "大小",
+            prop_title: "标题",
+            prop_artist: "艺术家",
+            prop_album: "专辑",
+            prop_duration: "时长",
+            prop_sample_rate: "采样率",
+            prop_channels: "声道",
+            prop_bitrate: "码率",
+        },
+        Locale::ZhTw => AudioStrings {
+            mono: "單聲道",
+            stereo: "立體聲",
+            mono_detail: "單聲道 (1 聲道)",
+            stereo_detail: "立體聲 (2 聲道)",
+            inspector_title: "音訊",
+            prop_format: "格式",
+            prop_size: "大小",
+            prop_title: "標題",
+            prop_artist: "演出者",
+            prop_album: "專輯",
+            prop_duration: "長度",
+            prop_sample_rate: "取樣率",
+            prop_channels: "聲道",
+            prop_bitrate: "位元率",
+        },
+        Locale::Ja => AudioStrings {
+            mono: "モノラル",
+            stereo: "ステレオ",
+            mono_detail: "モノラル (1 ch)",
+            stereo_detail: "ステレオ (2 ch)",
+            inspector_title: "オーディオ",
+            prop_format: "形式",
+            prop_size: "サイズ",
+            prop_title: "タイトル",
+            prop_artist: "アーティスト",
+            prop_album: "アルバム",
+            prop_duration: "再生時間",
+            prop_sample_rate: "サンプルレート",
+            prop_channels: "チャンネル",
+            prop_bitrate: "ビットレート",
+        },
+        Locale::En => AudioStrings {
+            mono: "Mono",
+            stereo: "Stereo",
+            mono_detail: "Mono (1 ch)",
+            stereo_detail: "Stereo (2 ch)",
+            inspector_title: "Audio",
+            prop_format: "Format",
+            prop_size: "Size",
+            prop_title: "Title",
+            prop_artist: "Artist",
+            prop_album: "Album",
+            prop_duration: "Duration",
+            prop_sample_rate: "Sample Rate",
+            prop_channels: "Channels",
+            prop_bitrate: "Bitrate",
+        },
+    }
+}
+
+pub fn open_audio(
+    probe: &FileProbe,
+    locale: glimpse_plugin_sdk::Locale,
+    cancel: &CancelToken,
+) -> Result<PluginView> {
+    use glimpse_plugin_sdk::Locale;
     if probe.is_dir {
         bail!("audio plugin does not open directories");
     }
     if cancel.is_cancelled() {
         bail!("audio decode cancelled");
     }
+    let s = audio_strings(locale);
 
     let ext = probe.extension.as_deref().unwrap_or("audio");
     let parsed = match ext {
@@ -68,8 +161,8 @@ pub fn open_audio(probe: &FileProbe, cancel: &CancelToken) -> Result<PluginView>
     if let Some(ch) = parsed.channels {
         meta_badges.push(UiNode::Badge {
             text: match ch {
-                1 => "Mono".to_string(),
-                2 => "Stereo".to_string(),
+                1 => s.mono.to_string(),
+                2 => s.stereo.to_string(),
                 n => format!("{n} ch"),
             },
             tone: UiTone::Muted,
@@ -263,38 +356,42 @@ pub fn open_audio(probe: &FileProbe, cancel: &CancelToken) -> Result<PluginView>
     }
 
     let mut fields = vec![
-        InspectorField::kv("Format", parsed.format),
-        InspectorField::kv("Size", format_bytes(probe.file_size)),
+        InspectorField::kv(s.prop_format, parsed.format),
+        InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
     ];
     if let Some(t) = parsed.title {
-        fields.push(InspectorField::kv("Title", t));
+        fields.push(InspectorField::kv(s.prop_title, t));
     }
     if let Some(a) = parsed.artist {
-        fields.push(InspectorField::kv("Artist", a));
+        fields.push(InspectorField::kv(s.prop_artist, a));
     }
     if let Some(alb) = parsed.album {
-        fields.push(InspectorField::kv("Album", alb));
+        fields.push(InspectorField::kv(s.prop_album, alb));
     }
     if let Some(dur) = parsed.duration_secs {
-        fields.push(InspectorField::kv("Duration", format_duration(dur)));
+        fields.push(InspectorField::kv(s.prop_duration, format_duration(dur)));
     }
     if let Some(sr) = parsed.sample_rate {
-        fields.push(InspectorField::kv("Sample Rate", format!("{sr} Hz")));
+        fields.push(InspectorField::kv(s.prop_sample_rate, format!("{sr} Hz")));
     }
     if let Some(ch) = parsed.channels {
         let label = match ch {
-            1 => "Mono (1 ch)".to_string(),
-            2 => "Stereo (2 ch)".to_string(),
-            n => format!("{n} channels"),
+            1 => s.mono_detail.to_string(),
+            2 => s.stereo_detail.to_string(),
+            n => match locale {
+                Locale::ZhCn | Locale::ZhTw => format!("{n} 声道"),
+                Locale::Ja => format!("{n} チャンネル"),
+                Locale::En => format!("{n} channels"),
+            },
         };
-        fields.push(InspectorField::kv("Channels", label));
+        fields.push(InspectorField::kv(s.prop_channels, label));
     }
     if let Some(br) = parsed.bitrate_kbps {
-        fields.push(InspectorField::kv("Bitrate", format!("{br} kbps")));
+        fields.push(InspectorField::kv(s.prop_bitrate, format!("{br} kbps")));
     }
     view.inspector_sections.push(InspectorSection {
         id: "audio-details".to_string(),
-        title: "Audio".to_string(),
+        title: s.inspector_title.to_string(),
         priority: 20,
         fields,
     });
@@ -785,7 +882,7 @@ mod tests {
         drop(f);
 
         let probe = FileProbe::from_path(&path).unwrap();
-        let view = open_audio(&probe, &CancelToken::new()).unwrap();
+        let view = open_audio(&probe, glimpse_plugin_sdk::Locale::En, &CancelToken::new()).unwrap();
         assert_eq!(view.plugin_id, "dev.glimpse.audio");
         assert!(view.subtitle.as_deref().unwrap_or("").contains("8.0 kHz"));
         let has_waveform = match &view.body {

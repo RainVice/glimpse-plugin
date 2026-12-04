@@ -7,7 +7,7 @@ use std::{
 use glimpse_core::{
     CancelToken, ContributorActionRequest, ContributorActionResponse, DecoderRegistry,
     EmbeddedTarget, GridCell, HeaderItem, HighlightRequest, HighlightResponse, ImageFormatKind,
-    MediaSource, UiNode, VirtualTextSnapshot, WebFrameSource, cap,
+    MediaSource, RenderContext, UiNode, VirtualTextSnapshot, WebFrameSource, cap,
 };
 use glimpse_plugin::{DispatchOutcome, PluginHost, PluginRegistry};
 
@@ -88,12 +88,14 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
     let host = PluginHost::new();
     let core = DecoderRegistry::new();
     let cancel = CancelToken::new();
+    let en_ctx = RenderContext::default();
+    let zh_dark_ctx = RenderContext::new("zh-CN", true);
 
     // 1. Folder plugin: DataGrid open + sort dispatch + selecting a file -> Split + EmbeddedPreview
     let rs_path = fixtures.join("hello.rs");
     fs::write(&rs_path, "fn main(){let x=1+2;println!(\"{x}\");}\n").unwrap();
     let (_, folder_view) = registry
-        .open_with_fallback(&host, &core, &fixtures, 4, &cancel)
+        .open_with_fallback(&host, &core, &fixtures, 4, &en_ctx, &cancel)
         .expect("folder plugin should open directory");
     assert_eq!(folder_view.plugin_id, "dev.glimpse.folder");
     match &folder_view.body {
@@ -106,6 +108,18 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
         other => panic!("expected DataGrid body for folder, got {other:?}"),
     }
 
+    // 1b. Folder plugin under zh-CN RenderContext localizes headers & cells inside the plugin!
+    let (_, folder_zh) = registry
+        .open_with_fallback(&host, &core, &fixtures, 4, &zh_dark_ctx, &cancel)
+        .expect("folder plugin should localize in zh-CN");
+    match &folder_zh.body {
+        UiNode::DataGrid { columns, rows, .. } => {
+            assert_eq!(columns[0].label, "名称");
+            assert!(matches!(&rows[0].cells[2], GridCell::Text { text } if text == "空"));
+        }
+        other => panic!("expected DataGrid body, got {other:?}"),
+    }
+
     let split_outcome = registry
         .dispatch(
             &host,
@@ -114,6 +128,7 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
             folder_view.session_state.clone(),
             "select_file",
             Some(rs_path.to_string_lossy().into_owned()),
+            &en_ctx,
             &cancel,
         )
         .expect("folder select_file dispatch should succeed");
@@ -134,7 +149,7 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
     // 2. Text plugin calling `dev.glimpse.highlight` via C-ABI v2 HostVTable + `dev.glimpse.formatter`
     //    auto-contributing its Format button via `chrome.contribute`!
     let (_, text_view) = registry
-        .open_with_fallback(&host, &core, &rs_path, 4, &cancel)
+        .open_with_fallback(&host, &core, &rs_path, 4, &en_ctx, &cancel)
         .expect("text plugin should open .rs");
     assert_eq!(text_view.plugin_id, "dev.glimpse.text");
     assert!(
@@ -159,6 +174,37 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
         other => panic!("expected VirtualText body, got {other:?}"),
     }
 
+    // 2a. Text + Formatter under zh-CN + Dark mode: localized Format button & OneHalfDark tokens!
+    let (_, text_zh_dark) = registry
+        .open_with_fallback(&host, &core, &rs_path, 4, &zh_dark_ctx, &cancel)
+        .expect("text plugin should render in zh-CN dark mode");
+    assert!(
+        text_zh_dark.header_items.iter().any(
+            |h| matches!(h, HeaderItem::Button { id, label, .. } if id == "format" && label.as_deref() == Some("格式化"))
+        ),
+        "formatter should contribute localized zh-CN Format label"
+    );
+    if let (
+        UiNode::VirtualText {
+            highlighted_lines: Some(light_lines),
+            ..
+        },
+        UiNode::VirtualText {
+            highlighted_lines: Some(dark_lines),
+            ..
+        },
+    ) = (&text_view.body, &text_zh_dark.body)
+    {
+        let light_rgbs: Vec<u32> = light_lines[0].iter().map(|s| s.rgb).collect();
+        let dark_rgbs: Vec<u32> = dark_lines[0].iter().map(|s| s.rgb).collect();
+        assert_ne!(
+            light_rgbs, dark_rgbs,
+            "dark_mode=true must emit OneHalfDark colors distinct from InspiredGithub"
+        );
+    } else {
+        panic!("expected highlighted VirtualText in both light and dark modes");
+    }
+
     // 2b. Minified JSON triggers BOTH JSON highlighting AND clickable
     //     `Minified · Format` StatusBar pill from `dev.glimpse.formatter`!
     let min_json = fixtures.join("minified.json");
@@ -168,7 +214,7 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
     );
     fs::write(&min_json, &min_body).unwrap();
     let (_, min_view) = registry
-        .open_with_fallback(&host, &core, &min_json, 4, &cancel)
+        .open_with_fallback(&host, &core, &min_json, 4, &en_ctx, &cancel)
         .unwrap();
     assert!(
         min_view
@@ -186,7 +232,7 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
     )
     .unwrap();
     let (_, bash_view) = registry
-        .open_with_fallback(&host, &core, &bash_txt, 4, &cancel)
+        .open_with_fallback(&host, &core, &bash_txt, 4, &en_ctx, &cancel)
         .unwrap();
     match &bash_view.body {
         UiNode::VirtualText {
@@ -212,8 +258,10 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
                 file_name: "minified.json".into(),
                 left_context: Some(r#"{"msg":"hello "#.into()),
                 max_lines: Some(4),
+                dark_mode: false,
             })
             .unwrap(),
+            &en_ctx,
             &cancel,
         )
         .unwrap()
@@ -264,6 +312,7 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
                     }),
                 })
                 .unwrap(),
+                &en_ctx,
                 &cancel,
             )
             .unwrap()
@@ -291,7 +340,8 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
         }
     }
 
-    // 5. Markdown plugin: renders Mermaid SVG + calls `text.highlight` on fenced bash + switches to Source mode
+    // 5. Markdown plugin: Editorial 780px centered layout, horizontal monospace code block, Mermaid SVG,
+    //    zh-CN localization, and switching to Source mode
     let md_path = fixtures.join("doc.md");
     fs::write(
         &md_path,
@@ -299,11 +349,57 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
     )
     .unwrap();
     let (_, md_view) = registry
-        .open_with_fallback(&host, &core, &md_path, 4, &cancel)
+        .open_with_fallback(&host, &core, &md_path, 4, &zh_dark_ctx, &cancel)
         .unwrap();
     assert_eq!(md_view.plugin_id, "dev.glimpse.markdown");
-    assert!(md_view.left_sidebar.is_some(), "expected TOC SidebarSlot");
-    assert!(matches!(md_view.body, UiNode::VirtualList { .. }));
+    let toc = md_view
+        .left_sidebar
+        .as_ref()
+        .expect("expected TOC SidebarSlot");
+    assert_eq!(toc.title.as_deref(), Some("目录大纲"));
+    match &md_view.body {
+        UiNode::VirtualList {
+            max_content_width,
+            items,
+            ..
+        } => {
+            assert_eq!(*max_content_width, Some(780.0));
+            // Bash code block must use horizontal Scroll containing monospace RichText!
+            let has_horiz_mono_code = items.iter().any(|item| {
+                if let UiNode::Stack { children, .. } = &item.content {
+                    children.iter().any(|ch| {
+                        if let UiNode::Stack {
+                            children: inner, ..
+                        } = ch
+                        {
+                            inner.iter().any(|n| {
+                                matches!(
+                                    n,
+                                    UiNode::Scroll {
+                                        horizontal: true,
+                                        child,
+                                        ..
+                                    } if matches!(
+                                        child.as_ref(),
+                                        UiNode::RichText { monospace: true, .. }
+                                    )
+                                )
+                            })
+                        } else {
+                            false
+                        }
+                    })
+                } else {
+                    false
+                }
+            });
+            assert!(
+                has_horiz_mono_code,
+                "expected fenced bash block to use horizontal Scroll + monospace RichText"
+            );
+        }
+        other => panic!("expected VirtualList body for markdown, got {other:?}"),
+    }
 
     let md_src_out = registry
         .dispatch(
@@ -313,6 +409,7 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
             md_view.session_state.clone(),
             "mode",
             Some("source".into()),
+            &en_ctx,
             &cancel,
         )
         .unwrap();
@@ -334,7 +431,7 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
     )
     .unwrap();
     let (_, html_view) = registry
-        .open_with_fallback(&host, &core, &html_path, 4, &cancel)
+        .open_with_fallback(&host, &core, &html_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert!(matches!(html_view.body, UiNode::VirtualList { .. }));
     let html_web = registry
@@ -345,6 +442,7 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
             html_view.session_state.clone(),
             "mode",
             Some("webview".into()),
+            &en_ctx,
             &cancel,
         )
         .unwrap();
@@ -357,7 +455,7 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
     let csv_path = fixtures.join("data.csv");
     fs::write(&csv_path, "name,score\nBeta,50\nAlpha,100\n").unwrap();
     let (_, csv_view) = registry
-        .open_with_fallback(&host, &core, &csv_path, 4, &cancel)
+        .open_with_fallback(&host, &core, &csv_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert!(matches!(csv_view.body, UiNode::DataGrid { .. }));
 
@@ -372,7 +470,7 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
         zw.finish().unwrap();
     }
     let (_, zip_view) = registry
-        .open_with_fallback(&host, &core, &zip_path, 4, &cancel)
+        .open_with_fallback(&host, &core, &zip_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert!(matches!(zip_view.body, UiNode::DataGrid { .. }));
 
@@ -384,6 +482,7 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
             zip_view.session_state.clone(),
             "preview_entry",
             Some("inner/hello.txt".into()),
+            &en_ctx,
             &cancel,
         )
         .unwrap();
@@ -415,7 +514,7 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
     )
     .unwrap();
     let (_, svg_view) = registry
-        .open_with_fallback(&host, &core, &simple_svg, 4, &cancel)
+        .open_with_fallback(&host, &core, &simple_svg, 4, &en_ctx, &cancel)
         .unwrap();
     match &svg_view.body {
         UiNode::MediaStage {
@@ -439,7 +538,7 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
     )
     .unwrap();
     let (_, complex_view) = registry
-        .open_with_fallback(&host, &core, &complex_svg, 4, &cancel)
+        .open_with_fallback(&host, &core, &complex_svg, 4, &en_ctx, &cancel)
         .unwrap();
     assert!(matches!(complex_view.body, UiNode::WebFrame { .. }));
 
@@ -452,6 +551,7 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
             complex_view.session_state.clone(),
             "rotate_cw",
             None,
+            &zh_dark_ctx,
             &cancel,
         )
         .unwrap();
@@ -462,6 +562,19 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
                 "expected swapped dimensions in rotated SVG subtitle: {:?}",
                 v.subtitle
             );
+            // Dark mode WebFrame SVG uses dark canvas background (#14161a)
+            if let UiNode::WebFrame {
+                source: WebFrameSource::Html { html },
+                ..
+            } = &v.body
+            {
+                assert!(
+                    html.contains("#14161a"),
+                    "expected dark canvas background in dark-mode SVG WebFrame"
+                );
+            } else {
+                panic!("expected WebFrame HTML for complex SVG");
+            }
         }
         other => panic!("expected rotated View, got {other:?}"),
     }

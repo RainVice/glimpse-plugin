@@ -87,11 +87,115 @@ fn read_dimensions(format: ImageFormatKind, bytes: &[u8]) -> (Option<u32>, Optio
     }
 }
 
+struct ImageStrings {
+    fit: &'static str,
+    reset_zoom_tip: &'static str,
+    reset_svg_zoom_tip: &'static str,
+    rotate_tip: &'static str,
+    checkerboard_tip: &'static str,
+    ctx_copy_image: &'static str,
+    ctx_reset_zoom: &'static str,
+    ctx_rotate_cw: &'static str,
+    ctx_checkerboard: &'static str,
+    vector_unknown: &'static str,
+    too_large_tag: &'static str,
+    psd_flattened: &'static str,
+    inspector_title: &'static str,
+    prop_format: &'static str,
+    prop_dimensions: &'static str,
+    prop_size: &'static str,
+    prop_orientation: &'static str,
+}
+
+fn image_strings(locale: glimpse_plugin_sdk::Locale) -> ImageStrings {
+    use glimpse_plugin_sdk::Locale;
+    match locale {
+        Locale::ZhCn => ImageStrings {
+            fit: "适应",
+            reset_zoom_tip: "重置缩放以适应窗口 (0)",
+            reset_svg_zoom_tip: "重置 SVG 缩放 (0)",
+            rotate_tip: "顺时针旋转 90°",
+            checkerboard_tip: "切换透明网格背景",
+            ctx_copy_image: "复制图片",
+            ctx_reset_zoom: "重置缩放",
+            ctx_rotate_cw: "顺时针旋转 90°",
+            ctx_checkerboard: "切换透明网格",
+            vector_unknown: "矢量 / 未知",
+            too_large_tag: "文件过大",
+            psd_flattened: "Adobe Photoshop 文档（合成预览）",
+            inspector_title: "图片",
+            prop_format: "格式",
+            prop_dimensions: "尺寸",
+            prop_size: "大小",
+            prop_orientation: "方向",
+        },
+        Locale::ZhTw => ImageStrings {
+            fit: "符合",
+            reset_zoom_tip: "重設縮放以符合視窗 (0)",
+            reset_svg_zoom_tip: "重設 SVG 縮放 (0)",
+            rotate_tip: "順時針旋轉 90°",
+            checkerboard_tip: "切換透明棋盤格背景",
+            ctx_copy_image: "複製圖片",
+            ctx_reset_zoom: "重設縮放",
+            ctx_rotate_cw: "順時針旋轉 90°",
+            ctx_checkerboard: "切換透明棋盤格",
+            vector_unknown: "向量 / 未知",
+            too_large_tag: "檔案過大",
+            psd_flattened: "Adobe Photoshop 文件（平面化預覽）",
+            inspector_title: "圖片",
+            prop_format: "格式",
+            prop_dimensions: "尺寸",
+            prop_size: "大小",
+            prop_orientation: "方向",
+        },
+        Locale::Ja => ImageStrings {
+            fit: "全体表示",
+            reset_zoom_tip: "ウィンドウに合わせてリセット (0)",
+            reset_svg_zoom_tip: "SVG ズームをリセット (0)",
+            rotate_tip: "右に 90° 回転",
+            checkerboard_tip: "透過チェッカーボードを切替",
+            ctx_copy_image: "画像をコピー",
+            ctx_reset_zoom: "ズームをリセット",
+            ctx_rotate_cw: "右に 90° 回転",
+            ctx_checkerboard: "透過背景を切替",
+            vector_unknown: "ベクター / 不明",
+            too_large_tag: "サイズ超過",
+            psd_flattened: "Adobe Photoshop ドキュメント（統合プレビュー）",
+            inspector_title: "画像",
+            prop_format: "形式",
+            prop_dimensions: "解像度",
+            prop_size: "サイズ",
+            prop_orientation: "向き",
+        },
+        Locale::En => ImageStrings {
+            fit: "Fit",
+            reset_zoom_tip: "Reset zoom to fit (0)",
+            reset_svg_zoom_tip: "Reset SVG zoom (0)",
+            rotate_tip: "Rotate 90° clockwise",
+            checkerboard_tip: "Toggle transparency checkerboard",
+            ctx_copy_image: "Copy Image",
+            ctx_reset_zoom: "Reset Zoom",
+            ctx_rotate_cw: "Rotate 90° CW",
+            ctx_checkerboard: "Toggle Checkerboard",
+            vector_unknown: "Vector / Unknown",
+            too_large_tag: "too large",
+            psd_flattened: "Adobe Photoshop Document (flattened preview)",
+            inspector_title: "Image",
+            prop_format: "Format",
+            prop_dimensions: "Dimensions",
+            prop_size: "Size",
+            prop_orientation: "Orientation",
+        },
+    }
+}
+
 pub fn open_image(
     probe: &FileProbe,
     session: &ImageSession,
+    ctx: &glimpse_plugin_sdk::RenderContext,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
+    use glimpse_plugin_sdk::Locale;
     if probe.is_dir {
         bail!("image plugin does not open directories");
     }
@@ -99,6 +203,8 @@ pub fn open_image(
         bail!("image decode cancelled");
     }
     let input = detect_input(probe).ok_or_else(|| anyhow::anyhow!("unsupported image format"))?;
+    let locale = Locale::from_tag(&ctx.locale).unwrap_or(Locale::En);
+    let s = image_strings(locale);
 
     let display_format_label = match input {
         RawImageInput::Native(f) => f.label(),
@@ -107,6 +213,24 @@ pub fn open_image(
     };
 
     if probe.file_size > MAX_IMAGE_BYTES {
+        let lim = format_bytes(MAX_IMAGE_BYTES);
+        let cur = format_bytes(probe.file_size);
+        let notice = match locale {
+            Locale::ZhCn => {
+                format!("图片超出 {lim} 即时预览上限（当前 {cur}）。按 Enter 使用默认应用打开。")
+            }
+            Locale::ZhTw => {
+                format!(
+                    "圖片超出 {lim} 即時預覽上限（目前 {cur}）。按 Enter 使用預設應用程式開啟。"
+                )
+            }
+            Locale::Ja => format!(
+                "画像が即時プレビューの上限 {lim} を超えています（{cur}）。Enter で既定のアプリで開きます。"
+            ),
+            Locale::En => format!(
+                "Image exceeds {lim} instant-preview limit ({cur}). Press Enter to open externally."
+            ),
+        };
         let body = UiNode::Stack {
             direction: Direction::Column,
             gap: 0.0,
@@ -141,11 +265,7 @@ pub fn open_image(
                         truncate: true,
                     },
                     UiNode::Text {
-                        text: format!(
-                            "Image exceeds {} instant-preview limit ({}). Press Enter to open externally.",
-                            format_bytes(MAX_IMAGE_BYTES),
-                            format_bytes(probe.file_size)
-                        ),
+                        text: notice,
                         size: TextSize::Sm,
                         weight: TextWeight::Normal,
                         tone: UiTone::Muted,
@@ -160,8 +280,8 @@ pub fn open_image(
         let mut view = PluginView::new("dev.glimpse.image", probe.file_name.clone(), body);
         view.title_icon = Some(IconToken::Image);
         view.subtitle = Some(format!(
-            "{display_format_label} · {} (too large)",
-            format_bytes(probe.file_size)
+            "{display_format_label} · {cur} ({})",
+            s.too_large_tag
         ));
         return Ok(view);
     }
@@ -223,7 +343,7 @@ pub fn open_image(
                 out.into_inner(),
                 Some(w),
                 Some(h),
-                Some("Adobe Photoshop Document (flattened preview)".to_string()),
+                Some(s.psd_flattened.to_string()),
                 None,
             )
         }
@@ -232,12 +352,18 @@ pub fn open_image(
             let (w, h) = (decoded.width(), decoded.height());
             let mut out = Cursor::new(Vec::new());
             decoded.write_to(&mut out, image::ImageFormat::Png)?;
+            let caption = match locale {
+                Locale::ZhCn => format!("{label} 位图预览"),
+                Locale::ZhTw => format!("{label} 點陣預覽"),
+                Locale::Ja => format!("{label} ラスタープレビュー"),
+                Locale::En => format!("{label} raster preview"),
+            };
             (
                 ImageFormatKind::Png,
                 out.into_inner(),
                 Some(w),
                 Some(h),
-                Some(format!("{label} raster preview")),
+                Some(caption),
                 None,
             )
         }
@@ -272,14 +398,20 @@ pub fn open_image(
 
     let dim_label = match (width, height) {
         (Some(w), Some(h)) => format!("{w} × {h}"),
-        _ => "Vector / Unknown".to_string(),
+        _ => s.vector_unknown.to_string(),
     };
 
     let use_browser_svg =
         format == ImageFormatKind::Svg && svg_requires_browser_renderer(&encoded_bytes);
 
     let mut view = if use_browser_svg {
-        let html = build_interactive_svg_html(&encoded_bytes, width, height, session.checkerboard);
+        let html = build_interactive_svg_html(
+            &encoded_bytes,
+            width,
+            height,
+            session.checkerboard,
+            ctx.dark_mode,
+        );
         let body = UiNode::WebFrame {
             id: "svg-stage".to_string(),
             source: WebFrameSource::Html { html },
@@ -289,8 +421,8 @@ pub fn open_image(
         let mut v = PluginView::new("dev.glimpse.image", probe.file_name.clone(), body);
         v.header_items.push(HeaderItem::Stepper {
             id: "svg-zoom".to_string(),
-            label: "Fit".to_string(),
-            tooltip: Some("Reset SVG zoom (0)".to_string()),
+            label: s.fit.to_string(),
+            tooltip: Some(s.reset_svg_zoom_tip.to_string()),
             dec_icon: IconToken::ZoomOut,
             inc_icon: IconToken::ZoomIn,
             on_dec: EventTarget::host(HostEffect::WebEval {
@@ -310,7 +442,7 @@ pub fn open_image(
             id: "rotate".to_string(),
             icon: Some(IconToken::RotateCw),
             label: None,
-            tooltip: Some("Rotate 90° clockwise".to_string()),
+            tooltip: Some(s.rotate_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
@@ -320,7 +452,7 @@ pub fn open_image(
             id: "checkerboard".to_string(),
             icon: Some(IconToken::Grid2x2),
             label: None,
-            tooltip: Some("Toggle transparency checkerboard".to_string()),
+            tooltip: Some(s.checkerboard_tip.to_string()),
             active: session.checkerboard,
             primary: false,
             disabled: false,
@@ -358,8 +490,8 @@ pub fn open_image(
 
         v.header_items.push(HeaderItem::Stepper {
             id: "img-zoom".to_string(),
-            label: "Fit".to_string(),
-            tooltip: Some("Reset zoom to fit (0)".to_string()),
+            label: s.fit.to_string(),
+            tooltip: Some(s.reset_zoom_tip.to_string()),
             dec_icon: IconToken::ZoomOut,
             inc_icon: IconToken::ZoomIn,
             on_dec: EventTarget::host(HostEffect::MediaZoom {
@@ -378,7 +510,7 @@ pub fn open_image(
             id: "rotate".to_string(),
             icon: Some(IconToken::RotateCw),
             label: None,
-            tooltip: Some("Rotate 90° clockwise".to_string()),
+            tooltip: Some(s.rotate_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
@@ -388,7 +520,7 @@ pub fn open_image(
             id: "checkerboard".to_string(),
             icon: Some(IconToken::Grid2x2),
             label: None,
-            tooltip: Some("Toggle transparency checkerboard".to_string()),
+            tooltip: Some(s.checkerboard_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
@@ -398,7 +530,7 @@ pub fn open_image(
         });
 
         v.context_menu.push(ContextMenuItem::Action {
-            label: "Copy Image".to_string(),
+            label: s.ctx_copy_image.to_string(),
             icon: Some(IconToken::Copy),
             action: EventTarget::host(HostEffect::CopyBlobImage {
                 blob_id: "image".to_string(),
@@ -406,19 +538,19 @@ pub fn open_image(
             }),
         });
         v.context_menu.push(ContextMenuItem::Action {
-            label: "Reset Zoom".to_string(),
+            label: s.ctx_reset_zoom.to_string(),
             icon: Some(IconToken::Eye),
             action: EventTarget::host(HostEffect::MediaReset {
                 media_id: "img-main".to_string(),
             }),
         });
         v.context_menu.push(ContextMenuItem::Action {
-            label: "Rotate 90° CW".to_string(),
+            label: s.ctx_rotate_cw.to_string(),
             icon: Some(IconToken::RotateCw),
             action: rotate_action,
         });
         v.context_menu.push(ContextMenuItem::Action {
-            label: "Toggle Checkerboard".to_string(),
+            label: s.ctx_checkerboard.to_string(),
             icon: Some(IconToken::Grid2x2),
             action: EventTarget::host(HostEffect::MediaToggleCheckerboard {
                 media_id: "img-main".to_string(),
@@ -447,9 +579,9 @@ pub fn open_image(
     }
 
     let mut fields = vec![
-        InspectorField::kv("Format", display_format_label),
-        InspectorField::kv("Dimensions", dim_label),
-        InspectorField::kv("Size", format_bytes(probe.file_size)),
+        InspectorField::kv(s.prop_format, display_format_label),
+        InspectorField::kv(s.prop_dimensions, dim_label),
+        InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
         InspectorField::kv(
             "MIME",
             probe
@@ -459,11 +591,11 @@ pub fn open_image(
         ),
     ];
     if let Some(exif) = exif_note {
-        fields.push(InspectorField::kv("Orientation", exif));
+        fields.push(InspectorField::kv(s.prop_orientation, exif));
     }
     view.inspector_sections.push(InspectorSection {
         id: "image-details".to_string(),
-        title: "Image".to_string(),
+        title: s.inspector_title.to_string(),
         priority: 20,
         fields,
     });
@@ -480,15 +612,21 @@ fn build_interactive_svg_html(
     width: Option<u32>,
     height: Option<u32>,
     checkerboard: bool,
+    dark_mode: bool,
 ) -> String {
     let raw_svg = String::from_utf8_lossy(svg_bytes);
     let safe_svg = raw_svg.replace("</script", "<\\/script");
     let nat_w = width.unwrap_or(800).max(1);
     let nat_h = height.unwrap_or(600).max(1);
-    let bg_css = if checkerboard {
-        "background-color:#f5f6f8;background-image:linear-gradient(45deg,#dfe3e8 25%,transparent 25%),linear-gradient(-45deg,#dfe3e8 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#dfe3e8 75%),linear-gradient(-45deg,transparent 75%,#dfe3e8 75%);background-size:16px 16px;background-position:0 0,0 8px,8px -8px,-8px 0;"
-    } else {
-        "background:#f8f9fb;"
+    let bg_css = match (checkerboard, dark_mode) {
+        (true, true) => {
+            "background-color:#1e2025;background-image:linear-gradient(45deg,#282b32 25%,transparent 25%),linear-gradient(-45deg,#282b32 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#282b32 75%),linear-gradient(-45deg,transparent 75%,#282b32 75%);background-size:16px 16px;background-position:0 0,0 8px,8px -8px,-8px 0;"
+        }
+        (true, false) => {
+            "background-color:#f5f6f8;background-image:linear-gradient(45deg,#dfe3e8 25%,transparent 25%),linear-gradient(-45deg,#dfe3e8 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#dfe3e8 75%),linear-gradient(-45deg,transparent 75%,#dfe3e8 75%);background-size:16px 16px;background-position:0 0,0 8px,8px -8px,-8px 0;"
+        }
+        (false, true) => "background:#14161a;",
+        (false, false) => "background:#f8f9fb;",
     };
     format!(
         r#"<!DOCTYPE html>
@@ -883,7 +1021,8 @@ mod tests {
         img.save(&path).unwrap();
 
         let probe = FileProbe::from_path(&path).unwrap();
-        let view = open_image(&probe, &ImageSession::default(), &CancelToken::new()).unwrap();
+        let ctx = glimpse_plugin_sdk::RenderContext::default();
+        let view = open_image(&probe, &ImageSession::default(), &ctx, &CancelToken::new()).unwrap();
         match &view.body {
             UiNode::MediaStage {
                 width,
@@ -909,6 +1048,7 @@ mod tests {
         let simple_view = open_image(
             &FileProbe::from_path(&simple_svg).unwrap(),
             &ImageSession::default(),
+            &ctx,
             &CancelToken::new(),
         )
         .unwrap();
@@ -923,6 +1063,7 @@ mod tests {
         let complex_view = open_image(
             &FileProbe::from_path(&complex_svg).unwrap(),
             &ImageSession::default(),
+            &ctx,
             &CancelToken::new(),
         )
         .unwrap();

@@ -28,17 +28,25 @@ pub const DEFAULT_MAX_HIGHLIGHT_LINES: usize = 2000;
 pub const MAX_HIGHLIGHT_LINE_BYTES: usize = 8 * 1024;
 
 static SYNTAX_SET: OnceLock<SyntaxSet> = OnceLock::new();
-static HIGHLIGHT_THEME: OnceLock<Theme> = OnceLock::new();
+static LIGHT_HIGHLIGHT_THEME: OnceLock<Theme> = OnceLock::new();
+static DARK_HIGHLIGHT_THEME: OnceLock<Theme> = OnceLock::new();
 
 pub(crate) fn syntax_set() -> &'static SyntaxSet {
     SYNTAX_SET.get_or_init(two_face::syntax::extra_newlines)
 }
 
-fn highlight_theme() -> &'static Theme {
-    HIGHLIGHT_THEME.get_or_init(|| {
-        let themes = two_face::theme::extra();
-        themes[EmbeddedThemeName::InspiredGithub].clone()
-    })
+fn highlight_theme(dark_mode: bool) -> &'static Theme {
+    if dark_mode {
+        DARK_HIGHLIGHT_THEME.get_or_init(|| {
+            let themes = two_face::theme::extra();
+            themes[EmbeddedThemeName::OneHalfDark].clone()
+        })
+    } else {
+        LIGHT_HIGHLIGHT_THEME.get_or_init(|| {
+            let themes = two_face::theme::extra();
+            themes[EmbeddedThemeName::InspiredGithub].clone()
+        })
+    }
 }
 
 /// Output of 3-tier syntax detection and highlighting.
@@ -90,12 +98,7 @@ pub fn detect_language(
     })
 }
 
-/// Highlights `content` using a 3-tier language detection pipeline:
-/// 1. Explicit fence token / file extension / exact filename (200+ languages via `two-face` `bat` pack
-///    + specialized fallbacks for PowerShell, Inno Setup `.iss`, `.log`, and Mermaid).
-/// 2. First-line signature detection (`two-face` `find_syntax_by_first_line`: shebangs, XML, modelines).
-/// 3. Fast pure-Rust content heuristic auto-detection for `.txt`, extensionless files, and unlabeled
-///    Markdown fenced code blocks.
+/// Highlights `content` using a 3-tier language detection pipeline (light theme).
 pub fn highlight_auto(
     content: &str,
     hint_ext_or_token: Option<&str>,
@@ -109,6 +112,7 @@ pub fn highlight_auto(
         hint_ext_or_token,
         file_name,
         max_lines,
+        false,
         cancel,
     )
 }
@@ -121,6 +125,7 @@ pub fn highlight_with_left_context(
     hint_ext_or_token: Option<&str>,
     file_name: &str,
     max_lines: usize,
+    dark_mode: bool,
     cancel: &CancelToken,
 ) -> Result<HighlightOutput> {
     if content.is_empty() {
@@ -152,11 +157,18 @@ pub fn highlight_with_left_context(
 
     let (mut lines, label) = match resolved {
         ResolvedSyntax::Special { kind, label } => {
-            let lines = highlight_special(target_text, kind, max_lines, cancel)?;
+            let lines = highlight_special(target_text, kind, max_lines, dark_mode, cancel)?;
             (lines, label)
         }
         ResolvedSyntax::TwoFace { syntax, label } => {
-            let lines = highlight_with_two_face(target_text, syntax, max_lines, line_cap, cancel)?;
+            let lines = highlight_with_two_face(
+                target_text,
+                syntax,
+                max_lines,
+                line_cap,
+                dark_mode,
+                cancel,
+            )?;
             (lines, label)
         }
     };
@@ -205,10 +217,11 @@ fn highlight_with_two_face(
     syntax: &'static SyntaxReference,
     max_lines: usize,
     line_byte_cap: usize,
+    dark_mode: bool,
     cancel: &CancelToken,
 ) -> Result<Vec<Vec<StyledSpan>>> {
     let ss = syntax_set();
-    let theme = highlight_theme();
+    let theme = highlight_theme(dark_mode);
     let mut highlighter = HighlightLines::new(syntax, theme);
     let mut lines = Vec::new();
 
@@ -259,6 +272,7 @@ fn handle_request(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse 
         PluginRequest::InvokeCapability {
             capability,
             payload,
+            context,
         } => match capability.as_str() {
             cap::TEXT_HIGHLIGHT => {
                 let parsed: HighlightRequest = match serde_json::from_value(payload) {
@@ -273,6 +287,7 @@ fn handle_request(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse 
                     .max_lines
                     .unwrap_or(DEFAULT_MAX_HIGHLIGHT_LINES)
                     .clamp(1, 20_000);
+                let dark_mode = parsed.dark_mode || context.dark_mode;
                 let cancel = CancelToken::new();
                 match highlight_with_left_context(
                     &parsed.content,
@@ -280,6 +295,7 @@ fn handle_request(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse 
                     parsed.language_hint.as_deref(),
                     &parsed.file_name,
                     max_lines,
+                    dark_mode,
                     &cancel,
                 ) {
                     Ok(out) => {
@@ -336,7 +352,7 @@ glimpse_plugin_sdk::export_native_plugin!(handle_request);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lexers::{COL_COMMENT, COL_KEYWORD, COL_VAR};
+    use crate::lexers::{DARK_PALETTE, LIGHT_PALETTE};
 
     #[test]
     fn highlights_bash_toml_typescript_and_powershell_via_two_face_and_fallback() {
@@ -383,6 +399,41 @@ mod tests {
         .unwrap();
         assert_eq!(ps.language.as_deref(), Some("PowerShell"));
         assert!(ps.lines.is_some());
+    }
+
+    #[test]
+    fn switches_between_inspired_github_light_and_one_half_dark_themes() {
+        let cancel = CancelToken::new();
+        let src = "fn main() { let count = 42; println!(\"hi\"); }\n";
+        let light =
+            highlight_with_left_context(src, None, Some("rs"), "main.rs", 20, false, &cancel)
+                .unwrap();
+        let dark = highlight_with_left_context(src, None, Some("rs"), "main.rs", 20, true, &cancel)
+            .unwrap();
+        let l_line = &light.lines.unwrap()[0];
+        let d_line = &dark.lines.unwrap()[0];
+        assert_ne!(
+            l_line.iter().map(|s| s.rgb).collect::<Vec<_>>(),
+            d_line.iter().map(|s| s.rgb).collect::<Vec<_>>(),
+            "OneHalfDark must produce distinct colors from InspiredGithub"
+        );
+        // Dark mode average foreground luminance must be significantly higher than light mode.
+        let avg_luma = |spans: &[StyledSpan]| -> f64 {
+            let sum: f64 = spans
+                .iter()
+                .map(|s| {
+                    let r = ((s.rgb >> 16) & 0xFF) as f64;
+                    let g = ((s.rgb >> 8) & 0xFF) as f64;
+                    let b = (s.rgb & 0xFF) as f64;
+                    0.299 * r + 0.587 * g + 0.114 * b
+                })
+                .sum();
+            sum / spans.len().max(1) as f64
+        };
+        assert!(
+            avg_luma(d_line) > avg_luma(l_line) + 40.0,
+            "expected OneHalfDark tokens to be noticeably brighter on dark surfaces"
+        );
     }
 
     #[test]
@@ -451,10 +502,31 @@ mod tests {
         assert!(
             lines[0]
                 .iter()
-                .any(|s| s.text == "flowchart" && s.rgb == COL_KEYWORD)
+                .any(|s| s.text == "flowchart" && s.rgb == LIGHT_PALETTE.keyword)
         );
-        assert!(lines[1].iter().any(|s| s.rgb == COL_COMMENT));
-        assert!(lines[2].iter().any(|s| s.text == "-->" && s.rgb == COL_VAR));
+        assert!(lines[1].iter().any(|s| s.rgb == LIGHT_PALETTE.comment));
+        assert!(
+            lines[2]
+                .iter()
+                .any(|s| s.text == "-->" && s.rgb == LIGHT_PALETTE.var)
+        );
+
+        let dark_mmd = highlight_with_left_context(
+            "flowchart LR\n  %% comment\n  A[Start] --> B[End]\n",
+            None,
+            Some("mermaid"),
+            "",
+            100,
+            true,
+            &cancel,
+        )
+        .unwrap();
+        let d_lines = dark_mmd.lines.unwrap();
+        assert!(
+            d_lines[0]
+                .iter()
+                .any(|s| s.text == "flowchart" && s.rgb == DARK_PALETTE.keyword)
+        );
     }
 
     #[test]
@@ -468,6 +540,7 @@ mod tests {
             Some("json"),
             "minified.json",
             4,
+            false,
             &cancel,
         )
         .unwrap();

@@ -57,18 +57,134 @@ struct PdfPagePreview {
     png_bytes: Vec<u8>,
 }
 
+struct PdfStrings {
+    no_renderable: &'static str,
+    no_pages: &'static str,
+    no_bookmarks: &'static str,
+    tab_pages: &'static str,
+    tab_outline: &'static str,
+    nav_title: &'static str,
+    reset_zoom_tip: &'static str,
+    pdf_doc: &'static str,
+    prop_format: &'static str,
+    prop_pages: &'static str,
+    prop_size: &'static str,
+    prop_bookmarks: &'static str,
+    prop_rendered_size: &'static str,
+}
+
+fn pdf_strings(locale: glimpse_plugin_sdk::Locale) -> PdfStrings {
+    use glimpse_plugin_sdk::Locale;
+    match locale {
+        Locale::ZhCn => PdfStrings {
+            no_renderable: "此 PDF 没有可渲染的页面",
+            no_pages: "无页面",
+            no_bookmarks: "无书签",
+            tab_pages: "页面",
+            tab_outline: "目录",
+            nav_title: "PDF 导航",
+            reset_zoom_tip: "重置页面缩放至 100%",
+            pdf_doc: "PDF 文档",
+            prop_format: "格式",
+            prop_pages: "页数",
+            prop_size: "大小",
+            prop_bookmarks: "书签数",
+            prop_rendered_size: "渲染页面尺寸",
+        },
+        Locale::ZhTw => PdfStrings {
+            no_renderable: "此 PDF 沒有可渲染的頁面",
+            no_pages: "無頁面",
+            no_bookmarks: "無書籤",
+            tab_pages: "頁面",
+            tab_outline: "目錄",
+            nav_title: "PDF 導覽",
+            reset_zoom_tip: "重設頁面縮放至 100%",
+            pdf_doc: "PDF 文件",
+            prop_format: "格式",
+            prop_pages: "頁數",
+            prop_size: "大小",
+            prop_bookmarks: "書籤數",
+            prop_rendered_size: "渲染頁面尺寸",
+        },
+        Locale::Ja => PdfStrings {
+            no_renderable: "レンダリング可能なページがありません",
+            no_pages: "ページなし",
+            no_bookmarks: "しおりなし",
+            tab_pages: "ページ",
+            tab_outline: "目次",
+            nav_title: "PDF ナビゲーション",
+            reset_zoom_tip: "ページ倍率を 100% にリセット",
+            pdf_doc: "PDF ドキュメント",
+            prop_format: "形式",
+            prop_pages: "ページ数",
+            prop_size: "サイズ",
+            prop_bookmarks: "しおり数",
+            prop_rendered_size: "描画ページサイズ",
+        },
+        Locale::En => PdfStrings {
+            no_renderable: "PDF contains no renderable pages",
+            no_pages: "No pages",
+            no_bookmarks: "No bookmarks",
+            tab_pages: "Pages",
+            tab_outline: "Outline",
+            nav_title: "PDF Navigation",
+            reset_zoom_tip: "Reset page scale to 100%",
+            pdf_doc: "PDF Document",
+            prop_format: "Format",
+            prop_pages: "Pages",
+            prop_size: "Size",
+            prop_bookmarks: "Bookmarks",
+            prop_rendered_size: "Rendered Page Size",
+        },
+    }
+}
+
+fn format_page_caption(locale: glimpse_plugin_sdk::Locale, num: usize, total: usize) -> String {
+    use glimpse_plugin_sdk::Locale;
+    match locale {
+        Locale::ZhCn => format!("第 {num} / {total} 页"),
+        Locale::ZhTw => format!("第 {num} / {total} 頁"),
+        Locale::Ja => format!("{num} / {total} ページ"),
+        Locale::En => format!("Page {num} / {total}"),
+    }
+}
+
+fn format_page_count(locale: glimpse_plugin_sdk::Locale, total: usize) -> String {
+    use glimpse_plugin_sdk::Locale;
+    match locale {
+        Locale::ZhCn => format!("{total} 页"),
+        Locale::ZhTw => format!("{total} 頁"),
+        Locale::Ja => format!("{total} ページ"),
+        Locale::En => format!("{total} {}", if total == 1 { "page" } else { "pages" }),
+    }
+}
+
 pub fn open_pdf(
     probe: &FileProbe,
     session: &PdfSession,
+    locale: glimpse_plugin_sdk::Locale,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
+    use glimpse_plugin_sdk::Locale;
     if probe.is_dir {
         bail!("pdf plugin does not open directories");
     }
     if cancel.is_cancelled() {
         bail!("PDF decode cancelled");
     }
+    let s = pdf_strings(locale);
     if probe.file_size > MAX_PDF_BYTES {
+        let lim = format_bytes(MAX_PDF_BYTES);
+        let notice = match locale {
+            Locale::ZhCn => format!("PDF 超出 {lim} 即时预览上限 — 按 Enter 使用默认阅读器打开。"),
+            Locale::ZhTw => format!("PDF 超出 {lim} 即時預覽上限 — 按 Enter 使用預設閱讀器開啟。"),
+            Locale::Ja => format!(
+                "PDF が即時プレビューの上限 {lim} を超えています — Enter で既定のアプリで開きます。"
+            ),
+            Locale::En => format!(
+                "PDF exceeds {lim} instant-preview limit — press Enter to open in your default PDF reader."
+            ),
+        };
         let body = UiNode::Stack {
             direction: Direction::Column,
             gap: 0.0,
@@ -103,10 +219,7 @@ pub fn open_pdf(
                         truncate: true,
                     },
                     UiNode::Text {
-                        text: format!(
-                            "PDF exceeds {} instant-preview limit — press Enter to open in your default PDF reader.",
-                            format_bytes(MAX_PDF_BYTES)
-                        ),
+                        text: notice,
                         size: TextSize::Sm,
                         weight: TextWeight::Normal,
                         tone: UiTone::Muted,
@@ -193,12 +306,13 @@ pub fn open_pdf(
     for (idx, page) in pages.into_iter().enumerate() {
         let blob_id = format!("page_{}", page.page_number);
         blobs.insert(blob_id.clone(), page.png_bytes);
+        let caption = format_page_caption(locale, page.page_number, page_count);
 
         page_items.push(ListItem {
             id: format!("pdf-page-{}", page.page_number),
             depth: 0,
             selected: false,
-            searchable_text: format!("Page {}", page.page_number),
+            searchable_text: caption.clone(),
             on_click: None,
             content: UiNode::Stack {
                 direction: Direction::Column,
@@ -228,11 +342,11 @@ pub fn open_pdf(
                             format: ImageFormatKind::Png,
                             width: page.width,
                             height: page.height,
-                            caption: format!("Page {} / {page_count}", page.page_number),
+                            caption: caption.clone(),
                         })),
                     },
                     UiNode::Text {
-                        text: format!("Page {} / {page_count}", page.page_number),
+                        text: caption,
                         size: TextSize::Xs,
                         weight: TextWeight::Medium,
                         tone: UiTone::Muted,
@@ -298,14 +412,22 @@ pub fn open_pdf(
         id: "pdf-pages".to_string(),
         items: page_items,
         fixed_item_height: None,
-        empty_message: Some("PDF contains no renderable pages".to_string()),
+        empty_message: Some(s.no_renderable.to_string()),
+        max_content_width: None,
+        padding_x: None,
+        padding_y: None,
+        item_gap: None,
     };
 
     let thumbs_list = UiNode::VirtualList {
         id: "pdf-thumbs-list".to_string(),
         items: thumb_items,
         fixed_item_height: None,
-        empty_message: Some("No pages".to_string()),
+        empty_message: Some(s.no_pages.to_string()),
+        max_content_width: None,
+        padding_x: Some(8.0),
+        padding_y: Some(8.0),
+        item_gap: Some(6.0),
     };
 
     let sidebar_body = if outlines.is_empty() {
@@ -370,7 +492,11 @@ pub fn open_pdf(
             id: "pdf-outline-list".to_string(),
             items: outline_items,
             fixed_item_height: Some(28.0),
-            empty_message: Some("No bookmarks".to_string()),
+            empty_message: Some(s.no_bookmarks.to_string()),
+            max_content_width: None,
+            padding_x: Some(8.0),
+            padding_y: Some(6.0),
+            item_gap: Some(1.0),
         };
 
         let active_tab = if session.nav_tab == "outline" {
@@ -384,14 +510,14 @@ pub fn open_pdf(
             tabs: vec![
                 TabItem {
                     id: "thumbs".to_string(),
-                    label: "Pages".to_string(),
+                    label: s.tab_pages.to_string(),
                     icon: Some(IconToken::LayoutGrid),
                     on_select: Some(EventTarget::plugin_with("nav_tab", "thumbs")),
                     body: thumbs_list,
                 },
                 TabItem {
                     id: "outline".to_string(),
-                    label: "Outline".to_string(),
+                    label: s.tab_outline.to_string(),
                     icon: Some(IconToken::TableOfContents),
                     on_select: Some(EventTarget::plugin_with("nav_tab", "outline")),
                     body: outline_list,
@@ -400,12 +526,8 @@ pub fn open_pdf(
         }
     };
 
-    let subtitle = format!(
-        "PDF · {} {} · {}",
-        page_count,
-        if page_count == 1 { "page" } else { "pages" },
-        format_bytes(probe.file_size)
-    );
+    let pages_label = format_page_count(locale, page_count);
+    let subtitle = format!("PDF · {pages_label} · {}", format_bytes(probe.file_size));
 
     let mut view = PluginView::new("dev.glimpse.pdf", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::File);
@@ -421,7 +543,7 @@ pub fn open_pdf(
     if render_count > 1 || !outlines.is_empty() {
         view.left_sidebar = Some(SidebarSlot {
             id: "pdf-nav".to_string(),
-            title: Some("PDF Navigation".to_string()),
+            title: Some(s.nav_title.to_string()),
             default_width: 210.0,
             min_width: 150.0,
             max_width: 340.0,
@@ -433,7 +555,7 @@ pub fn open_pdf(
     view.header_items.push(HeaderItem::Stepper {
         id: "pdf-zoom".to_string(),
         label: format!("{}%", session.zoom_pct),
-        tooltip: Some("Reset page scale to 100%".to_string()),
+        tooltip: Some(s.reset_zoom_tip.to_string()),
         dec_icon: IconToken::ZoomOut,
         inc_icon: IconToken::ZoomIn,
         on_dec: EventTarget::plugin("zoom_out"),
@@ -441,42 +563,42 @@ pub fn open_pdf(
         on_inc: EventTarget::plugin("zoom_in"),
     });
 
-    let mut pages_st = StatusItem::left(
-        "pdf-pages",
-        format!(
-            "{page_count} {}",
-            if page_count == 1 { "page" } else { "pages" }
-        ),
-    );
+    let mut pages_st = StatusItem::left("pdf-pages", pages_label);
     pages_st.priority = 10;
     view.status_items.push(pages_st);
     if truncated {
-        let mut trunc_st = StatusItem::left(
-            "pdf-trunc",
-            format!("Rendered first {MAX_RENDERED_PAGES} pages"),
-        );
+        let trunc_text = match locale {
+            Locale::ZhCn => format!("已渲染前 {MAX_RENDERED_PAGES} 页"),
+            Locale::ZhTw => format!("已渲染前 {MAX_RENDERED_PAGES} 頁"),
+            Locale::Ja => format!("最初の {MAX_RENDERED_PAGES} ページを描画済み"),
+            Locale::En => format!("Rendered first {MAX_RENDERED_PAGES} pages"),
+        };
+        let mut trunc_st = StatusItem::left("pdf-trunc", trunc_text);
         trunc_st.tone = UiTone::Warning;
         trunc_st.priority = 20;
         view.status_items.push(trunc_st);
     }
 
     let mut fields = vec![
-        InspectorField::kv("Format", "PDF Document"),
-        InspectorField::kv("Pages", page_count.to_string()),
-        InspectorField::kv("Size", format_bytes(probe.file_size)),
+        InspectorField::kv(s.prop_format, s.pdf_doc),
+        InspectorField::kv(s.prop_pages, page_count.to_string()),
+        InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
     ];
     if !outlines.is_empty() {
-        fields.push(InspectorField::kv("Bookmarks", outlines.len().to_string()));
+        fields.push(InspectorField::kv(
+            s.prop_bookmarks,
+            outlines.len().to_string(),
+        ));
     }
     if let Some((w, h)) = first_dims {
         fields.push(InspectorField::kv(
-            "Rendered Page Size",
+            s.prop_rendered_size,
             format!("{w} × {h} px"),
         ));
     }
     view.inspector_sections.push(InspectorSection {
         id: "pdf-details".to_string(),
-        title: "PDF Document".to_string(),
+        title: s.pdf_doc.to_string(),
         priority: 20,
         fields,
     });
@@ -689,7 +811,13 @@ mod tests {
         fs::write(&path, minimal_valid_pdf()).unwrap();
 
         let probe = FileProbe::from_path(&path).unwrap();
-        let view = open_pdf(&probe, &PdfSession::default(), &CancelToken::new()).unwrap();
+        let view = open_pdf(
+            &probe,
+            &PdfSession::default(),
+            glimpse_plugin_sdk::Locale::En,
+            &CancelToken::new(),
+        )
+        .unwrap();
         match &view.body {
             UiNode::VirtualList { items, .. } => {
                 assert_eq!(items.len(), 1);

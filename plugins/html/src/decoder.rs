@@ -8,9 +8,10 @@ use anyhow::{Result, bail};
 use glimpse_plugin_sdk::{
     Align, CancelToken, DefaultCopy, Direction, EventTarget, FileProbe, HeaderItem,
     HighlightRequest, HighlightResponse, HostBridge, HostEffect, IconToken, InlineSpan,
-    InspectorField, InspectorSection, Justify, ListItem, MediaSource, PluginView, SegmentOption,
-    SidebarSlot, StatusItem, StyledSpan, SurfaceStyle, TableAlignment, TextSize, TextWeight,
-    UiNode, UiTone, WebFrameSource, cap, format_bytes, resolve_local_asset_path, spans_plain_text,
+    InspectorField, InspectorSection, Justify, ListItem, Locale, MediaSource, PluginView,
+    RenderContext, SegmentOption, SidebarSlot, StatusItem, StyledSpan, SurfaceStyle,
+    TableAlignment, TextSize, TextWeight, UiNode, UiTone, WebFrameSource, cap, format_bytes,
+    resolve_local_asset_path, spans_plain_text,
 };
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +19,152 @@ const MAX_HTML_BYTES: usize = 512 * 1024;
 const MAX_LNK_BYTES: usize = 256 * 1024;
 const MAX_URL_BYTES: usize = 64 * 1024;
 const MAX_BLOCKS: usize = 4_000;
+
+struct HtmlStrings {
+    win_shortcut: &'static str,
+    win_shortcut_type: &'static str,
+    win_shortcut_unresolved: &'static str,
+    net_shortcut: &'static str,
+    net_shortcut_type: &'static str,
+    net_shortcut_no_url: &'static str,
+    open_browser: &'static str,
+    url_copied: &'static str,
+    outline: &'static str,
+    no_headings: &'static str,
+    empty_doc: &'static str,
+    mode_fast: &'static str,
+    mode_fast_tip: &'static str,
+    mode_webview: &'static str,
+    mode_webview_tip: &'static str,
+    mode_source: &'static str,
+    mode_source_tip: &'static str,
+    wrap_tip: &'static str,
+    minimap_tip: &'static str,
+    truncated: &'static str,
+    inspector_title: &'static str,
+    prop_title: &'static str,
+    prop_type: &'static str,
+    prop_target: &'static str,
+    prop_size: &'static str,
+    prop_blocks: &'static str,
+}
+
+fn html_strings(locale: Locale) -> HtmlStrings {
+    match locale {
+        Locale::ZhCn => HtmlStrings {
+            win_shortcut: "Windows 快捷方式",
+            win_shortcut_type: "Windows 快捷方式 (.lnk)",
+            win_shortcut_unresolved: "Windows 快捷方式 (.lnk) — 无法在本地解析目标路径。",
+            net_shortcut: "网页快捷方式",
+            net_shortcut_type: "网页快捷方式 (.url)",
+            net_shortcut_no_url: "网页快捷方式 (.url) 中未包含 URL= 条目。",
+            open_browser: "在浏览器中打开",
+            url_copied: "链接已复制",
+            outline: "目录大纲",
+            no_headings: "无标题",
+            empty_doc: "空白 HTML 文档",
+            mode_fast: "极速阅读",
+            mode_fast_tip: "原生 GPUI 极速阅读模式（零 WebView）",
+            mode_webview: "WebView",
+            mode_webview_tip: "完整浏览器引擎渲染",
+            mode_source: "源码",
+            mode_source_tip: "原始 HTML 源码",
+            wrap_tip: "切换自动换行 (Alt+Z)",
+            minimap_tip: "切换迷你地图",
+            truncated: "已截断",
+            inspector_title: "HTML 文档",
+            prop_title: "标题",
+            prop_type: "类型",
+            prop_target: "目标",
+            prop_size: "大小",
+            prop_blocks: "内容块",
+        },
+        Locale::ZhTw => HtmlStrings {
+            win_shortcut: "Windows 捷徑",
+            win_shortcut_type: "Windows 捷徑 (.lnk)",
+            win_shortcut_unresolved: "Windows 捷徑 (.lnk) — 無法在本機解析目標路徑。",
+            net_shortcut: "網際網路捷徑",
+            net_shortcut_type: "網際網路捷徑 (.url)",
+            net_shortcut_no_url: "網際網路捷徑 (.url) 未包含 URL= 項目。",
+            open_browser: "在瀏覽器中開啟",
+            url_copied: "網址已複製",
+            outline: "目錄大綱",
+            no_headings: "無標題",
+            empty_doc: "空白 HTML 文件",
+            mode_fast: "極速閱讀",
+            mode_fast_tip: "原生 GPUI 極速閱讀（零 WebView）",
+            mode_webview: "WebView",
+            mode_webview_tip: "完整瀏覽器引擎渲染",
+            mode_source: "原始碼",
+            mode_source_tip: "原始 HTML 程式碼",
+            wrap_tip: "切換自動換行 (Alt+Z)",
+            minimap_tip: "切換迷你地圖",
+            truncated: "已截斷",
+            inspector_title: "HTML 文件",
+            prop_title: "標題",
+            prop_type: "類型",
+            prop_target: "目標",
+            prop_size: "大小",
+            prop_blocks: "內容區塊",
+        },
+        Locale::Ja => HtmlStrings {
+            win_shortcut: "Windows ショートカット",
+            win_shortcut_type: "Windows ショートカット (.lnk)",
+            win_shortcut_unresolved: "Windows ショートカット (.lnk) — 参照先パスをローカルで解決できませんでした。",
+            net_shortcut: "インターネットショートカット",
+            net_shortcut_type: "インターネットショートカット (.url)",
+            net_shortcut_no_url: "インターネットショートカット (.url) に URL= が含まれていません。",
+            open_browser: "ブラウザで開く",
+            url_copied: "URL をコピーしました",
+            outline: "目次",
+            no_headings: "見出しなし",
+            empty_doc: "空の HTML ドキュメント",
+            mode_fast: "高速表示",
+            mode_fast_tip: "ネイティブ GPUI 高速プレビュー（WebView なし）",
+            mode_webview: "WebView",
+            mode_webview_tip: "フルブラウザエンジンでレンダリング",
+            mode_source: "ソース",
+            mode_source_tip: "HTML ソースコード",
+            wrap_tip: "折り返し切替 (Alt+Z)",
+            minimap_tip: "ミニマップ切替",
+            truncated: "切り詰め済み",
+            inspector_title: "HTML ドキュメント",
+            prop_title: "タイトル",
+            prop_type: "種類",
+            prop_target: "参照先",
+            prop_size: "サイズ",
+            prop_blocks: "ブロック数",
+        },
+        Locale::En => HtmlStrings {
+            win_shortcut: "Windows Shortcut",
+            win_shortcut_type: "Windows Shortcut (.lnk)",
+            win_shortcut_unresolved: "Windows Shell Link (.lnk) — target path could not be resolved locally.",
+            net_shortcut: "Internet Shortcut",
+            net_shortcut_type: "Internet Shortcut (.url)",
+            net_shortcut_no_url: "Internet Shortcut (.url) does not contain a URL= entry.",
+            open_browser: "Open in Browser",
+            url_copied: "URL copied",
+            outline: "Outline",
+            no_headings: "No headings",
+            empty_doc: "Empty HTML document",
+            mode_fast: "Fast",
+            mode_fast_tip: "Instant native GPUI preview (0 WebView)",
+            mode_webview: "WebView",
+            mode_webview_tip: "Full browser engine rendering",
+            mode_source: "Source",
+            mode_source_tip: "Raw HTML source",
+            wrap_tip: "Toggle Word Wrap (Alt+Z)",
+            minimap_tip: "Toggle Minimap",
+            truncated: "Truncated",
+            inspector_title: "HTML Document",
+            prop_title: "Title",
+            prop_type: "Type",
+            prop_target: "Target",
+            prop_size: "Size",
+            prop_blocks: "Blocks",
+        },
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HtmlSession {
@@ -85,6 +232,7 @@ fn resolve_asset(src: &str, base_dir: Option<&Path>) -> Option<String> {
 pub fn open_html(
     probe: &FileProbe,
     session: &HtmlSession,
+    ctx: &RenderContext,
     host: &HostBridge<'_>,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
@@ -94,35 +242,43 @@ pub fn open_html(
     if cancel.is_cancelled() {
         bail!("html decode cancelled");
     }
+    let locale = Locale::from_tag(&ctx.locale).unwrap_or(Locale::En);
     match probe.extension.as_deref() {
-        Some("lnk") => decode_lnk_shortcut(probe),
-        Some("url") => decode_url_shortcut(probe),
-        Some("mhtml" | "mht") => decode_mhtml(probe, session, host, cancel),
-        _ => decode_html_file(probe, session, host, cancel),
+        Some("lnk") => decode_lnk_shortcut(probe, locale),
+        Some("url") => decode_url_shortcut(probe, locale),
+        Some("mhtml" | "mht") => decode_mhtml(probe, session, ctx, host, cancel),
+        _ => decode_html_file(probe, session, ctx, host, cancel),
     }
 }
 
-fn decode_lnk_shortcut(probe: &FileProbe) -> Result<PluginView> {
+fn decode_lnk_shortcut(probe: &FileProbe, locale: Locale) -> Result<PluginView> {
+    let s = html_strings(locale);
     let (bytes, _) = read_file_bounded(&probe.path, MAX_LNK_BYTES)?;
     let target = parse_lnk_target(&bytes, probe.path.parent());
 
     if let Some(target_path) = target {
+        let redirect_msg = match locale {
+            Locale::ZhCn => format!("正在跳转到 {target_path}…"),
+            Locale::ZhTw => format!("正在跳轉至 {target_path}…"),
+            Locale::Ja => format!("{target_path} へリダイレクト中…"),
+            Locale::En => format!("Redirecting to {target_path}…"),
+        };
         let mut view = PluginView::new(
             "dev.glimpse.html",
             probe.file_name.clone(),
-            UiNode::muted_text(format!("Redirecting to {target_path}…")),
+            UiNode::muted_text(redirect_msg),
         );
         view.title_icon = Some(IconToken::ExternalLink);
-        view.subtitle = Some(format!("Shortcut → {target_path}"));
+        view.subtitle = Some(format!("{} → {target_path}", s.win_shortcut));
         view.redirect_path = Some(PathBuf::from(&target_path));
         view.inspector_sections.push(InspectorSection {
             id: "lnk-details".to_string(),
-            title: "Windows Shortcut".to_string(),
+            title: s.win_shortcut.to_string(),
             priority: 20,
             fields: vec![
-                InspectorField::kv("Type", "Windows Shortcut (.lnk)"),
-                InspectorField::copyable("Target", target_path),
-                InspectorField::kv("Size", format_bytes(probe.file_size)),
+                InspectorField::kv(s.prop_type, s.win_shortcut_type),
+                InspectorField::copyable(s.prop_target, target_path),
+                InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
             ],
         });
         return Ok(view);
@@ -162,8 +318,7 @@ fn decode_lnk_shortcut(probe: &FileProbe) -> Result<PluginView> {
                     truncate: true,
                 },
                 UiNode::Text {
-                    text: "Windows Shell Link (.lnk) — target path could not be resolved locally."
-                        .to_string(),
+                    text: s.win_shortcut_unresolved.to_string(),
                     size: TextSize::Sm,
                     weight: TextWeight::Normal,
                     tone: UiTone::Muted,
@@ -178,16 +333,17 @@ fn decode_lnk_shortcut(probe: &FileProbe) -> Result<PluginView> {
     let mut view = PluginView::new("dev.glimpse.html", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::ExternalLink);
     view.subtitle = Some(format!(
-        "Windows Shortcut · {}",
+        "{} · {}",
+        s.win_shortcut,
         format_bytes(probe.file_size)
     ));
     view.inspector_sections.push(InspectorSection {
         id: "lnk-details".to_string(),
-        title: "Windows Shortcut".to_string(),
+        title: s.win_shortcut.to_string(),
         priority: 20,
         fields: vec![
-            InspectorField::kv("Type", "Windows Shortcut (.lnk)"),
-            InspectorField::kv("Size", format_bytes(probe.file_size)),
+            InspectorField::kv(s.prop_type, s.win_shortcut_type),
+            InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
         ],
     });
     Ok(view)
@@ -349,7 +505,8 @@ fn skip_counted_string(data: &[u8], pos: usize, is_unicode: bool) -> Option<usiz
     read_counted_string(data, pos, is_unicode).map(|(_, next)| next)
 }
 
-fn decode_url_shortcut(probe: &FileProbe) -> Result<PluginView> {
+fn decode_url_shortcut(probe: &FileProbe, locale: Locale) -> Result<PluginView> {
+    let s = html_strings(locale);
     let (raw_bytes, _) = read_file_bounded(&probe.path, MAX_URL_BYTES)?;
     let raw = String::from_utf8_lossy(&raw_bytes).into_owned();
     let url = raw
@@ -372,17 +529,17 @@ fn decode_url_shortcut(probe: &FileProbe) -> Result<PluginView> {
             wait_ipc_ready: false,
         }
     } else {
-        UiNode::muted_text("Internet Shortcut (.url) does not contain a URL= entry.")
+        UiNode::muted_text(s.net_shortcut_no_url)
     };
 
     let mut view = PluginView::new("dev.glimpse.html", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::Globe);
-    view.subtitle = Some("Internet Shortcut (.url)".to_string());
+    view.subtitle = Some(s.net_shortcut_type.to_string());
     if !url.is_empty() {
         view.header_items.push(HeaderItem::Button {
             id: "open-browser".to_string(),
             icon: Some(IconToken::ExternalLink),
-            label: Some("Open in Browser".to_string()),
+            label: Some(s.open_browser.to_string()),
             tooltip: Some(url.clone()),
             active: false,
             primary: true,
@@ -391,17 +548,17 @@ fn decode_url_shortcut(probe: &FileProbe) -> Result<PluginView> {
         });
         view.default_copy = Some(DefaultCopy::Text {
             text: url.clone(),
-            toast: Some("URL copied".to_string()),
+            toast: Some(s.url_copied.to_string()),
         });
     }
     view.inspector_sections.push(InspectorSection {
         id: "url-details".to_string(),
-        title: "Internet Shortcut".to_string(),
+        title: s.net_shortcut.to_string(),
         priority: 20,
         fields: vec![
-            InspectorField::kv("Type", "Internet Shortcut (.url)"),
+            InspectorField::kv(s.prop_type, s.net_shortcut_type),
             InspectorField::copyable("URL", url),
-            InspectorField::kv("Size", format_bytes(probe.file_size)),
+            InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
         ],
     });
     Ok(view)
@@ -410,6 +567,7 @@ fn decode_url_shortcut(probe: &FileProbe) -> Result<PluginView> {
 fn decode_mhtml(
     probe: &FileProbe,
     session: &HtmlSession,
+    ctx: &RenderContext,
     host: &HostBridge<'_>,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
@@ -417,7 +575,7 @@ fn decode_mhtml(
     let raw_mhtml = String::from_utf8_lossy(&raw_bytes).into_owned();
     let html = extract_html_from_mhtml(&raw_mhtml);
     build_html_view(
-        probe, &html, "MHTML", true, truncated, session, host, cancel,
+        probe, &html, "MHTML", true, truncated, session, ctx, host, cancel,
     )
 }
 
@@ -465,13 +623,14 @@ fn decode_quoted_printable(input: &str) -> String {
 fn decode_html_file(
     probe: &FileProbe,
     session: &HtmlSession,
+    ctx: &RenderContext,
     host: &HostBridge<'_>,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
     let (raw_bytes, truncated) = read_file_bounded(&probe.path, MAX_HTML_BYTES)?;
     let raw_html = String::from_utf8_lossy(&raw_bytes).into_owned();
     build_html_view(
-        probe, &raw_html, "HTML", false, truncated, session, host, cancel,
+        probe, &raw_html, "HTML", false, truncated, session, ctx, host, cancel,
     )
 }
 
@@ -502,7 +661,7 @@ fn render_html_table_node(
         .len()
         .max(rows.iter().map(Vec::len).max().unwrap_or(0))
         .max(1);
-    let mut table_rows = Vec::with_capacity(rows.len() + 2);
+    let mut table_rows = Vec::with_capacity(rows.len() * 2 + 2);
     if !headers.is_empty() {
         let cells: Vec<UiNode> = (0..col_count)
             .map(|c| {
@@ -514,7 +673,7 @@ fn render_html_table_node(
                 UiNode::Stack {
                     direction: Direction::Row,
                     gap: 0.0,
-                    padding: 6.0,
+                    padding: 8.0,
                     align: Align::Center,
                     justify,
                     surface: SurfaceStyle::None,
@@ -524,11 +683,16 @@ fn render_html_table_node(
                     max_width: None,
                     children: vec![UiNode::RichText {
                         spans: headers.get(c).cloned().unwrap_or_default(),
-                        size: TextSize::Xs,
+                        size: TextSize::Sm,
                         quote_bar: false,
                         indent_level: 0,
                         prefix: None,
                         checked: None,
+                        monospace: false,
+                        margin_top: 0.0,
+                        margin_bottom: 0.0,
+                        line_height: Some(1.45),
+                        bottom_divider: false,
                     }],
                 }
             })
@@ -536,7 +700,7 @@ fn render_html_table_node(
         table_rows.push(UiNode::Stack {
             direction: Direction::Row,
             gap: 8.0,
-            padding: 4.0,
+            padding: 2.0,
             align: Align::Center,
             justify: Justify::Start,
             surface: SurfaceStyle::Secondary,
@@ -549,6 +713,9 @@ fn render_html_table_node(
         table_rows.push(UiNode::Divider);
     }
     for (r_idx, row) in rows.iter().enumerate() {
+        if r_idx > 0 {
+            table_rows.push(UiNode::Divider);
+        }
         let cells: Vec<UiNode> = (0..col_count)
             .map(|c| {
                 let justify = match alignments.get(c).copied().unwrap_or(TableAlignment::None) {
@@ -559,7 +726,7 @@ fn render_html_table_node(
                 UiNode::Stack {
                     direction: Direction::Row,
                     gap: 0.0,
-                    padding: 6.0,
+                    padding: 8.0,
                     align: Align::Center,
                     justify,
                     surface: SurfaceStyle::None,
@@ -569,11 +736,16 @@ fn render_html_table_node(
                     max_width: None,
                     children: vec![UiNode::RichText {
                         spans: row.get(c).cloned().unwrap_or_default(),
-                        size: TextSize::Xs,
+                        size: TextSize::Sm,
                         quote_bar: false,
                         indent_level: 0,
                         prefix: None,
                         checked: None,
+                        monospace: false,
+                        margin_top: 0.0,
+                        margin_bottom: 0.0,
+                        line_height: Some(1.5),
+                        bottom_divider: false,
                     }],
                 }
             })
@@ -581,14 +753,10 @@ fn render_html_table_node(
         table_rows.push(UiNode::Stack {
             direction: Direction::Row,
             gap: 8.0,
-            padding: 4.0,
+            padding: 2.0,
             align: Align::Center,
             justify: Justify::Start,
-            surface: if r_idx % 2 == 1 {
-                SurfaceStyle::Secondary
-            } else {
-                SurfaceStyle::None
-            },
+            surface: SurfaceStyle::None,
             border: false,
             rounded: false,
             fill: false,
@@ -619,9 +787,12 @@ fn build_html_view(
     is_mhtml: bool,
     file_truncated: bool,
     session: &HtmlSession,
+    ctx: &RenderContext,
     host: &HostBridge<'_>,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
+    let locale = Locale::from_tag(&ctx.locale).unwrap_or(Locale::En);
+    let s = html_strings(locale);
     let (page_title, blocks, hit_block_limit) =
         parse_html_to_blocks(html, probe.path.parent(), cancel)?;
     let truncated = file_truncated || hit_block_limit;
@@ -663,6 +834,7 @@ fn build_html_view(
                         file_name: probe.file_name.clone(),
                         left_context: None,
                         max_lines: None,
+                        dark_mode: ctx.dark_mode,
                     },
                 )
                 .ok()
@@ -690,12 +862,12 @@ fn build_html_view(
                 match block {
                     HtmlBlock::Heading { level, spans } => {
                         let plain = spans_plain_text(spans);
-                        let size = match level {
-                            1 => TextSize::H1,
-                            2 => TextSize::H2,
-                            3 => TextSize::H3,
-                            4 => TextSize::Lg,
-                            _ => TextSize::Md,
+                        let (size, margin_top, margin_bottom, bottom_divider) = match level {
+                            1 => (TextSize::H1, if idx == 0 { 0.0 } else { 24.0 }, 10.0, true),
+                            2 => (TextSize::H2, if idx == 0 { 0.0 } else { 20.0 }, 8.0, true),
+                            3 => (TextSize::H3, if idx == 0 { 0.0 } else { 16.0 }, 6.0, false),
+                            4 => (TextSize::Lg, if idx == 0 { 0.0 } else { 14.0 }, 4.0, false),
+                            _ => (TextSize::Md, if idx == 0 { 0.0 } else { 12.0 }, 4.0, false),
                         };
                         toc_items.push(ListItem {
                             id: format!("htoc-{idx}"),
@@ -734,6 +906,11 @@ fn build_html_view(
                                 indent_level: 0,
                                 prefix: None,
                                 checked: None,
+                                monospace: false,
+                                margin_top,
+                                margin_bottom,
+                                line_height: None,
+                                bottom_divider,
                             },
                         });
                     }
@@ -746,11 +923,16 @@ fn build_html_view(
                             on_click: None,
                             content: UiNode::RichText {
                                 spans: spans.clone(),
-                                size: TextSize::Sm,
+                                size: TextSize::Md,
                                 quote_bar: false,
                                 indent_level: 0,
                                 prefix: None,
                                 checked: None,
+                                monospace: false,
+                                margin_top: 0.0,
+                                margin_bottom: 6.0,
+                                line_height: Some(1.66),
+                                bottom_divider: false,
                             },
                         });
                     }
@@ -763,11 +945,16 @@ fn build_html_view(
                             on_click: None,
                             content: UiNode::RichText {
                                 spans: spans.clone(),
-                                size: TextSize::Sm,
+                                size: TextSize::Md,
                                 quote_bar: true,
                                 indent_level: 0,
                                 prefix: None,
                                 checked: None,
+                                monospace: false,
+                                margin_top: 4.0,
+                                margin_bottom: 8.0,
+                                line_height: Some(1.60),
+                                bottom_divider: false,
                             },
                         });
                     }
@@ -790,11 +977,16 @@ fn build_html_view(
                             on_click: None,
                             content: UiNode::RichText {
                                 spans: spans.clone(),
-                                size: TextSize::Sm,
+                                size: TextSize::Md,
                                 quote_bar: false,
                                 indent_level: *depth,
                                 prefix: Some(prefix),
                                 checked: None,
+                                monospace: false,
+                                margin_top: 0.0,
+                                margin_bottom: 2.0,
+                                line_height: Some(1.58),
+                                bottom_divider: false,
                             },
                         });
                     }
@@ -874,6 +1066,7 @@ fn build_html_view(
                                     file_name: String::new(),
                                     left_context: None,
                                     max_lines: Some(400),
+                                    dark_mode: ctx.dark_mode,
                                 },
                             )
                             .ok()
@@ -883,16 +1076,21 @@ fn build_html_view(
                         {
                             UiNode::RichText {
                                 spans: styled_lines_to_inline_spans(&resp.lines),
-                                size: TextSize::Xs,
+                                size: TextSize::Sm,
                                 quote_bar: false,
                                 indent_level: 0,
                                 prefix: None,
                                 checked: None,
+                                monospace: true,
+                                margin_top: 0.0,
+                                margin_bottom: 0.0,
+                                line_height: Some(1.55),
+                                bottom_divider: false,
                             }
                         } else {
                             UiNode::Text {
                                 text: code.clone(),
-                                size: TextSize::Xs,
+                                size: TextSize::Sm,
                                 weight: TextWeight::Normal,
                                 tone: UiTone::Default,
                                 monospace: true,
@@ -909,16 +1107,20 @@ fn build_html_view(
                             on_click: None,
                             content: UiNode::Stack {
                                 direction: Direction::Column,
-                                gap: 6.0,
-                                padding: 12.0,
+                                gap: 0.0,
+                                padding: 14.0,
                                 align: Align::Stretch,
                                 justify: Justify::Start,
-                                surface: SurfaceStyle::Secondary,
+                                surface: SurfaceStyle::Code,
                                 border: true,
                                 rounded: true,
                                 fill: false,
                                 max_width: None,
-                                children: vec![code_node],
+                                children: vec![UiNode::Scroll {
+                                    id: format!("html-code-scroll-{idx}"),
+                                    horizontal: true,
+                                    child: Box::new(code_node),
+                                }],
                             },
                         });
                     }
@@ -927,7 +1129,7 @@ fn build_html_view(
 
             let sidebar = (!toc_items.is_empty()).then(|| SidebarSlot {
                 id: "html-toc".to_string(),
-                title: Some("Outline".to_string()),
+                title: Some(s.outline.to_string()),
                 default_width: 220.0,
                 min_width: 150.0,
                 max_width: 360.0,
@@ -936,7 +1138,11 @@ fn build_html_view(
                     id: "html-toc-list".to_string(),
                     items: toc_items,
                     fixed_item_height: Some(28.0),
-                    empty_message: Some("No headings".to_string()),
+                    empty_message: Some(s.no_headings.to_string()),
+                    max_content_width: None,
+                    padding_x: Some(8.0),
+                    padding_y: Some(6.0),
+                    item_gap: Some(1.0),
                 }),
             });
 
@@ -945,20 +1151,28 @@ fn build_html_view(
                     id: "html-body".to_string(),
                     items: list_items,
                     fixed_item_height: None,
-                    empty_message: Some("Empty HTML document".to_string()),
+                    empty_message: Some(s.empty_doc.to_string()),
+                    max_content_width: Some(780.0),
+                    padding_x: Some(36.0),
+                    padding_y: Some(24.0),
+                    item_gap: Some(6.0),
                 },
                 sidebar,
             )
         }
     };
 
+    let sz = format_bytes(probe.file_size);
+    let subtitle = match locale {
+        Locale::ZhCn => format!("{format_label} · {sz} · {} 个内容块", blocks.len()),
+        Locale::ZhTw => format!("{format_label} · {sz} · {} 個區塊", blocks.len()),
+        Locale::Ja => format!("{format_label} · {sz} · {} ブロック", blocks.len()),
+        Locale::En => format!("{format_label} · {sz} · {} blocks", blocks.len()),
+    };
+
     let mut view = PluginView::new("dev.glimpse.html", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::Globe);
-    view.subtitle = Some(format!(
-        "{format_label} · {} · {} blocks",
-        format_bytes(probe.file_size),
-        blocks.len()
-    ));
+    view.subtitle = Some(subtitle);
     view.session_state = serde_json::to_string(&HtmlSession {
         mode: mode.to_string(),
     })
@@ -976,22 +1190,22 @@ fn build_html_view(
             SegmentOption {
                 value: "fast".to_string(),
                 icon: Some(IconToken::Eye),
-                label: "Fast".to_string(),
-                tooltip: Some("Instant native GPUI preview (0 WebView)".to_string()),
+                label: s.mode_fast.to_string(),
+                tooltip: Some(s.mode_fast_tip.to_string()),
                 action: EventTarget::plugin_with("mode", "fast"),
             },
             SegmentOption {
                 value: "webview".to_string(),
                 icon: Some(IconToken::Globe),
-                label: "WebView".to_string(),
-                tooltip: Some("Full browser engine rendering".to_string()),
+                label: s.mode_webview.to_string(),
+                tooltip: Some(s.mode_webview_tip.to_string()),
                 action: EventTarget::plugin_with("mode", "webview"),
             },
             SegmentOption {
                 value: "source".to_string(),
                 icon: Some(IconToken::Code),
-                label: "Source".to_string(),
-                tooltip: Some("Raw HTML source".to_string()),
+                label: s.mode_source.to_string(),
+                tooltip: Some(s.mode_source_tip.to_string()),
                 action: EventTarget::plugin_with("mode", "source"),
             },
         ],
@@ -1001,7 +1215,7 @@ fn build_html_view(
             id: "wrap".to_string(),
             icon: Some(IconToken::TextWrap),
             label: None,
-            tooltip: Some("Toggle Word Wrap (Alt+Z)".to_string()),
+            tooltip: Some(s.wrap_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
@@ -1011,7 +1225,7 @@ fn build_html_view(
             id: "minimap".to_string(),
             icon: Some(IconToken::Map),
             label: None,
-            tooltip: Some("Toggle Minimap".to_string()),
+            tooltip: Some(s.minimap_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
@@ -1023,23 +1237,23 @@ fn build_html_view(
     st_fmt.priority = 10;
     view.status_items.push(st_fmt);
     if truncated {
-        let mut st_trunc = StatusItem::left("html-trunc", "Truncated");
+        let mut st_trunc = StatusItem::left("html-trunc", s.truncated);
         st_trunc.tone = UiTone::Warning;
         st_trunc.priority = 20;
         view.status_items.push(st_trunc);
     }
 
     let mut fields = vec![
-        InspectorField::kv("Type", format_label),
-        InspectorField::kv("Size", format_bytes(probe.file_size)),
-        InspectorField::kv("Blocks", blocks.len().to_string()),
+        InspectorField::kv(s.prop_type, format_label),
+        InspectorField::kv(s.prop_size, sz),
+        InspectorField::kv(s.prop_blocks, blocks.len().to_string()),
     ];
     if let Some(t) = page_title {
-        fields.insert(0, InspectorField::kv("Title", t));
+        fields.insert(0, InspectorField::kv(s.prop_title, t));
     }
     view.inspector_sections.push(InspectorSection {
         id: "html-details".to_string(),
-        title: "HTML Document".to_string(),
+        title: s.inspector_title.to_string(),
         priority: 20,
         fields,
     });
@@ -1764,6 +1978,7 @@ mod tests {
         let view = open_html(
             &probe,
             &HtmlSession::default(),
+            &RenderContext::default(),
             &HostBridge::noop(),
             &CancelToken::new(),
         )
@@ -1797,6 +2012,7 @@ mod tests {
             &HtmlSession {
                 mode: "source".to_string(),
             },
+            &RenderContext::default(),
             &HostBridge::noop(),
             &CancelToken::new(),
         )

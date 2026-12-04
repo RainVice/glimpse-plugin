@@ -7,7 +7,7 @@ use glimpse_plugin_sdk::{
 
 fn handle(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
     match req {
-        PluginRequest::Open { path, .. } => {
+        PluginRequest::Open { path, context, .. } => {
             let probe = match FileProbe::from_path(&path) {
                 Ok(p) => p,
                 Err(err) => {
@@ -19,6 +19,7 @@ fn handle(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
             match open_markdown(
                 &probe,
                 &MarkdownSession::default(),
+                &context,
                 host,
                 &CancelToken::new(),
             ) {
@@ -35,6 +36,7 @@ fn handle(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
             session_state,
             event_id,
             payload,
+            context,
         } => {
             let probe = match FileProbe::from_path(&path) {
                 Ok(p) => p,
@@ -73,7 +75,7 @@ fn handle(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
                 }
             }
 
-            match open_markdown(&probe, &session, host, &CancelToken::new()) {
+            match open_markdown(&probe, &session, &context, host, &CancelToken::new()) {
                 Ok(view) => PluginResponse::View {
                     view: Box::new(view),
                 },

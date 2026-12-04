@@ -19,11 +19,125 @@ pub struct FontSession {
     pub sample_text: String,
 }
 
+struct FontStrings {
+    weight_prefix: &'static str,
+    monospace: &'static str,
+    proportional: &'static str,
+    italic: &'static str,
+    sample_placeholder: &'static str,
+    cjk_yes: &'static str,
+    cjk_latin: &'static str,
+    inspector_title: &'static str,
+    prop_format: &'static str,
+    prop_family: &'static str,
+    prop_style: &'static str,
+    prop_weight: &'static str,
+    prop_glyphs: &'static str,
+    prop_spacing: &'static str,
+    prop_cjk: &'static str,
+    prop_size: &'static str,
+    prop_version: &'static str,
+    prop_designer: &'static str,
+    prop_copyright: &'static str,
+}
+
+fn font_strings(locale: glimpse_plugin_sdk::Locale) -> FontStrings {
+    use glimpse_plugin_sdk::Locale;
+    match locale {
+        Locale::ZhCn => FontStrings {
+            weight_prefix: "字重",
+            monospace: "等宽",
+            proportional: "比例字宽",
+            italic: "斜体",
+            sample_placeholder: "输入自定义预览文本并按 Enter…",
+            cjk_yes: "支持",
+            cjk_latin: "拉丁 / 基础字符",
+            inspector_title: "字体",
+            prop_format: "格式",
+            prop_family: "字体家族",
+            prop_style: "样式",
+            prop_weight: "字重",
+            prop_glyphs: "字形数",
+            prop_spacing: "字宽类型",
+            prop_cjk: "中日韩支持",
+            prop_size: "大小",
+            prop_version: "版本",
+            prop_designer: "设计师",
+            prop_copyright: "版权",
+        },
+        Locale::ZhTw => FontStrings {
+            weight_prefix: "字重",
+            monospace: "等寬",
+            proportional: "比例字寬",
+            italic: "斜體",
+            sample_placeholder: "輸入自訂預覽文字並按 Enter…",
+            cjk_yes: "支援",
+            cjk_latin: "拉丁 / 基本字元",
+            inspector_title: "字型",
+            prop_format: "格式",
+            prop_family: "字型家族",
+            prop_style: "樣式",
+            prop_weight: "字重",
+            prop_glyphs: "字形數",
+            prop_spacing: "字寬類型",
+            prop_cjk: "CJK 支援",
+            prop_size: "大小",
+            prop_version: "版本",
+            prop_designer: "設計師",
+            prop_copyright: "版權",
+        },
+        Locale::Ja => FontStrings {
+            weight_prefix: "ウェイト",
+            monospace: "等幅",
+            proportional: "プロポーショナル",
+            italic: "イタリック",
+            sample_placeholder: "カスタムプレビュー文字列を入力して Enter…",
+            cjk_yes: "対応",
+            cjk_latin: "ラテン / 基本文字",
+            inspector_title: "フォント",
+            prop_format: "形式",
+            prop_family: "ファミリー",
+            prop_style: "スタイル",
+            prop_weight: "ウェイト",
+            prop_glyphs: "グリフ数",
+            prop_spacing: "文字幅",
+            prop_cjk: "CJK 対応",
+            prop_size: "サイズ",
+            prop_version: "バージョン",
+            prop_designer: "デザイナー",
+            prop_copyright: "著作権",
+        },
+        Locale::En => FontStrings {
+            weight_prefix: "Weight",
+            monospace: "Monospace",
+            proportional: "Proportional",
+            italic: "Italic",
+            sample_placeholder: "Type custom preview text and press Enter…",
+            cjk_yes: "Yes",
+            cjk_latin: "Latin / Basic",
+            inspector_title: "Font Face",
+            prop_format: "Format",
+            prop_family: "Family",
+            prop_style: "Style",
+            prop_weight: "Weight",
+            prop_glyphs: "Glyphs",
+            prop_spacing: "Spacing",
+            prop_cjk: "CJK Support",
+            prop_size: "Size",
+            prop_version: "Version",
+            prop_designer: "Designer",
+            prop_copyright: "Copyright",
+        },
+    }
+}
+
 pub fn open_font(
     probe: &FileProbe,
     session: &FontSession,
+    locale: glimpse_plugin_sdk::Locale,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
+    use glimpse_plugin_sdk::Locale;
     if probe.is_dir {
         bail!("font plugin does not open directories");
     }
@@ -33,6 +147,7 @@ pub fn open_font(
     if probe.file_size > MAX_FONT_BYTES {
         bail!("font file exceeds {} limit", format_bytes(MAX_FONT_BYTES));
     }
+    let s = font_strings(locale);
 
     let data = fs::read(&probe.path)
         .with_context(|| format!("failed to read font: {}", probe.path.display()))?;
@@ -74,31 +189,38 @@ pub fn open_font(
         session.sample_text.clone()
     };
 
+    let glyphs_label = match locale {
+        Locale::ZhCn => format!("{glyph_count} 个字形"),
+        Locale::ZhTw => format!("{glyph_count} 個字形"),
+        Locale::Ja => format!("{glyph_count} グリフ"),
+        Locale::En => format!("{glyph_count} glyphs"),
+    };
+
     let mut badges = vec![
         UiNode::Badge {
             text: subfamily.clone(),
             tone: UiTone::Accent,
         },
         UiNode::Badge {
-            text: format!("Weight {weight}"),
+            text: format!("{} {weight}", s.weight_prefix),
             tone: UiTone::Default,
         },
         UiNode::Badge {
-            text: format!("{glyph_count} glyphs"),
+            text: glyphs_label.clone(),
             tone: UiTone::Muted,
         },
         UiNode::Badge {
             text: if is_monospace {
-                "Monospace".to_string()
+                s.monospace.to_string()
             } else {
-                "Proportional".to_string()
+                s.proportional.to_string()
             },
             tone: UiTone::Muted,
         },
     ];
     if is_italic {
         badges.push(UiNode::Badge {
-            text: "Italic".to_string(),
+            text: s.italic.to_string(),
             tone: UiTone::Muted,
         });
     }
@@ -147,7 +269,7 @@ pub fn open_font(
             UiNode::Input {
                 id: "font-sample-input".to_string(),
                 value: session.sample_text.clone(),
-                placeholder: "Type custom preview text and press Enter…".to_string(),
+                placeholder: s.sample_placeholder.to_string(),
                 on_change: None,
                 on_submit: Some(EventTarget::plugin("sample")),
             },
@@ -254,6 +376,7 @@ pub fn open_font(
 
     let body = UiNode::Scroll {
         id: "font-scroll".to_string(),
+        horizontal: false,
         child: Box::new(UiNode::Stack {
             direction: Direction::Column,
             gap: 14.0,
@@ -272,7 +395,7 @@ pub fn open_font(
     let mut view = PluginView::new("dev.glimpse.font", full_name, body);
     view.title_icon = Some(IconToken::Type);
     view.subtitle = Some(format!(
-        "{subfamily} · {glyph_count} glyphs · {}",
+        "{subfamily} · {glyphs_label} · {}",
         format_bytes(probe.file_size)
     ));
     view.session_state = serde_json::to_string(session).ok();
@@ -287,40 +410,40 @@ pub fn open_font(
 
     let mut fmt_st = StatusItem::left("font-fmt", format_label);
     fmt_st.priority = 10;
-    let mut glyph_st = StatusItem::left("font-glyphs", format!("{glyph_count} glyphs"));
+    let mut glyph_st = StatusItem::left("font-glyphs", glyphs_label);
     glyph_st.priority = 20;
     view.status_items.push(fmt_st);
     view.status_items.push(glyph_st);
 
     let mut fields = vec![
-        InspectorField::kv("Format", format_label),
-        InspectorField::kv("Family", family),
-        InspectorField::kv("Style", subfamily),
-        InspectorField::kv("Weight", weight.to_string()),
-        InspectorField::kv("Glyphs", glyph_count.to_string()),
+        InspectorField::kv(s.prop_format, format_label),
+        InspectorField::kv(s.prop_family, family),
+        InspectorField::kv(s.prop_style, subfamily),
+        InspectorField::kv(s.prop_weight, weight.to_string()),
+        InspectorField::kv(s.prop_glyphs, glyph_count.to_string()),
         InspectorField::kv(
-            "Spacing",
+            s.prop_spacing,
             if is_monospace {
-                "Monospace"
+                s.monospace
             } else {
-                "Proportional"
+                s.proportional
             },
         ),
-        InspectorField::kv("CJK Support", if has_cjk { "Yes" } else { "Latin / Basic" }),
-        InspectorField::kv("Size", format_bytes(probe.file_size)),
+        InspectorField::kv(s.prop_cjk, if has_cjk { s.cjk_yes } else { s.cjk_latin }),
+        InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
     ];
     if let Some(v) = version {
-        fields.push(InspectorField::kv("Version", v));
+        fields.push(InspectorField::kv(s.prop_version, v));
     }
     if let Some(d) = designer {
-        fields.push(InspectorField::kv("Designer", d));
+        fields.push(InspectorField::kv(s.prop_designer, d));
     }
     if let Some(c) = copyright {
-        fields.push(InspectorField::kv("Copyright", c));
+        fields.push(InspectorField::kv(s.prop_copyright, c));
     }
     view.inspector_sections.push(InspectorSection {
         id: "font-details".to_string(),
-        title: "Font Face".to_string(),
+        title: s.inspector_title.to_string(),
         priority: 20,
         fields,
     });

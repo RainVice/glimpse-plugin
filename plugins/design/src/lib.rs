@@ -5,6 +5,7 @@ use glimpse_plugin_sdk::{
 };
 
 fn handle(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse {
+    let locale = req.locale();
     match req {
         PluginRequest::Open { path, .. } => {
             let probe = match FileProbe::from_path(&path) {
@@ -15,7 +16,7 @@ fn handle(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse {
                     };
                 }
             };
-            match decoder::open_design(&probe, &CancelToken::new()) {
+            match decoder::open_design(&probe, locale, &CancelToken::new()) {
                 Ok(view) => PluginResponse::View {
                     view: Box::new(view),
                 },

@@ -5,6 +5,7 @@ use glimpse_plugin_sdk::{
 };
 
 fn handle_request(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse {
+    let locale = req.locale();
     match req {
         PluginRequest::Open { path, .. } => {
             let probe = match FileProbe::from_path(&path) {
@@ -23,6 +24,7 @@ fn handle_request(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse 
             match decoder::open_folder(
                 &probe,
                 &decoder::FolderSession::default(),
+                locale,
                 &CancelToken::new(),
             ) {
                 Ok(view) => PluginResponse::View {
@@ -38,6 +40,7 @@ fn handle_request(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse 
             session_state,
             event_id,
             payload,
+            ..
         } => {
             let probe = match FileProbe::from_path(&path) {
                 Ok(p) => p,
@@ -90,7 +93,7 @@ fn handle_request(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse 
                 }
             }
 
-            match decoder::open_folder(&probe, &session, &CancelToken::new()) {
+            match decoder::open_folder(&probe, &session, locale, &CancelToken::new()) {
                 Ok(view) => PluginResponse::View {
                     view: Box::new(view),
                 },

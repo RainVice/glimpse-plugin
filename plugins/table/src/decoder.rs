@@ -55,7 +55,74 @@ fn detect(probe: &FileProbe) -> Option<TableKind> {
     }
 }
 
-fn build_sheet_grid(sheet: &TableSheet, sort_col: Option<usize>, sort_asc: bool) -> UiNode {
+struct TableStrings {
+    col_prefix: &'static str,
+    empty_sheet: &'static str,
+    empty_workbook: &'static str,
+    inspector_title: &'static str,
+    prop_format: &'static str,
+    prop_sheets: &'static str,
+    prop_rows: &'static str,
+    prop_cols: &'static str,
+    prop_size: &'static str,
+}
+
+fn table_strings(locale: glimpse_plugin_sdk::Locale) -> TableStrings {
+    use glimpse_plugin_sdk::Locale;
+    match locale {
+        Locale::ZhCn => TableStrings {
+            col_prefix: "列",
+            empty_sheet: "此工作表无数据行",
+            empty_workbook: "空工作簿",
+            inspector_title: "电子表格",
+            prop_format: "格式",
+            prop_sheets: "工作表数",
+            prop_rows: "行数（当前表）",
+            prop_cols: "列数（当前表）",
+            prop_size: "大小",
+        },
+        Locale::ZhTw => TableStrings {
+            col_prefix: "欄",
+            empty_sheet: "此工作表無資料列",
+            empty_workbook: "空活頁簿",
+            inspector_title: "試算表",
+            prop_format: "格式",
+            prop_sheets: "工作表數",
+            prop_rows: "列數（目前工作表）",
+            prop_cols: "欄數（目前工作表）",
+            prop_size: "大小",
+        },
+        Locale::Ja => TableStrings {
+            col_prefix: "列",
+            empty_sheet: "このシートには行がありません",
+            empty_workbook: "空のワークブック",
+            inspector_title: "スプレッドシート",
+            prop_format: "形式",
+            prop_sheets: "シート数",
+            prop_rows: "行数（選択中）",
+            prop_cols: "列数（選択中）",
+            prop_size: "サイズ",
+        },
+        Locale::En => TableStrings {
+            col_prefix: "Col",
+            empty_sheet: "This sheet has no rows",
+            empty_workbook: "Empty workbook",
+            inspector_title: "Spreadsheet",
+            prop_format: "Format",
+            prop_sheets: "Sheets",
+            prop_rows: "Rows (active)",
+            prop_cols: "Columns (active)",
+            prop_size: "Size",
+        },
+    }
+}
+
+fn build_sheet_grid(
+    sheet: &TableSheet,
+    sort_col: Option<usize>,
+    sort_asc: bool,
+    s: &TableStrings,
+) -> UiNode {
     let col_count = sheet
         .headers
         .len()
@@ -68,7 +135,7 @@ fn build_sheet_grid(sheet: &TableSheet, sort_col: Option<usize>, sort_asc: bool)
             .get(c)
             .cloned()
             .filter(|h| !h.trim().is_empty())
-            .unwrap_or_else(|| format!("Col {}", c + 1));
+            .unwrap_or_else(|| format!("{} {}", s.col_prefix, c + 1));
         columns.push(GridColumn {
             id: format!("col-{c}"),
             label,
@@ -118,7 +185,7 @@ fn build_sheet_grid(sheet: &TableSheet, sort_col: Option<usize>, sort_asc: bool)
         sort_asc,
         striped: true,
         compact: true,
-        empty_message: Some("This sheet has no rows".to_string()),
+        empty_message: Some(s.empty_sheet.to_string()),
         on_sort: Some(EventTarget::plugin("sort")),
     }
 }
@@ -137,12 +204,15 @@ fn compare_cell_values(a: &str, b: &str) -> Ordering {
 pub fn open_table(
     probe: &FileProbe,
     session: &TableSession,
+    locale: glimpse_plugin_sdk::Locale,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
+    use glimpse_plugin_sdk::Locale;
     if probe.is_dir {
         bail!("table plugin does not open directories");
     }
     let kind = detect(probe).ok_or_else(|| anyhow::anyhow!("unsupported table"))?;
+    let s = table_strings(locale);
 
     let (format_label, sheets, truncated) = match kind {
         TableKind::Csv => read_delimited(probe, b',', "CSV", cancel)?,
@@ -151,25 +221,25 @@ pub fn open_table(
     };
 
     let active_idx = session.active_sheet.min(sheets.len().saturating_sub(1));
-    let active_rows = sheets.get(active_idx).map_or(0, |s| s.total_rows);
-    let active_cols = sheets.get(active_idx).map_or(0, |s| s.headers.len());
+    let active_rows = sheets.get(active_idx).map_or(0, |sh| sh.total_rows);
+    let active_cols = sheets.get(active_idx).map_or(0, |sh| sh.headers.len());
 
     let body = if sheets.len() <= 1 {
         sheets
             .first()
-            .map(|s| build_sheet_grid(s, session.sort_col, session.sort_asc))
-            .unwrap_or_else(|| UiNode::muted_text("Empty workbook"))
+            .map(|sh| build_sheet_grid(sh, session.sort_col, session.sort_asc, &s))
+            .unwrap_or_else(|| UiNode::muted_text(s.empty_workbook))
     } else {
         let tabs: Vec<TabItem> = sheets
             .iter()
             .enumerate()
-            .map(|(idx, s)| TabItem {
+            .map(|(idx, sh)| TabItem {
                 id: idx.to_string(),
-                label: s.name.clone(),
+                label: sh.name.clone(),
                 icon: Some(IconToken::Table),
                 on_select: Some(EventTarget::plugin_with("sheet", idx.to_string())),
                 body: if idx == active_idx {
-                    build_sheet_grid(s, session.sort_col, session.sort_asc)
+                    build_sheet_grid(sh, session.sort_col, session.sort_asc, &s)
                 } else {
                     UiNode::Divider
                 },
@@ -182,11 +252,23 @@ pub fn open_table(
         }
     };
 
+    let dim_text = match locale {
+        Locale::ZhCn => format!("{active_rows} 行 × {active_cols} 列"),
+        Locale::ZhTw => format!("{active_rows} 列 × {active_cols} 欄"),
+        Locale::Ja => format!("{active_rows} 行 × {active_cols} 列"),
+        Locale::En => format!("{active_rows} rows × {active_cols} cols"),
+    };
+    let sheets_text = match locale {
+        Locale::ZhCn => format!("{} 个工作表", sheets.len()),
+        Locale::ZhTw => format!("{} 個工作表", sheets.len()),
+        Locale::Ja => format!("{} シート", sheets.len()),
+        Locale::En => format!("{} sheet(s)", sheets.len()),
+    };
+
     let mut view = PluginView::new("dev.glimpse.table", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::Table);
     view.subtitle = Some(format!(
-        "{format_label} · {} sheet(s) · {active_rows} rows × {active_cols} cols · {}",
-        sheets.len(),
+        "{format_label} · {sheets_text} · {dim_text} · {}",
         format_bytes(probe.file_size)
     ));
     view.session_state = serde_json::to_string(&TableSession {
@@ -198,16 +280,18 @@ pub fn open_table(
 
     let mut fmt_st = StatusItem::left("tbl-fmt", format_label.clone());
     fmt_st.priority = 10;
-    let mut dim_st = StatusItem::left(
-        "tbl-dim",
-        format!("{active_rows} rows × {active_cols} cols"),
-    );
+    let mut dim_st = StatusItem::left("tbl-dim", dim_text);
     dim_st.priority = 20;
     view.status_items.push(fmt_st);
     view.status_items.push(dim_st);
     if truncated {
-        let mut trunc =
-            StatusItem::left("tbl-trunc", format!("Showing first {MAX_TABLE_ROWS} rows"));
+        let trunc_text = match locale {
+            Locale::ZhCn => format!("仅显示前 {MAX_TABLE_ROWS} 行"),
+            Locale::ZhTw => format!("僅顯示前 {MAX_TABLE_ROWS} 列"),
+            Locale::Ja => format!("最初の {MAX_TABLE_ROWS} 行を表示中"),
+            Locale::En => format!("Showing first {MAX_TABLE_ROWS} rows"),
+        };
+        let mut trunc = StatusItem::left("tbl-trunc", trunc_text);
         trunc.tone = UiTone::Warning;
         trunc.priority = 30;
         view.status_items.push(trunc);
@@ -215,14 +299,14 @@ pub fn open_table(
 
     view.inspector_sections.push(InspectorSection {
         id: "table-details".to_string(),
-        title: "Spreadsheet".to_string(),
+        title: s.inspector_title.to_string(),
         priority: 20,
         fields: vec![
-            InspectorField::kv("Format", format_label),
-            InspectorField::kv("Sheets", sheets.len().to_string()),
-            InspectorField::kv("Rows (active)", active_rows.to_string()),
-            InspectorField::kv("Columns (active)", active_cols.to_string()),
-            InspectorField::kv("Size", format_bytes(probe.file_size)),
+            InspectorField::kv(s.prop_format, format_label),
+            InspectorField::kv(s.prop_sheets, sheets.len().to_string()),
+            InspectorField::kv(s.prop_rows, active_rows.to_string()),
+            InspectorField::kv(s.prop_cols, active_cols.to_string()),
+            InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
         ],
     });
 
@@ -407,6 +491,7 @@ mod tests {
                 sort_col: Some(1),
                 sort_asc: true,
             },
+            glimpse_plugin_sdk::Locale::En,
             &CancelToken::new(),
         )
         .unwrap();
