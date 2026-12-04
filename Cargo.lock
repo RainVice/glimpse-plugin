@@ -694,8 +694,8 @@ dependencies = [
 
 [[package]]
 name = "glimpse-core"
-version = "1.0.0-alpha.1"
-source = "git+https://github.com/RainVice/glimpse?rev=68bace3b3059c78b8736308d44ae6344c317f645#68bace3b3059c78b8736308d44ae6344c317f645"
+version = "1.0.0-alpha.2"
+source = "git+https://github.com/RainVice/glimpse?rev=9b686c4c1ca05f7fc645fb6a33a3c151ee5f5dd1#9b686c4c1ca05f7fc645fb6a33a3c151ee5f5dd1"
 dependencies = [
  "anyhow",
  "infer",
@@ -707,8 +707,8 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin"
-version = "1.0.0-alpha.1"
-source = "git+https://github.com/RainVice/glimpse?rev=68bace3b3059c78b8736308d44ae6344c317f645#68bace3b3059c78b8736308d44ae6344c317f645"
+version = "1.0.0-alpha.2"
+source = "git+https://github.com/RainVice/glimpse?rev=9b686c4c1ca05f7fc645fb6a33a3c151ee5f5dd1#9b686c4c1ca05f7fc645fb6a33a3c151ee5f5dd1"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -722,7 +722,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-archive"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
  "bzip2-rs",
@@ -740,7 +740,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-audio"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -749,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-design"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -760,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-folder"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-font"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-formatter"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "glimpse-core",
  "glimpse-plugin-sdk",
@@ -796,7 +796,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-highlight"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-html"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -818,7 +818,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-image"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -831,7 +831,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-markdown"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -844,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-pdf"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -857,8 +857,8 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-sdk"
-version = "1.0.0-alpha.1"
-source = "git+https://github.com/RainVice/glimpse?rev=68bace3b3059c78b8736308d44ae6344c317f645#68bace3b3059c78b8736308d44ae6344c317f645"
+version = "1.0.0-alpha.2"
+source = "git+https://github.com/RainVice/glimpse?rev=9b686c4c1ca05f7fc645fb6a33a3c151ee5f5dd1#9b686c4c1ca05f7fc645fb6a33a3c151ee5f5dd1"
 dependencies = [
  "glimpse-core",
  "serde",
@@ -867,7 +867,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-table"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
  "calamine",
@@ -882,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-tests"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "glimpse-core",
  "glimpse-plugin",
@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-text"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
  "chardetng",

@@ -1,6 +1,6 @@
 id = "dev.glimpse.design"
 name = "Design Thumbnail Viewer"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 description = "Instant embedded thumbnail preview for Figma (.fig), Sketch (.sketch), XMind (.xmind), and Krita (.kra)"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

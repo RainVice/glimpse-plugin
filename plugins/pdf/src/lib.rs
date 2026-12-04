@@ -52,15 +52,6 @@ fn handle(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse {
                         session.nav_tab = tab;
                     }
                 }
-                "zoom_in" => {
-                    session.zoom_pct = (session.zoom_pct + 20).min(240);
-                }
-                "zoom_out" => {
-                    session.zoom_pct = session.zoom_pct.saturating_sub(20).max(50);
-                }
-                "zoom_reset" => {
-                    session.zoom_pct = 100;
-                }
                 other => {
                     return PluginResponse::Error {
                         message: format!("unknown pdf event `{other}`"),

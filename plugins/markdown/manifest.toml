@@ -1,6 +1,6 @@
 id = "dev.glimpse.markdown"
 name = "Markdown Viewer"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 description = "Rich Markdown preview with pure-Rust Mermaid SVG diagrams, shared 200+ language syntax highlighting, inline images, TOC outline, and source mode"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

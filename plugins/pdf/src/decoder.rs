@@ -8,8 +8,8 @@ use anyhow::{Context, Result, bail};
 use glimpse_plugin_sdk::{
     Align, CancelToken, DefaultCopy, Direction, EventTarget, FileProbe, HeaderItem, HostEffect,
     IconToken, ImageFormatKind, InspectorField, InspectorSection, Justify, ListItem, MediaSource,
-    PluginView, SidebarSlot, StatusItem, SurfaceStyle, TabItem, TextSize, TextWeight, UiNode,
-    UiTone, format_bytes,
+    PageFitMode, PageFlowItem, PluginView, SidebarSlot, StatusItem, SurfaceStyle, TabItem,
+    TextSize, TextWeight, UiNode, UiTone, format_bytes,
 };
 use hayro::{
     PixmapSettings, RenderCache, RenderSettings,
@@ -26,20 +26,18 @@ use serde::{Deserialize, Serialize};
 
 const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_RENDERED_PAGES: usize = 32;
-const TARGET_MAX_EDGE_PX: f32 = 1240.0;
+const TARGET_MAX_EDGE_PX: f32 = 1680.0;
 const MAX_OUTLINE_ITEMS: usize = 300;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PdfSession {
     pub nav_tab: String,
-    pub zoom_pct: u32,
 }
 
 impl Default for PdfSession {
     fn default() -> Self {
         Self {
             nav_tab: "thumbs".to_string(),
-            zoom_pct: 100,
         }
     }
 }
@@ -64,6 +62,8 @@ struct PdfStrings {
     tab_pages: &'static str,
     tab_outline: &'static str,
     nav_title: &'static str,
+    fit_width_tip: &'static str,
+    fit_page_tip: &'static str,
     reset_zoom_tip: &'static str,
     pdf_doc: &'static str,
     prop_format: &'static str,
@@ -83,7 +83,9 @@ fn pdf_strings(locale: glimpse_plugin_sdk::Locale) -> PdfStrings {
             tab_pages: "页面",
             tab_outline: "目录",
             nav_title: "PDF 导航",
-            reset_zoom_tip: "重置页面缩放至 100%",
+            fit_width_tip: "适合宽度",
+            fit_page_tip: "适合页面",
+            reset_zoom_tip: "重置缩放 (Ctrl+0)",
             pdf_doc: "PDF 文档",
             prop_format: "格式",
             prop_pages: "页数",
@@ -98,7 +100,9 @@ fn pdf_strings(locale: glimpse_plugin_sdk::Locale) -> PdfStrings {
             tab_pages: "頁面",
             tab_outline: "目錄",
             nav_title: "PDF 導覽",
-            reset_zoom_tip: "重設頁面縮放至 100%",
+            fit_width_tip: "適合寬度",
+            fit_page_tip: "適合頁面",
+            reset_zoom_tip: "重設縮放 (Ctrl+0)",
             pdf_doc: "PDF 文件",
             prop_format: "格式",
             prop_pages: "頁數",
@@ -113,7 +117,9 @@ fn pdf_strings(locale: glimpse_plugin_sdk::Locale) -> PdfStrings {
             tab_pages: "ページ",
             tab_outline: "目次",
             nav_title: "PDF ナビゲーション",
-            reset_zoom_tip: "ページ倍率を 100% にリセット",
+            fit_width_tip: "幅に合わせる",
+            fit_page_tip: "ページ全体を表示",
+            reset_zoom_tip: "倍率をリセット (Ctrl+0)",
             pdf_doc: "PDF ドキュメント",
             prop_format: "形式",
             prop_pages: "ページ数",
@@ -128,7 +134,9 @@ fn pdf_strings(locale: glimpse_plugin_sdk::Locale) -> PdfStrings {
             tab_pages: "Pages",
             tab_outline: "Outline",
             nav_title: "PDF Navigation",
-            reset_zoom_tip: "Reset page scale to 100%",
+            fit_width_tip: "Fit to width",
+            fit_page_tip: "Fit whole page",
+            reset_zoom_tip: "Reset zoom (Ctrl+0)",
             pdf_doc: "PDF Document",
             prop_format: "Format",
             prop_pages: "Pages",
@@ -259,7 +267,7 @@ pub fn open_pdf(
         }
         let (raw_w, raw_h) = page.render_dimensions();
         let max_dim = raw_w.max(raw_h).max(1.0);
-        let scale = (TARGET_MAX_EDGE_PX / max_dim).clamp(1.0, 1.85);
+        let scale = (TARGET_MAX_EDGE_PX / max_dim).clamp(1.0, 2.25);
         let pixmap_settings = PixmapSettings {
             x_scale: scale,
             y_scale: scale,
@@ -296,11 +304,9 @@ pub fn open_pdf(
     }
 
     let first_dims = pages.first().map(|p| (p.width, p.height));
-    let zoom_factor = (session.zoom_pct.clamp(50, 240) as f32) / 100.0;
-    let base_max_h = 840.0 * zoom_factor;
 
     let mut blobs = HashMap::with_capacity(pages.len());
-    let mut page_items = Vec::with_capacity(pages.len());
+    let mut page_flow_items = Vec::with_capacity(pages.len());
     let mut thumb_items = Vec::with_capacity(pages.len());
 
     for (idx, page) in pages.into_iter().enumerate() {
@@ -308,55 +314,16 @@ pub fn open_pdf(
         blobs.insert(blob_id.clone(), page.png_bytes);
         let caption = format_page_caption(locale, page.page_number, page_count);
 
-        page_items.push(ListItem {
+        page_flow_items.push(PageFlowItem {
             id: format!("pdf-page-{}", page.page_number),
-            depth: 0,
-            selected: false,
-            searchable_text: caption.clone(),
-            on_click: None,
-            content: UiNode::Stack {
-                direction: Direction::Column,
-                gap: 6.0,
-                padding: 10.0,
-                align: Align::Center,
-                justify: Justify::Start,
-                surface: SurfaceStyle::None,
-                border: false,
-                rounded: false,
-                fill: false,
-                max_width: None,
-                children: vec![
-                    UiNode::MediaStage {
-                        id: format!("pdf-img-{}", page.page_number),
-                        source: MediaSource::Blob {
-                            blob_id: blob_id.clone(),
-                            format: ImageFormatKind::Png,
-                        },
-                        width: Some(page.width),
-                        height: Some(page.height),
-                        interactive: false,
-                        max_height: Some(base_max_h),
-                        caption: None,
-                        on_click: Some(EventTarget::host(HostEffect::OpenLightbox {
-                            blob_id: blob_id.clone(),
-                            format: ImageFormatKind::Png,
-                            width: page.width,
-                            height: page.height,
-                            caption: caption.clone(),
-                        })),
-                    },
-                    UiNode::Text {
-                        text: caption,
-                        size: TextSize::Xs,
-                        weight: TextWeight::Medium,
-                        tone: UiTone::Muted,
-                        monospace: false,
-                        font_family: None,
-                        selectable: false,
-                        truncate: true,
-                    },
-                ],
+            source: MediaSource::Blob {
+                blob_id: blob_id.clone(),
+                format: ImageFormatKind::Png,
             },
+            width: page.width,
+            height: page.height,
+            label: Some(caption.clone()),
+            searchable_text: caption,
         });
 
         thumb_items.push(ListItem {
@@ -373,11 +340,11 @@ pub fn open_pdf(
                 gap: 4.0,
                 padding: 4.0,
                 align: Align::Center,
-                justify: Justify::Start,
+                justify: Justify::Center,
                 surface: SurfaceStyle::None,
                 border: false,
                 rounded: false,
-                fill: false,
+                fill: true,
                 max_width: None,
                 children: vec![
                     UiNode::MediaStage {
@@ -389,7 +356,7 @@ pub fn open_pdf(
                         width: Some(page.width),
                         height: Some(page.height),
                         interactive: false,
-                        max_height: Some(112.0),
+                        max_height: Some(124.0),
                         caption: None,
                         on_click: None,
                     },
@@ -408,15 +375,12 @@ pub fn open_pdf(
         });
     }
 
-    let body = UiNode::VirtualList {
+    let body = UiNode::PageFlow {
         id: "pdf-pages".to_string(),
-        items: page_items,
-        fixed_item_height: None,
+        pages: page_flow_items,
+        default_fit: PageFitMode::Auto,
+        sync_thumb_list_id: (render_count > 1).then(|| "pdf-thumbs-list".to_string()),
         empty_message: Some(s.no_renderable.to_string()),
-        max_content_width: None,
-        padding_x: None,
-        padding_y: None,
-        item_gap: None,
     };
 
     let thumbs_list = UiNode::VirtualList {
@@ -427,7 +391,7 @@ pub fn open_pdf(
         max_content_width: None,
         padding_x: Some(8.0),
         padding_y: Some(8.0),
-        item_gap: Some(6.0),
+        item_gap: Some(8.0),
     };
 
     let sidebar_body = if outlines.is_empty() {
@@ -544,23 +508,58 @@ pub fn open_pdf(
         view.left_sidebar = Some(SidebarSlot {
             id: "pdf-nav".to_string(),
             title: Some(s.nav_title.to_string()),
-            default_width: 210.0,
-            min_width: 150.0,
-            max_width: 340.0,
+            default_width: 172.0,
+            min_width: 136.0,
+            max_width: 280.0,
             default_open: true,
             body: Box::new(sidebar_body),
         });
     }
 
+    view.header_items.push(HeaderItem::Button {
+        id: "pdf-fit-width".to_string(),
+        icon: Some(IconToken::ArrowLeftRight),
+        label: None,
+        tooltip: Some(s.fit_width_tip.to_string()),
+        active: render_count > 1,
+        primary: false,
+        disabled: false,
+        action: EventTarget::host(HostEffect::PageFlowSetFit {
+            flow_id: "pdf-pages".to_string(),
+            mode: PageFitMode::FitWidth,
+        }),
+    });
+    view.header_items.push(HeaderItem::Button {
+        id: "pdf-fit-page".to_string(),
+        icon: Some(IconToken::Maximize),
+        label: None,
+        tooltip: Some(s.fit_page_tip.to_string()),
+        active: render_count <= 1,
+        primary: false,
+        disabled: false,
+        action: EventTarget::host(HostEffect::PageFlowSetFit {
+            flow_id: "pdf-pages".to_string(),
+            mode: PageFitMode::FitPage,
+        }),
+    });
     view.header_items.push(HeaderItem::Stepper {
         id: "pdf-zoom".to_string(),
-        label: format!("{}%", session.zoom_pct),
+        label: "100%".to_string(),
         tooltip: Some(s.reset_zoom_tip.to_string()),
         dec_icon: IconToken::ZoomOut,
         inc_icon: IconToken::ZoomIn,
-        on_dec: EventTarget::plugin("zoom_out"),
-        on_reset: Some(EventTarget::plugin("zoom_reset")),
-        on_inc: EventTarget::plugin("zoom_in"),
+        on_dec: EventTarget::host(HostEffect::PageFlowZoom {
+            flow_id: "pdf-pages".to_string(),
+            delta: -1,
+        }),
+        on_reset: Some(EventTarget::host(HostEffect::PageFlowZoom {
+            flow_id: "pdf-pages".to_string(),
+            delta: 0,
+        })),
+        on_inc: EventTarget::host(HostEffect::PageFlowZoom {
+            flow_id: "pdf-pages".to_string(),
+            delta: 1,
+        }),
     });
 
     let mut pages_st = StatusItem::left("pdf-pages", pages_label);
@@ -803,6 +802,50 @@ mod tests {
         pdf
     }
 
+    fn minimal_two_page_pdf() -> Vec<u8> {
+        let mut pdf = Vec::new();
+        pdf.extend_from_slice(b"%PDF-1.4\n");
+        let mut offsets = Vec::new();
+
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(
+            b"2 0 obj\n<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>\nendobj\n",
+        );
+
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 120] /Contents 4 0 R >>\nendobj\n",
+        );
+
+        let stream = b"0.1 0.4 0.9 rg 20 20 160 80 re f\n";
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(
+            format!("4 0 obj\n<< /Length {} >>\nstream\n", stream.len()).as_bytes(),
+        );
+        pdf.extend_from_slice(stream);
+        pdf.extend_from_slice(b"endstream\nendobj\n");
+
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(
+            b"5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 120] /Contents 4 0 R >>\nendobj\n",
+        );
+
+        let xref_offset = pdf.len();
+        pdf.extend_from_slice(format!("xref\n0 {}\n", offsets.len() + 1).as_bytes());
+        pdf.extend_from_slice(b"0000000000 65535 f \n");
+        for off in offsets {
+            pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n")
+                .as_bytes(),
+        );
+        pdf
+    }
+
     #[test]
     fn rasterizes_pdf_page_to_png_with_hayro() {
         let dir = std::env::temp_dir().join(format!("glimpse-pdf-test-{}", std::process::id()));
@@ -819,13 +862,56 @@ mod tests {
         )
         .unwrap();
         match &view.body {
-            UiNode::VirtualList { items, .. } => {
-                assert_eq!(items.len(), 1);
+            UiNode::PageFlow {
+                pages,
+                default_fit,
+                sync_thumb_list_id,
+                ..
+            } => {
+                assert_eq!(pages.len(), 1);
+                assert_eq!(*default_fit, PageFitMode::Auto);
+                assert_eq!(sync_thumb_list_id.as_deref(), None);
             }
-            other => panic!("expected VirtualList body, got {other:?}"),
+            other => panic!("expected PageFlow body, got {other:?}"),
         }
+        assert!(view.left_sidebar.is_none());
         let png = view.blobs.get("page_1").expect("expected page_1 PNG blob");
         assert!(png.starts_with(b"\x89PNG"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn multi_page_pdf_enables_synced_thumbnail_sidebar() {
+        let dir = std::env::temp_dir().join(format!("glimpse-pdf-multi-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("two_pages.pdf");
+        fs::write(&path, minimal_two_page_pdf()).unwrap();
+
+        let probe = FileProbe::from_path(&path).unwrap();
+        let view = open_pdf(
+            &probe,
+            &PdfSession::default(),
+            glimpse_plugin_sdk::Locale::ZhCn,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        match &view.body {
+            UiNode::PageFlow {
+                pages,
+                default_fit,
+                sync_thumb_list_id,
+                ..
+            } => {
+                assert_eq!(pages.len(), 2);
+                assert_eq!(*default_fit, PageFitMode::Auto);
+                assert_eq!(sync_thumb_list_id.as_deref(), Some("pdf-thumbs-list"));
+            }
+            other => panic!("expected PageFlow body, got {other:?}"),
+        }
+        assert!(view.left_sidebar.is_some());
+        assert!(view.blobs.contains_key("page_1"));
+        assert!(view.blobs.contains_key("page_2"));
 
         let _ = fs::remove_dir_all(&dir);
     }

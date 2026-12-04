@@ -855,6 +855,7 @@ pub fn open_markdown(
                             tooltip: Some(s.mermaid_toggle_tip.to_string()),
                             primary: false,
                             active: false,
+                            ghost: true,
                             disabled: false,
                             action: EventTarget::plugin_with("toggle_mermaid", idx.to_string()),
                         });
@@ -866,6 +867,7 @@ pub fn open_markdown(
                         tooltip: Some(s.copy_code_tip.to_string()),
                         primary: false,
                         active: false,
+                        ghost: true,
                         disabled: false,
                         action: EventTarget::host(HostEffect::CopyText {
                             text: code.clone(),

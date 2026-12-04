@@ -568,7 +568,7 @@ pub fn open_archive(
 
         let tree_header = UiNode::Stack {
             direction: Direction::Row,
-            gap: 6.0,
+            gap: 8.0,
             padding: 0.0,
             align: Align::Center,
             justify: Justify::Between,
@@ -618,6 +618,7 @@ pub fn open_archive(
                     tooltip: Some(s.toggle_tree_tip.to_string()),
                     primary: false,
                     active: false,
+                    ghost: true,
                     disabled: false,
                     action: EventTarget::plugin(if session.expand_all {
                         "collapse_all"

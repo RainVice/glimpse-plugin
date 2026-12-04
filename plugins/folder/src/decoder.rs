@@ -636,6 +636,7 @@ pub fn open_folder(
             )),
             primary: false,
             active: false,
+            ghost: true,
             disabled: false,
             action: EventTarget::plugin("cycle_sort"),
         }];
@@ -647,6 +648,7 @@ pub fn open_folder(
                 tooltip: Some(s.collapse_tip.to_string()),
                 primary: false,
                 active: false,
+                ghost: true,
                 disabled: false,
                 action: EventTarget::plugin("collapse_all"),
             });

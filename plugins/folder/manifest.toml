@@ -1,6 +1,6 @@
 id = "dev.glimpse.folder"
 name = "Folder Viewer"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 description = "Lazy-loading hierarchical directory tree with sort headers, subfolder item counts, and IDE split-pane preview"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

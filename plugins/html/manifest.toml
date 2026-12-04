@@ -1,6 +1,6 @@
 id = "dev.glimpse.html"
 name = "HTML & Shortcut Viewer"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 description = "Fast GPUI structured preview, on-demand WebView handoff, HTML source, .url internet shortcuts, and .lnk Windows shortcut passthrough"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"
