@@ -4,82 +4,290 @@
   "description": "Static pointer registry for Glimpse plugins. Authors submit a PR once; updates are discovered automatically from GitHub Releases and published to the `index` branch.",
   "plugins": [
     {
-      "id": "dev.glimpse.archive",
-      "repo": "RainVice/glimpse-plugin",
-      "asset_prefix": "dev.glimpse.archive-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/archive"
-    },
-    {
-      "id": "dev.glimpse.audio",
-      "repo": "RainVice/glimpse-plugin",
-      "asset_prefix": "dev.glimpse.audio-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/audio"
-    },
-    {
-      "id": "dev.glimpse.design",
-      "repo": "RainVice/glimpse-plugin",
-      "asset_prefix": "dev.glimpse.design-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/design"
-    },
-    {
       "id": "dev.glimpse.folder",
       "repo": "RainVice/glimpse-plugin",
       "asset_prefix": "dev.glimpse.folder-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/folder"
-    },
-    {
-      "id": "dev.glimpse.font",
-      "repo": "RainVice/glimpse-plugin",
-      "asset_prefix": "dev.glimpse.font-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/font"
-    },
-    {
-      "id": "dev.glimpse.formatter",
-      "repo": "RainVice/glimpse-plugin",
-      "asset_prefix": "dev.glimpse.formatter-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/formatter"
-    },
-    {
-      "id": "dev.glimpse.highlight",
-      "repo": "RainVice/glimpse-plugin",
-      "asset_prefix": "dev.glimpse.highlight-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/highlight"
-    },
-    {
-      "id": "dev.glimpse.html",
-      "repo": "RainVice/glimpse-plugin",
-      "asset_prefix": "dev.glimpse.html-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/html"
-    },
-    {
-      "id": "dev.glimpse.image",
-      "repo": "RainVice/glimpse-plugin",
-      "asset_prefix": "dev.glimpse.image-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/image"
-    },
-    {
-      "id": "dev.glimpse.markdown",
-      "repo": "RainVice/glimpse-plugin",
-      "asset_prefix": "dev.glimpse.markdown-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/markdown"
-    },
-    {
-      "id": "dev.glimpse.pdf",
-      "repo": "RainVice/glimpse-plugin",
-      "asset_prefix": "dev.glimpse.pdf-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/pdf"
-    },
-    {
-      "id": "dev.glimpse.table",
-      "repo": "RainVice/glimpse-plugin",
-      "asset_prefix": "dev.glimpse.table-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/table"
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/folder",
+      "category": "archive",
+      "bundled": true,
+      "name": "Folder Viewer",
+      "name_i18n": {
+        "zh-CN": "文件夹预览",
+        "zh-TW": "資料夾預覽",
+        "ja": "フォルダビューアー",
+        "en": "Folder Viewer"
+      },
+      "description": "IDE-style lazy-loading directory tree with split-pane file preview and instant sorting",
+      "description_i18n": {
+        "zh-CN": "IDE 风格懒加载目录树，支持展开子目录、排序与右侧分栏即时预览文件",
+        "zh-TW": "IDE 風格懶載入目錄樹，支援展開子資料夾、排序與右側分欄即時預覽檔案",
+        "ja": "IDE 風の遅延読み込みディレクトリツリーと分割ペインプレビュー",
+        "en": "IDE-style lazy-loading directory tree with split-pane file preview and instant sorting"
+      }
     },
     {
       "id": "dev.glimpse.text",
       "repo": "RainVice/glimpse-plugin",
       "asset_prefix": "dev.glimpse.text-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/text"
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/text",
+      "category": "developer",
+      "bundled": true,
+      "name": "Text & Code Viewer",
+      "name_i18n": {
+        "zh-CN": "文本与代码预览",
+        "zh-TW": "文字與程式碼預覽",
+        "ja": "テキスト・コードビューアー",
+        "en": "Text & Code Viewer"
+      },
+      "description": "2D virtualized text and source code viewer with auto charset detection, word wrap, and minimap",
+      "description_i18n": {
+        "zh-CN": "二维虚拟滚动文本与代码查看器，支持编码自动识别、自动换行与代码小地图",
+        "zh-TW": "二維虛擬捲動文字與程式碼檢視器，支援編碼自動辨識、自動換行與小地圖",
+        "ja": "文字コード自動判定・折り返し・ミニマップ対応の高速テキスト／コードビューアー",
+        "en": "2D virtualized text and source code viewer with auto charset detection, word wrap, and minimap"
+      }
+    },
+    {
+      "id": "dev.glimpse.highlight",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.highlight-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/highlight",
+      "category": "developer",
+      "bundled": true,
+      "name": "Syntax Highlighter",
+      "name_i18n": {
+        "zh-CN": "语法高亮引擎",
+        "zh-TW": "語法高亮引擎",
+        "ja": "シンタックスハイライト",
+        "en": "Syntax Highlighter"
+      },
+      "description": "Shared syntax highlighting and automatic language detection for 200+ programming languages",
+      "description_i18n": {
+        "zh-CN": "面向 200+ 编程语言的共享语法高亮与三层语言自动识别能力",
+        "zh-TW": "支援 200+ 程式語言的共用語法高亮與三層自動語言辨識能力",
+        "ja": "200 以上のプログラミング言語に対応したシンタックスハイライトと自動言語検出",
+        "en": "Shared syntax highlighting and automatic language detection for 200+ programming languages"
+      }
+    },
+    {
+      "id": "dev.glimpse.formatter",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.formatter-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/formatter",
+      "category": "developer",
+      "bundled": true,
+      "name": "Code Formatter",
+      "name_i18n": {
+        "zh-CN": "代码格式化器",
+        "zh-TW": "程式碼格式化器",
+        "ja": "コードフォーマッター",
+        "en": "Code Formatter"
+      },
+      "description": "One-click pretty-print formatting for JSON, XML, HTML, CSS, JS/TS, SQL, TOML, and Rust",
+      "description_i18n": {
+        "zh-CN": "一键美化格式化 JSON/XML/HTML/CSS/JS/TS/SQL/TOML/Rust 代码",
+        "zh-TW": "一鍵美化格式化 JSON/XML/HTML/CSS/JS/TS/SQL/TOML/Rust 程式碼",
+        "ja": "JSON・XML・HTML・CSS・JS/TS・SQL・TOML・Rust のワンクリック整形",
+        "en": "One-click pretty-print formatting for JSON, XML, HTML, CSS, JS/TS, SQL, TOML, and Rust"
+      }
+    },
+    {
+      "id": "dev.glimpse.markdown",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.markdown-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/markdown",
+      "category": "document",
+      "bundled": true,
+      "name": "Markdown Viewer",
+      "name_i18n": {
+        "zh-CN": "Markdown 预览",
+        "zh-TW": "Markdown 預覽",
+        "ja": "Markdown ビューアー",
+        "en": "Markdown Viewer"
+      },
+      "description": "Editorial Markdown preview with Mermaid diagrams, code highlighting, lightbox images, and TOC outline",
+      "description_i18n": {
+        "zh-CN": "出版级 Markdown 阅读器，支持 Mermaid 图表、代码高亮、图片灯箱、目录大纲与源码切换",
+        "zh-TW": "出版級 Markdown 閱讀器，支援 Mermaid 圖表、程式碼高亮、圖片燈箱、目錄大綱與原始碼切換",
+        "ja": "Mermaid 図・コード強調・画像ライトボックス・目次アウトライン対応の Markdown ビューアー",
+        "en": "Editorial Markdown preview with Mermaid diagrams, code highlighting, lightbox images, and TOC outline"
+      }
+    },
+    {
+      "id": "dev.glimpse.pdf",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.pdf-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/pdf",
+      "category": "document",
+      "bundled": true,
+      "name": "PDF Viewer",
+      "name_i18n": {
+        "zh-CN": "PDF 预览",
+        "zh-TW": "PDF 預覽",
+        "ja": "PDF ビューアー",
+        "en": "PDF Viewer"
+      },
+      "description": "Pure-Rust PDF renderer with continuous scrolling, page thumbnails, and outline bookmarks",
+      "description_i18n": {
+        "zh-CN": "纯 Rust PDF 渲染预览，支持连续滚动、缩略图与书签大纲侧边栏",
+        "zh-TW": "純 Rust PDF 算繪預覽，支援連續捲動、縮圖與書籤大綱側邊欄",
+        "ja": "連続スクロール・サムネイル・しおり対応の純 Rust PDF ビューアー",
+        "en": "Pure-Rust PDF renderer with continuous scrolling, page thumbnails, and outline bookmarks"
+      }
+    },
+    {
+      "id": "dev.glimpse.image",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.image-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/image",
+      "category": "media",
+      "bundled": true,
+      "name": "Image Viewer",
+      "name_i18n": {
+        "zh-CN": "图片预览",
+        "zh-TW": "圖片預覽",
+        "ja": "画像ビューアー",
+        "en": "Image Viewer"
+      },
+      "description": "Instant image viewer with EXIF orientation, cursor zoom, pan, rotation, PSD, SVG, GIF, WebP, and HDR",
+      "description_i18n": {
+        "zh-CN": "极速图片查看器，支持 EXIF 方向校正、光标缩放拖拽、旋转、透明棋盘格以及 PSD/SVG/WebP/HDR",
+        "zh-TW": "極速圖片檢視器，支援 EXIF 校正、游標縮放拖曳、旋轉、透明格與 PSD/SVG/WebP/HDR",
+        "ja": "EXIF 補正・ズーム・回転・PSD/SVG/WebP/HDR に対応した高速画像ビューアー",
+        "en": "Instant image viewer with EXIF orientation, cursor zoom, pan, rotation, PSD, SVG, GIF, WebP, and HDR"
+      }
+    },
+    {
+      "id": "dev.glimpse.audio",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.audio-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/audio",
+      "category": "media",
+      "bundled": true,
+      "name": "Audio Viewer",
+      "name_i18n": {
+        "zh-CN": "音频预览",
+        "zh-TW": "音訊預覽",
+        "ja": "オーディオビューアー",
+        "en": "Audio Viewer"
+      },
+      "description": "Audio inspector showing metadata, embedded album artwork, and native WAV waveform visualization",
+      "description_i18n": {
+        "zh-CN": "音频元数据查看器，支持 WAV/FLAC/MP3 标签信息、内嵌专辑封面与波形可视化",
+        "zh-TW": "音訊中繼資料檢視器，支援 WAV/FLAC/MP3 標籤資訊、內嵌專輯封面與波形視覺化",
+        "ja": "WAV/FLAC/MP3 のメタデータ・ジャケット画像・波形表示に対応したオーディオビューアー",
+        "en": "Audio inspector showing metadata, embedded album artwork, and native WAV waveform visualization"
+      }
+    },
+    {
+      "id": "dev.glimpse.archive",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.archive-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/archive",
+      "category": "archive",
+      "bundled": true,
+      "name": "Archive Viewer",
+      "name_i18n": {
+        "zh-CN": "压缩包预览",
+        "zh-TW": "壓縮檔預覽",
+        "ja": "アーカイブビューアー",
+        "en": "Archive Viewer"
+      },
+      "description": "Browse ZIP, 7Z, TAR, GZ, BZ2, XZ, ZST, and RAR trees and preview inner files without extracting",
+      "description_i18n": {
+        "zh-CN": "免解压浏览 ZIP/7Z/TAR/GZ/BZ2/XZ/ZST/RAR 目录树，并分栏直接预览内部文件",
+        "zh-TW": "免解壓瀏覽 ZIP/7Z/TAR/GZ/BZ2/XZ/ZST/RAR 目錄樹，並分欄直接預覽內部檔案",
+        "ja": "ZIP/7Z/TAR/GZ/BZ2/XZ/ZST/RAR の中身を解凍せずにツリー閲覧・プレビュー",
+        "en": "Browse ZIP, 7Z, TAR, GZ, BZ2, XZ, ZST, and RAR trees and preview inner files without extracting"
+      }
+    },
+    {
+      "id": "dev.glimpse.html",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.html-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/html",
+      "category": "document",
+      "bundled": true,
+      "name": "HTML & Shortcut Viewer",
+      "name_i18n": {
+        "zh-CN": "HTML 与快捷方式预览",
+        "zh-TW": "HTML 與捷徑預覽",
+        "ja": "HTML・ショートカットビューアー",
+        "en": "HTML & Shortcut Viewer"
+      },
+      "description": "Fast GPUI structured HTML preview, on-demand WebView rendering, source view, and .url/.lnk shortcuts",
+      "description_i18n": {
+        "zh-CN": "极速原生 HTML 结构预览、按需 WebView 渲染、源码切换以及 .url/.lnk 快捷方式穿透",
+        "zh-TW": "極速原生 HTML 結構預覽、按需 WebView 算繪、原始碼切換與 .url/.lnk 捷徑穿透",
+        "ja": "高速 HTML プレビュー・オンデマンド WebView・ソース表示および .url/.lnk 対応",
+        "en": "Fast GPUI structured HTML preview, on-demand WebView rendering, source view, and .url/.lnk shortcuts"
+      }
+    },
+    {
+      "id": "dev.glimpse.font",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.font-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/font",
+      "category": "document",
+      "bundled": true,
+      "name": "Font Viewer",
+      "name_i18n": {
+        "zh-CN": "字体预览",
+        "zh-TW": "字型預覽",
+        "ja": "フォントビューアー",
+        "en": "Font Viewer"
+      },
+      "description": "TrueType/OpenType/TTC font inspector with live native glyph waterfall and custom sample text",
+      "description_i18n": {
+        "zh-CN": "TTF/OTF/TTC 字体实时渲染瀑布流预览，支持自定义示例文本与字形属性查看",
+        "zh-TW": "TTF/OTF/TTC 字型即時算繪瀑布流預覽，支援自訂範例文字與字形屬性檢視",
+        "ja": "TTF/OTF/TTC フォントのリアルタイム表示とカスタムサンプル入力",
+        "en": "TrueType/OpenType/TTC font inspector with live native glyph waterfall and custom sample text"
+      }
+    },
+    {
+      "id": "dev.glimpse.table",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.table-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/table",
+      "category": "office",
+      "bundled": false,
+      "name": "Spreadsheet & Table Viewer",
+      "name_i18n": {
+        "zh-CN": "表格与 Excel 预览",
+        "zh-TW": "試算表與 Excel 預覽",
+        "ja": "スプレッドシート・表ビューアー",
+        "en": "Spreadsheet & Table Viewer"
+      },
+      "description": "Multi-sheet sortable table preview for CSV, TSV, Excel (.xlsx/.xls/.xlsm/.xlsb), and ODS spreadsheets",
+      "description_i18n": {
+        "zh-CN": "多工作表可排序电子表格预览，支持 CSV、TSV、Excel（.xlsx/.xls/.xlsm/.xlsb）与 ODS",
+        "zh-TW": "多工作表可排序試算表預覽，支援 CSV、TSV、Excel（.xlsx/.xls/.xlsm/.xlsb）與 ODS",
+        "ja": "CSV・TSV・Excel（.xlsx/.xls/.xlsm/.xlsb）・ODS のマルチシート表プレビュー",
+        "en": "Multi-sheet sortable table preview for CSV, TSV, Excel (.xlsx/.xls/.xlsm/.xlsb), and ODS spreadsheets"
+      }
+    },
+    {
+      "id": "dev.glimpse.design",
+      "repo": "RainVice/glimpse-plugin",
+      "asset_prefix": "dev.glimpse.design-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/design",
+      "category": "office",
+      "bundled": false,
+      "name": "Design & MindMap Viewer",
+      "name_i18n": {
+        "zh-CN": "设计稿与思维导图预览",
+        "zh-TW": "設計稿與心智圖預覽",
+        "ja": "デザイン・マインドマップビューアー",
+        "en": "Design & MindMap Viewer"
+      },
+      "description": "Instant embedded thumbnail preview for Figma (.fig), Sketch (.sketch), XMind (.xmind), and Krita (.kra)",
+      "description_i18n": {
+        "zh-CN": "即时提取并缩放预览 Figma (.fig)、Sketch (.sketch)、XMind (.xmind) 与 Krita (.kra) 内嵌预览图",
+        "zh-TW": "即時擷取並縮放預覽 Figma (.fig)、Sketch (.sketch)、XMind (.xmind) 與 Krita (.kra) 內嵌預覽圖",
+        "ja": "Figma (.fig)・Sketch (.sketch)・XMind (.xmind)・Krita (.kra) のサムネイル高速プレビュー",
+        "en": "Instant embedded thumbnail preview for Figma (.fig), Sketch (.sketch), XMind (.xmind), and Krita (.kra)"
+      }
     }
   ]
 }

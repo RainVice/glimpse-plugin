@@ -7,9 +7,13 @@ on:
     branches: [main]
     paths:
       - "plugins.json"
+      - "plugins/*/manifest.toml"
       - ".github/workflows/sync-index.yml"
   release:
-    types: [published]
+    types: [published, prereleased, released]
+  workflow_run:
+    workflows: ["Release Plugins"]
+    types: [completed]
   workflow_dispatch:
 
 concurrency:
@@ -22,18 +26,20 @@ permissions:
 jobs:
   sync:
     name: Build & Publish Registry index.json
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Resolve latest GitHub Releases for all registered plugins
+      - name: Resolve latest GitHub Releases & manifest metadata for all registered plugins
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 - << 'PY'
+          import glob
           import json
           import os
           import re
+          import tomllib
           import urllib.error
           import urllib.request
           from datetime import datetime, timezone
@@ -56,8 +62,35 @@ jobs:
               with urllib.request.urlopen(req, timeout=20) as resp:
                   return resp.read().decode("utf-8", errors="replace")
 
+          # Load local monorepo plugin manifests so extensions & fallback descriptions stay 100% in sync.
+          local_manifests = {}
+          for mpath in glob.glob("plugins/*/manifest.toml"):
+              try:
+                  with open(mpath, "rb") as mf:
+                      data = tomllib.load(mf)
+                  pid = data.get("id")
+                  if pid:
+                      exts = []
+                      for cap in data.get("capabilities", []):
+                          for ext in cap.get("extensions", []):
+                              if ext not in exts:
+                                  exts.append(ext)
+                      local_manifests[pid] = {
+                          "name": data.get("name"),
+                          "description": data.get("description"),
+                          "extensions": exts[:12],
+                      }
+              except Exception as e:
+                  print(f"[warn] failed to read {mpath}: {e}")
+
           with open("plugins.json", "r", encoding="utf-8") as f:
               reg = json.load(f)
+
+          release_cache = {}
+          def get_releases_list(repo: str):
+              if repo not in release_cache:
+                  release_cache[repo] = fetch_json(f"https://api.github.com/repos/{repo}/releases?per_page=20")
+              return release_cache[repo]
 
           entries = []
           for item in reg.get("plugins", []):
@@ -69,14 +102,14 @@ jobs:
 
               release = None
               try:
-                  if tag_prefix:
-                      releases = fetch_json(f"https://api.github.com/repos/{repo}/releases?per_page=20")
-                      for r in releases:
-                          if not r.get("draft") and not r.get("prerelease") and r.get("tag_name", "").startswith(tag_prefix):
-                              release = r
-                              break
-                  else:
-                      release = fetch_json(f"https://api.github.com/repos/{repo}/releases/latest")
+                  releases = get_releases_list(repo)
+                  matching = [
+                      r for r in releases
+                      if not r.get("draft") and (not tag_prefix or r.get("tag_name", "").startswith(tag_prefix))
+                  ]
+                  # Prefer stable release when present; otherwise fall back to latest prerelease (e.g. alpha/beta).
+                  stable = [r for r in matching if not r.get("prerelease")]
+                  release = stable[0] if stable else (matching[0] if matching else None)
               except urllib.error.HTTPError as e:
                   print(f"[info] {pid} ({repo}): no published release yet ({e.code})")
               except Exception as e:
@@ -109,7 +142,7 @@ jobs:
                           continue
                       if asset_prefix and not name.startswith(asset_prefix):
                           continue
-                      m = re.search(r"-v([0-9][^-/]*)-(windows-x64|macos-arm64|universal)\.glimpseplugin$", name)
+                      m = re.search(r"-v([0-9][^/]*)-(windows-x64|macos-arm64|universal)\.glimpseplugin$", name)
                       if m:
                           ver, target = m.group(1), m.group(2)
                           latest_version = latest_version or ver
@@ -129,13 +162,22 @@ jobs:
                   if not latest_version and release_tag:
                       latest_version = release_tag.removeprefix(tag_prefix).lstrip("v")
 
+              local_meta = local_manifests.get(pid, {})
               entries.append({
                   "id": pid,
+                  "name": item.get("name") or local_meta.get("name") or pid,
+                  "name_i18n": item.get("name_i18n", {}),
+                  "description": item.get("description") or local_meta.get("description") or "",
+                  "description_i18n": item.get("description_i18n", {}),
+                  "category": item.get("category"),
+                  "extensions": item.get("extensions") or local_meta.get("extensions", []),
+                  "bundled": bool(item.get("bundled", False)),
                   "repo": repo,
                   "homepage": homepage,
                   "latest_version": latest_version,
                   "release_tag": release_tag,
                   "published_at": published_at,
+                  "min_glimpse_version": item.get("min_glimpse_version"),
                   "targets": targets,
               })
 

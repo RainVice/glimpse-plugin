@@ -553,6 +553,7 @@ pub fn open_archive(
         sort_asc: true,
         striped: false,
         compact: false,
+        show_header: !compact_split,
         empty_message: Some(s.empty_archive.to_string()),
         on_sort: None,
     };
@@ -564,12 +565,89 @@ pub fn open_archive(
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| sel_entry.clone());
+
+        let tree_header = UiNode::Stack {
+            direction: Direction::Row,
+            gap: 6.0,
+            padding: 0.0,
+            align: Align::Center,
+            justify: Justify::Between,
+            surface: SurfaceStyle::PanelHeader,
+            border: false,
+            rounded: false,
+            fill: false,
+            max_width: None,
+            children: vec![
+                UiNode::Stack {
+                    direction: Direction::Row,
+                    gap: 6.0,
+                    padding: 0.0,
+                    align: Align::Center,
+                    justify: Justify::Start,
+                    surface: SurfaceStyle::None,
+                    border: false,
+                    rounded: false,
+                    fill: true,
+                    max_width: None,
+                    children: vec![
+                        UiNode::Icon {
+                            icon: IconToken::Archive,
+                            size: 13.0,
+                            tone: UiTone::Accent,
+                        },
+                        UiNode::Text {
+                            text: probe.file_name.clone(),
+                            size: TextSize::Xs,
+                            weight: TextWeight::Semibold,
+                            tone: UiTone::Default,
+                            monospace: false,
+                            font_family: None,
+                            selectable: false,
+                            truncate: true,
+                        },
+                    ],
+                },
+                UiNode::Button {
+                    id: "archive-tree-toggle".to_string(),
+                    label: None,
+                    icon: Some(if session.expand_all {
+                        IconToken::ChevronsDownUp
+                    } else {
+                        IconToken::FolderOpen
+                    }),
+                    tooltip: Some(s.toggle_tree_tip.to_string()),
+                    primary: false,
+                    active: false,
+                    disabled: false,
+                    action: EventTarget::plugin(if session.expand_all {
+                        "collapse_all"
+                    } else {
+                        "expand_all"
+                    }),
+                },
+            ],
+        };
+
+        let left_pane = UiNode::Stack {
+            direction: Direction::Column,
+            gap: 0.0,
+            padding: 0.0,
+            align: Align::Stretch,
+            justify: Justify::Start,
+            surface: SurfaceStyle::None,
+            border: false,
+            rounded: false,
+            fill: true,
+            max_width: None,
+            children: vec![tree_header, grid],
+        };
+
         UiNode::Split {
             id: "archive-split".to_string(),
             left_width: 300.0,
             min_left_width: 200.0,
             max_left_width: 560.0,
-            left: Box::new(grid),
+            left: Box::new(left_pane),
             right: Box::new(UiNode::EmbeddedPreview {
                 slot_id: "archive-entry".to_string(),
                 target: EmbeddedTarget::TempFile {

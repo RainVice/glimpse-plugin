@@ -37,6 +37,42 @@
             "type": "string",
             "format": "uri",
             "description": "Optional documentation or source URL."
+          },
+          "category": {
+            "type": "string",
+            "enum": ["document", "media", "developer", "archive", "office"],
+            "description": "Marketplace display category."
+          },
+          "bundled": {
+            "type": "boolean",
+            "description": "Whether this plugin is shipped as a selectable core plugin in the official installer."
+          },
+          "name": {
+            "type": "string",
+            "description": "Default English display name for Plugin Marketplace."
+          },
+          "name_i18n": {
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "description": "Optional BCP-47 localized display names (zh-CN, zh-TW, ja, en)."
+          },
+          "description": {
+            "type": "string",
+            "description": "Default English marketplace summary."
+          },
+          "description_i18n": {
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "description": "Optional BCP-47 localized marketplace summaries."
+          },
+          "extensions": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Optional explicit list of supported file extensions shown as pills."
+          },
+          "min_glimpse_version": {
+            "type": "string",
+            "description": "Optional minimum Glimpse Core SemVer required."
           }
         }
       }

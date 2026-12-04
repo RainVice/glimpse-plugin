@@ -614,6 +614,7 @@ pub fn open_folder(
         sort_asc: session.sort_asc,
         striped: false,
         compact: false,
+        show_header: !compact_split,
         empty_message: Some(s.empty_list.to_string()),
         on_sort: Some(EventTarget::plugin("sort")),
     };
@@ -623,12 +624,111 @@ pub fn open_folder(
         let title_override = sel_path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned());
+
+        let mut hdr_actions = vec![UiNode::Button {
+            id: "folder-tree-sort".to_string(),
+            label: None,
+            icon: Some(IconToken::ArrowUpDown),
+            tooltip: Some(format_sort_cycle_tip(
+                locale,
+                session.sort_col,
+                session.sort_asc,
+            )),
+            primary: false,
+            active: false,
+            disabled: false,
+            action: EventTarget::plugin("cycle_sort"),
+        }];
+        if !session.expanded_dirs.is_empty() {
+            hdr_actions.push(UiNode::Button {
+                id: "folder-tree-collapse".to_string(),
+                label: None,
+                icon: Some(IconToken::ChevronsDownUp),
+                tooltip: Some(s.collapse_tip.to_string()),
+                primary: false,
+                active: false,
+                disabled: false,
+                action: EventTarget::plugin("collapse_all"),
+            });
+        }
+
+        let tree_header = UiNode::Stack {
+            direction: Direction::Row,
+            gap: 6.0,
+            padding: 0.0,
+            align: Align::Center,
+            justify: Justify::Between,
+            surface: SurfaceStyle::PanelHeader,
+            border: false,
+            rounded: false,
+            fill: false,
+            max_width: None,
+            children: vec![
+                UiNode::Stack {
+                    direction: Direction::Row,
+                    gap: 6.0,
+                    padding: 0.0,
+                    align: Align::Center,
+                    justify: Justify::Start,
+                    surface: SurfaceStyle::None,
+                    border: false,
+                    rounded: false,
+                    fill: true,
+                    max_width: None,
+                    children: vec![
+                        UiNode::Icon {
+                            icon: IconToken::Folder,
+                            size: 13.0,
+                            tone: UiTone::Accent,
+                        },
+                        UiNode::Text {
+                            text: probe.file_name.clone(),
+                            size: TextSize::Xs,
+                            weight: TextWeight::Semibold,
+                            tone: UiTone::Default,
+                            monospace: false,
+                            font_family: None,
+                            selectable: false,
+                            truncate: true,
+                        },
+                    ],
+                },
+                UiNode::Stack {
+                    direction: Direction::Row,
+                    gap: 2.0,
+                    padding: 0.0,
+                    align: Align::Center,
+                    justify: Justify::End,
+                    surface: SurfaceStyle::None,
+                    border: false,
+                    rounded: false,
+                    fill: false,
+                    max_width: None,
+                    children: hdr_actions,
+                },
+            ],
+        };
+
+        let left_pane = UiNode::Stack {
+            direction: Direction::Column,
+            gap: 0.0,
+            padding: 0.0,
+            align: Align::Stretch,
+            justify: Justify::Start,
+            surface: SurfaceStyle::None,
+            border: false,
+            rounded: false,
+            fill: true,
+            max_width: None,
+            children: vec![tree_header, grid],
+        };
+
         UiNode::Split {
             id: "folder-split".to_string(),
             left_width: 300.0,
             min_left_width: 200.0,
             max_left_width: 560.0,
-            left: Box::new(grid),
+            left: Box::new(left_pane),
             right: Box::new(UiNode::EmbeddedPreview {
                 slot_id: "folder-child".to_string(),
                 target: EmbeddedTarget::Path { path: sel_path },
@@ -652,7 +752,7 @@ pub fn open_folder(
     if !session.expanded_dirs.is_empty() {
         view.header_items.push(HeaderItem::Button {
             id: "collapse-all".to_string(),
-            icon: Some(IconToken::Folder),
+            icon: Some(IconToken::ChevronsDownUp),
             label: Some(s.collapse.to_string()),
             tooltip: Some(s.collapse_tip.to_string()),
             active: false,
@@ -700,6 +800,25 @@ pub fn open_folder(
     Ok(view)
 }
 
+fn format_sort_cycle_tip(
+    locale: glimpse_plugin_sdk::Locale,
+    sort_col: usize,
+    sort_asc: bool,
+) -> String {
+    use glimpse_plugin_sdk::Locale;
+    let dir = if sort_asc { "↑" } else { "↓" };
+    match (locale, sort_col) {
+        (Locale::ZhCn, 2) => format!("排序：大小 {dir}（点击切换）"),
+        (Locale::ZhCn, _) => format!("排序：名称 {dir}（点击切换）"),
+        (Locale::ZhTw, 2) => format!("排序：大小 {dir}（點擊切換）"),
+        (Locale::ZhTw, _) => format!("排序：名稱 {dir}（點擊切換）"),
+        (Locale::Ja, 2) => format!("並び替え：サイズ {dir}（クリックで切替）"),
+        (Locale::Ja, _) => format!("並び替え：名前 {dir}（クリックで切替）"),
+        (Locale::En, 2) => format!("Sort: Size {dir} (click to cycle)"),
+        (Locale::En, _) => format!("Sort: Name {dir} (click to cycle)"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -728,7 +847,13 @@ mod tests {
         )
         .unwrap();
         match &view.body {
-            UiNode::DataGrid { columns, rows, .. } => {
+            UiNode::DataGrid {
+                columns,
+                rows,
+                show_header,
+                ..
+            } => {
+                assert!(*show_header);
                 assert_eq!(columns.len(), 3);
                 assert_eq!(rows.len(), 3);
                 assert_eq!(rows[0].searchable_text, "empty-sub");
@@ -740,7 +865,7 @@ mod tests {
             other => panic!("expected DataGrid, got {other:?}"),
         }
 
-        // Selecting a file produces a Split with compact 2-column left grid and EmbeddedPreview.on_close!
+        // Selecting a file produces a Split with Style A project-tree header + headerless compact grid!
         let sel = FolderSession {
             selected_file: Some(readme.to_string_lossy().into_owned()),
             ..Default::default()
@@ -756,9 +881,27 @@ mod tests {
         );
         match split_view.body {
             UiNode::Split { left, right, .. } => {
-                assert!(
-                    matches!(*left, UiNode::DataGrid { ref columns, .. } if columns.len() == 2)
-                );
+                match *left {
+                    UiNode::Stack { children, .. } => {
+                        assert_eq!(children.len(), 2);
+                        assert!(matches!(
+                            &children[0],
+                            UiNode::Stack {
+                                surface: SurfaceStyle::PanelHeader,
+                                ..
+                            }
+                        ));
+                        assert!(matches!(
+                            &children[1],
+                            UiNode::DataGrid {
+                                columns,
+                                show_header: false,
+                                ..
+                            } if columns.len() == 2
+                        ));
+                    }
+                    other => panic!("expected Style A panel-header + grid Stack, got {other:?}"),
+                }
                 assert!(matches!(
                     *right,
                     UiNode::EmbeddedPreview {

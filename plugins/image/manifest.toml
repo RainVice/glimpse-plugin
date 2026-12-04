@@ -1,6 +1,6 @@
 id = "dev.glimpse.image"
 name = "Image Viewer"
-version = "0.2.0"
+version = "1.0.0-alpha.1"
 description = "High-speed image viewer with EXIF auto-orientation, wheel zoom, drag pan, rotation, checkerboard, PSD, TGA, HDR, DDS, SVG, GIF, WebP"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

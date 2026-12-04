@@ -185,6 +185,7 @@ fn build_sheet_grid(
         sort_asc,
         striped: true,
         compact: true,
+        show_header: true,
         empty_message: Some(s.empty_sheet.to_string()),
         on_sort: Some(EventTarget::plugin("sort")),
     }

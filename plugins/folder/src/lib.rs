@@ -72,6 +72,17 @@ fn handle_request(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse 
                         }
                     }
                 }
+                "cycle_sort" => {
+                    // Cycle cleanly: Name ↑ -> Name ↓ -> Size ↓ -> Size ↑ -> Name ↑
+                    let (next_col, next_asc) = match (session.sort_col, session.sort_asc) {
+                        (0, true) => (0, false),
+                        (0, false) => (2, false),
+                        (2, false) => (2, true),
+                        _ => (0, true),
+                    };
+                    session.sort_col = next_col;
+                    session.sort_asc = next_asc;
+                }
                 "toggle_dir" => {
                     if let Some(dir_path) = payload {
                         if let Some(pos) = session.expanded_dirs.iter().position(|d| d == &dir_path)
