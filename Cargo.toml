@@ -25,10 +25,10 @@ license = "MIT OR Apache-2.0"
 anyhow = "1.0"
 
 # Core SDK, IR & shared host highlighter pinned to verified RainVice/glimpse commit
-glimpse-core = { git = "https://github.com/RainVice/glimpse", rev = "353342ef519e96de309ff567ede6b4bd54d237a9" }
-glimpse-plugin-sdk = { git = "https://github.com/RainVice/glimpse", rev = "353342ef519e96de309ff567ede6b4bd54d237a9" }
-glimpse-plugin = { git = "https://github.com/RainVice/glimpse", rev = "353342ef519e96de309ff567ede6b4bd54d237a9" }
-glimpse-highlight = { git = "https://github.com/RainVice/glimpse", rev = "353342ef519e96de309ff567ede6b4bd54d237a9" }
+glimpse-core = { git = "https://github.com/RainVice/glimpse", rev = "caf340ed123bdd1dd42f10587eea645ddab8066b" }
+glimpse-plugin-sdk = { git = "https://github.com/RainVice/glimpse", rev = "caf340ed123bdd1dd42f10587eea645ddab8066b" }
+glimpse-plugin = { git = "https://github.com/RainVice/glimpse", rev = "caf340ed123bdd1dd42f10587eea645ddab8066b" }
+glimpse-highlight = { git = "https://github.com/RainVice/glimpse", rev = "caf340ed123bdd1dd42f10587eea645ddab8066b" }
 
 # Pure-Rust format decoding & Mermaid SVG rendering (syntax highlighting is hosted once in glimpse-worker)
 mermaid-svg = "0.8"
