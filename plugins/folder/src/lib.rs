@@ -57,7 +57,13 @@ fn handle_request(req: PluginRequest, _host: &HostBridge<'_>) -> PluginResponse 
 
             match event_id.as_str() {
                 "sort" => {
-                    if let Some(col) = payload.as_deref().and_then(|s| s.parse::<usize>().ok()) {
+                    if let Some(raw_col) = payload.as_deref().and_then(|s| s.parse::<usize>().ok())
+                    {
+                        let col = if session.selected_file.is_some() && raw_col == 1 {
+                            2
+                        } else {
+                            raw_col
+                        };
                         if session.sort_col == col {
                             session.sort_asc = !session.sort_asc;
                         } else {

@@ -246,6 +246,45 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
         other => panic!("expected VirtualText body, got {other:?}"),
     }
 
+    // 2d. Unknown-extension non-binary file routes to `dev.glimpse.text` (not Hex) and auto-detects language!
+    let sample_bak = fixtures.join("query.sql.bak");
+    fs::write(
+        &sample_bak,
+        "SELECT id, name\nFROM users\nWHERE active = 1;\n",
+    )
+    .unwrap();
+    let (_, bak_view) = registry
+        .open_with_fallback(&host, &core, &sample_bak, 4, &zh_dark_ctx, &cancel)
+        .unwrap();
+    assert_eq!(bak_view.plugin_id, "dev.glimpse.text");
+    match &bak_view.body {
+        UiNode::VirtualText {
+            language,
+            highlighted_lines,
+            ..
+        } => {
+            assert_eq!(language.as_deref(), Some("SQL (auto)"));
+            assert!(highlighted_lines.as_ref().is_some_and(|l| l.len() >= 3));
+        }
+        other => panic!("expected VirtualText body for .bak text file, got {other:?}"),
+    }
+
+    // 2e. Plain prose `.txt` displays localized Plain Text instead of raw `"txt"`.
+    let prose_txt = fixtures.join("notes.txt");
+    fs::write(&prose_txt, "今天天气不错，去公园散步。\n").unwrap();
+    let (_, prose_view) = registry
+        .open_with_fallback(&host, &core, &prose_txt, 4, &zh_dark_ctx, &cancel)
+        .unwrap();
+    assert_eq!(prose_view.plugin_id, "dev.glimpse.text");
+    assert!(
+        prose_view
+            .subtitle
+            .as_deref()
+            .is_some_and(|sub| sub.contains("纯文本")),
+        "plain .txt subtitle should show localized '纯文本', got: {:?}",
+        prose_view.subtitle
+    );
+
     // 3. Direct `text.highlight` capability call with `left_context` (viewport horizontal slice)
     let hl_val = registry
         .call_capability(

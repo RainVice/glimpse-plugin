@@ -261,7 +261,15 @@ impl TextDecoder {
         let detected_language = hl_resp
             .as_ref()
             .and_then(|r| r.detected_language.clone())
-            .or_else(|| probe.extension.clone());
+            .or_else(|| {
+                probe.extension.as_deref().and_then(|ext| {
+                    if matches!(ext, "txt" | "text" | "plain" | "plaintext") {
+                        None
+                    } else {
+                        Some(ext.to_string())
+                    }
+                })
+            });
         let highlighted_lines = hl_resp.and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
 
         let syntax_label = detected_language

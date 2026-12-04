@@ -198,8 +198,6 @@ struct FolderStrings {
     empty_list: &'static str,
     collapse: &'static str,
     collapse_tip: &'static str,
-    close_split: &'static str,
-    close_split_tip: &'static str,
     refresh_tip: &'static str,
     truncated: &'static str,
     inspector_title: &'static str,
@@ -220,8 +218,6 @@ fn folder_strings(locale: glimpse_plugin_sdk::Locale) -> FolderStrings {
             empty_list: "此文件夹为空",
             collapse: "全部折叠",
             collapse_tip: "折叠所有已展开的文件夹",
-            close_split: "关闭分栏",
-            close_split_tip: "关闭内嵌文件预览",
             refresh_tip: "刷新文件夹列表",
             truncated: "列表已截断",
             inspector_title: "文件夹",
@@ -238,8 +234,6 @@ fn folder_strings(locale: glimpse_plugin_sdk::Locale) -> FolderStrings {
             empty_list: "此資料夾為空",
             collapse: "全部摺疊",
             collapse_tip: "摺疊所有已展開的資料夾",
-            close_split: "關閉分割",
-            close_split_tip: "關閉內嵌檔案預覽",
             refresh_tip: "重新整理資料夾清單",
             truncated: "清單已截斷",
             inspector_title: "資料夾",
@@ -256,8 +250,6 @@ fn folder_strings(locale: glimpse_plugin_sdk::Locale) -> FolderStrings {
             empty_list: "このフォルダは空です",
             collapse: "すべて折りたたむ",
             collapse_tip: "展開されたフォルダをすべて折りたたむ",
-            close_split: "分割を閉じる",
-            close_split_tip: "埋め込みファイルプレビューを閉じる",
             refresh_tip: "フォルダ一覧を更新",
             truncated: "一覧を切り詰めました",
             inspector_title: "フォルダ",
@@ -274,8 +266,6 @@ fn folder_strings(locale: glimpse_plugin_sdk::Locale) -> FolderStrings {
             empty_list: "This folder is empty",
             collapse: "Collapse",
             collapse_tip: "Collapse all expanded folders",
-            close_split: "Close Split",
-            close_split_tip: "Close embedded file preview",
             refresh_tip: "Refresh folder listing",
             truncated: "List truncated",
             inspector_title: "Folder",
@@ -333,6 +323,7 @@ fn append_tree_rows(
     depth: u8,
     expanded: &HashSet<&str>,
     selected_file: Option<&str>,
+    compact_split: bool,
     sort_col: usize,
     sort_asc: bool,
     locale: glimpse_plugin_sdk::Locale,
@@ -425,14 +416,31 @@ fn append_tree_rows(
             }
         };
 
-        let mod_text = entry
-            .modified_epoch
-            .map(format_epoch_utc)
-            .unwrap_or_else(|| "—".to_string());
         let size_text = if entry.is_dir {
             format_subdir_summary(locale, entry.child_dirs, entry.child_files)
         } else {
             format_bytes(entry.size)
+        };
+
+        let cells = if compact_split {
+            vec![
+                GridCell::Node {
+                    node: Box::new(name_node),
+                },
+                GridCell::Text { text: size_text },
+            ]
+        } else {
+            let mod_text = entry
+                .modified_epoch
+                .map(format_epoch_utc)
+                .unwrap_or_else(|| "—".to_string());
+            vec![
+                GridCell::Node {
+                    node: Box::new(name_node),
+                },
+                GridCell::Text { text: mod_text },
+                GridCell::Text { text: size_text },
+            ]
         };
 
         let on_click = if entry.is_dir {
@@ -446,13 +454,7 @@ fn append_tree_rows(
             depth,
             selected: is_selected,
             searchable_text: entry.name.clone(),
-            cells: vec![
-                GridCell::Node {
-                    node: Box::new(name_node),
-                },
-                GridCell::Text { text: mod_text },
-                GridCell::Text { text: size_text },
-            ],
+            cells,
             on_click: Some(on_click),
         });
 
@@ -464,12 +466,17 @@ fn append_tree_rows(
                 *truncated = true;
             }
             if sub.entries.is_empty() && rows.len() < MAX_TOTAL_VISIBLE_ROWS {
-                rows.push(GridRow {
-                    id: format!("{full_str}::__empty__"),
-                    depth: depth + 1,
-                    selected: false,
-                    searchable_text: String::new(),
-                    cells: vec![
+                let empty_cells = if compact_split {
+                    vec![
+                        GridCell::Node {
+                            node: Box::new(UiNode::muted_text(s.empty_folder)),
+                        },
+                        GridCell::Text {
+                            text: String::new(),
+                        },
+                    ]
+                } else {
+                    vec![
                         GridCell::Node {
                             node: Box::new(UiNode::muted_text(s.empty_folder)),
                         },
@@ -479,7 +486,14 @@ fn append_tree_rows(
                         GridCell::Text {
                             text: String::new(),
                         },
-                    ],
+                    ]
+                };
+                rows.push(GridRow {
+                    id: format!("{full_str}::__empty__"),
+                    depth: depth + 1,
+                    selected: false,
+                    searchable_text: String::new(),
+                    cells: empty_cells,
                     on_click: None,
                 });
             } else {
@@ -488,6 +502,7 @@ fn append_tree_rows(
                     depth + 1,
                     expanded,
                     selected_file,
+                    compact_split,
                     sort_col,
                     sort_asc,
                     locale,
@@ -509,6 +524,7 @@ pub fn open_folder(
     let s = folder_strings(locale);
     let root_scan = scan_directory(&probe.path, session.sort_col, session.sort_asc, cancel)?;
     let expanded_set: HashSet<&str> = session.expanded_dirs.iter().map(String::as_str).collect();
+    let compact_split = session.selected_file.is_some();
     let mut rows = Vec::with_capacity(root_scan.entries.len());
     let mut truncated = root_scan.truncated;
 
@@ -517,6 +533,7 @@ pub fn open_folder(
         0,
         &expanded_set,
         session.selected_file.as_deref(),
+        compact_split,
         session.sort_col,
         session.sort_asc,
         locale,
@@ -525,39 +542,75 @@ pub fn open_folder(
         cancel,
     );
 
+    let (columns, display_sort_col) = if compact_split {
+        let sort_idx = match session.sort_col {
+            0 => Some(0),
+            2 => Some(1),
+            _ => None,
+        };
+        (
+            vec![
+                GridColumn {
+                    id: "name".to_string(),
+                    label: s.col_name.to_string(),
+                    width_weight: 1.0,
+                    min_width: 110.0,
+                    max_width: None,
+                    align: TableAlignment::Left,
+                    sortable: true,
+                },
+                GridColumn {
+                    id: "size".to_string(),
+                    label: s.col_size_items.to_string(),
+                    width_weight: 0.0,
+                    min_width: 82.0,
+                    max_width: Some(108.0),
+                    align: TableAlignment::Right,
+                    sortable: true,
+                },
+            ],
+            sort_idx,
+        )
+    } else {
+        (
+            vec![
+                GridColumn {
+                    id: "name".to_string(),
+                    label: s.col_name.to_string(),
+                    width_weight: 1.0,
+                    min_width: 160.0,
+                    max_width: None,
+                    align: TableAlignment::Left,
+                    sortable: true,
+                },
+                GridColumn {
+                    id: "modified".to_string(),
+                    label: s.col_modified.to_string(),
+                    width_weight: 0.0,
+                    min_width: 126.0,
+                    max_width: Some(150.0),
+                    align: TableAlignment::Right,
+                    sortable: true,
+                },
+                GridColumn {
+                    id: "size".to_string(),
+                    label: s.col_size_items.to_string(),
+                    width_weight: 0.0,
+                    min_width: 108.0,
+                    max_width: Some(140.0),
+                    align: TableAlignment::Right,
+                    sortable: true,
+                },
+            ],
+            Some(session.sort_col),
+        )
+    };
+
     let grid = UiNode::DataGrid {
         id: "folder-grid".to_string(),
-        columns: vec![
-            GridColumn {
-                id: "name".to_string(),
-                label: s.col_name.to_string(),
-                width_weight: 1.0,
-                min_width: 180.0,
-                max_width: None,
-                align: TableAlignment::Left,
-                sortable: true,
-            },
-            GridColumn {
-                id: "modified".to_string(),
-                label: s.col_modified.to_string(),
-                width_weight: 0.0,
-                min_width: 126.0,
-                max_width: Some(150.0),
-                align: TableAlignment::Right,
-                sortable: true,
-            },
-            GridColumn {
-                id: "size".to_string(),
-                label: s.col_size_items.to_string(),
-                width_weight: 0.0,
-                min_width: 112.0,
-                max_width: Some(140.0),
-                align: TableAlignment::Right,
-                sortable: true,
-            },
-        ],
+        columns,
         rows,
-        sort_col: Some(session.sort_col),
+        sort_col: display_sort_col,
         sort_asc: session.sort_asc,
         striped: false,
         compact: false,
@@ -572,14 +625,15 @@ pub fn open_folder(
             .map(|n| n.to_string_lossy().into_owned());
         UiNode::Split {
             id: "folder-split".to_string(),
-            left_width: 340.0,
-            min_left_width: 220.0,
-            max_left_width: 640.0,
+            left_width: 300.0,
+            min_left_width: 200.0,
+            max_left_width: 560.0,
             left: Box::new(grid),
             right: Box::new(UiNode::EmbeddedPreview {
                 slot_id: "folder-child".to_string(),
                 target: EmbeddedTarget::Path { path: sel_path },
                 title_override,
+                on_close: Some(EventTarget::plugin("close_preview")),
             }),
         }
     } else {
@@ -605,18 +659,6 @@ pub fn open_folder(
             primary: false,
             disabled: false,
             action: EventTarget::plugin("collapse_all"),
-        });
-    }
-    if session.selected_file.is_some() {
-        view.header_items.push(HeaderItem::Button {
-            id: "close-split".to_string(),
-            icon: Some(IconToken::Close),
-            label: Some(s.close_split.to_string()),
-            tooltip: Some(s.close_split_tip.to_string()),
-            active: false,
-            primary: false,
-            disabled: false,
-            action: EventTarget::plugin("close_preview"),
         });
     }
     view.header_items.push(HeaderItem::Button {
@@ -686,7 +728,8 @@ mod tests {
         )
         .unwrap();
         match &view.body {
-            UiNode::DataGrid { rows, .. } => {
+            UiNode::DataGrid { columns, rows, .. } => {
+                assert_eq!(columns.len(), 3);
                 assert_eq!(rows.len(), 3);
                 assert_eq!(rows[0].searchable_text, "empty-sub");
                 assert!(matches!(&rows[0].cells[2], GridCell::Text { text } if text == "Empty"));
@@ -697,16 +740,32 @@ mod tests {
             other => panic!("expected DataGrid, got {other:?}"),
         }
 
-        // Selecting a file produces a Split with EmbeddedPreview!
+        // Selecting a file produces a Split with compact 2-column left grid and EmbeddedPreview.on_close!
         let sel = FolderSession {
             selected_file: Some(readme.to_string_lossy().into_owned()),
             ..Default::default()
         };
         let split_view = open_folder(&probe, &sel, Locale::ZhCn, &CancelToken::new()).unwrap();
         assert_eq!(split_view.inspector_sections[0].title, "文件夹");
+        assert!(
+            !split_view
+                .header_items
+                .iter()
+                .any(|h| matches!(h, HeaderItem::Button { id, .. } if id == "close-split")),
+            "split plugins must rely on host Back button + EmbeddedPreview.on_close"
+        );
         match split_view.body {
-            UiNode::Split { right, .. } => {
-                assert!(matches!(*right, UiNode::EmbeddedPreview { .. }));
+            UiNode::Split { left, right, .. } => {
+                assert!(
+                    matches!(*left, UiNode::DataGrid { ref columns, .. } if columns.len() == 2)
+                );
+                assert!(matches!(
+                    *right,
+                    UiNode::EmbeddedPreview {
+                        on_close: Some(EventTarget::Plugin { ref event_id, .. }),
+                        ..
+                    } if event_id == "close_preview"
+                ));
             }
             other => panic!("expected Split with EmbeddedPreview, got {other:?}"),
         }

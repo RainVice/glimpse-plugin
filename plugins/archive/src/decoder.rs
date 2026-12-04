@@ -154,6 +154,7 @@ fn build_archive_tree(entries: &[ArchiveEntry]) -> TreeNode {
     root
 }
 
+#[allow(clippy::too_many_arguments)]
 fn flatten_tree(
     node: &TreeNode,
     prefix: &str,
@@ -161,8 +162,11 @@ fn flatten_tree(
     expand_all: bool,
     expanded: &HashSet<&str>,
     selected_entry: Option<&str>,
+    compact_split: bool,
+    locale: glimpse_plugin_sdk::Locale,
     rows: &mut Vec<GridRow>,
 ) {
+    use glimpse_plugin_sdk::Locale;
     for (dir_name, child) in &node.dirs {
         let key = if prefix.is_empty() {
             dir_name.clone()
@@ -215,25 +219,40 @@ fn flatten_tree(
             ],
         };
 
+        let count_label = match locale {
+            Locale::ZhCn => format!("{child_count} 项"),
+            Locale::ZhTw => format!("{child_count} 項"),
+            Locale::Ja => format!("{child_count} 件"),
+            Locale::En => format!(
+                "{child_count} {}",
+                if child_count == 1 { "item" } else { "items" }
+            ),
+        };
+        let dir_cells = if compact_split {
+            vec![
+                GridCell::Node {
+                    node: Box::new(name_node),
+                },
+                GridCell::Text { text: count_label },
+            ]
+        } else {
+            vec![
+                GridCell::Node {
+                    node: Box::new(name_node),
+                },
+                GridCell::Text { text: count_label },
+                GridCell::Text {
+                    text: "—".to_string(),
+                },
+            ]
+        };
+
         rows.push(GridRow {
             id: format!("dir:{key}"),
             depth,
             selected: false,
             searchable_text: key.clone(),
-            cells: vec![
-                GridCell::Node {
-                    node: Box::new(name_node),
-                },
-                GridCell::Text {
-                    text: format!(
-                        "{child_count} {}",
-                        if child_count == 1 { "item" } else { "items" }
-                    ),
-                },
-                GridCell::Text {
-                    text: "—".to_string(),
-                },
-            ],
+            cells: dir_cells,
             on_click: Some(EventTarget::plugin_with("toggle_dir", key.clone())),
         });
 
@@ -245,6 +264,8 @@ fn flatten_tree(
                 expand_all,
                 expanded,
                 selected_entry,
+                compact_split,
+                locale,
                 rows,
             );
         }
@@ -284,12 +305,17 @@ fn flatten_tree(
             ],
         };
 
-        rows.push(GridRow {
-            id: format!("file:{}", entry.path),
-            depth,
-            selected: is_selected,
-            searchable_text: entry.path.clone(),
-            cells: vec![
+        let file_cells = if compact_split {
+            vec![
+                GridCell::Node {
+                    node: Box::new(name_node),
+                },
+                GridCell::Text {
+                    text: format_bytes(entry.uncompressed_size),
+                },
+            ]
+        } else {
+            vec![
                 GridCell::Node {
                     node: Box::new(name_node),
                 },
@@ -303,7 +329,15 @@ fn flatten_tree(
                         "—".to_string()
                     },
                 },
-            ],
+            ]
+        };
+
+        rows.push(GridRow {
+            id: format!("file:{}", entry.path),
+            depth,
+            selected: is_selected,
+            searchable_text: entry.path.clone(),
+            cells: file_cells,
             on_click: Some(EventTarget::plugin_with(
                 "preview_entry",
                 entry.path.clone(),
@@ -320,8 +354,6 @@ struct ArchiveStrings {
     collapse_all: &'static str,
     expand_all: &'static str,
     toggle_tree_tip: &'static str,
-    close_split: &'static str,
-    close_split_tip: &'static str,
     inspector_title: &'static str,
     prop_format: &'static str,
     prop_entries: &'static str,
@@ -341,8 +373,6 @@ fn archive_strings(locale: glimpse_plugin_sdk::Locale) -> ArchiveStrings {
             collapse_all: "全部折叠",
             expand_all: "全部展开",
             toggle_tree_tip: "展开或折叠压缩包目录树",
-            close_split: "关闭分栏",
-            close_split_tip: "关闭内嵌条目预览",
             inspector_title: "压缩包",
             prop_format: "格式",
             prop_entries: "条目数",
@@ -358,8 +388,6 @@ fn archive_strings(locale: glimpse_plugin_sdk::Locale) -> ArchiveStrings {
             collapse_all: "全部摺疊",
             expand_all: "全部展開",
             toggle_tree_tip: "展開或摺疊壓縮檔目錄樹",
-            close_split: "關閉分割",
-            close_split_tip: "關閉內嵌項目預覽",
             inspector_title: "壓縮檔",
             prop_format: "格式",
             prop_entries: "項目數",
@@ -375,8 +403,6 @@ fn archive_strings(locale: glimpse_plugin_sdk::Locale) -> ArchiveStrings {
             collapse_all: "すべて折りたたむ",
             expand_all: "すべて展開",
             toggle_tree_tip: "アーカイブのフォルダツリーを切替",
-            close_split: "分割を閉じる",
-            close_split_tip: "埋め込みエントリプレビューを閉じる",
             inspector_title: "アーカイブ",
             prop_format: "形式",
             prop_entries: "エントリ数",
@@ -392,8 +418,6 @@ fn archive_strings(locale: glimpse_plugin_sdk::Locale) -> ArchiveStrings {
             collapse_all: "Collapse All",
             expand_all: "Expand All",
             toggle_tree_tip: "Toggle archive folder tree expansion",
-            close_split: "Close Split",
-            close_split_tip: "Close embedded entry preview",
             inspector_title: "Archive",
             prop_format: "Format",
             prop_entries: "Entries",
@@ -452,6 +476,7 @@ pub fn open_archive(
         "—".to_string()
     };
 
+    let compact_split = session.selected_entry.is_some() && session.extracted_temp.is_some();
     let tree = build_archive_tree(&entries);
     let expanded_set: HashSet<&str> = session.expanded_dirs.iter().map(String::as_str).collect();
     let mut rows = Vec::new();
@@ -462,17 +487,39 @@ pub fn open_archive(
         session.expand_all,
         &expanded_set,
         session.selected_entry.as_deref(),
+        compact_split,
+        locale,
         &mut rows,
     );
 
-    let grid = UiNode::DataGrid {
-        id: "archive-grid".to_string(),
-        columns: vec![
+    let columns = if compact_split {
+        vec![
             GridColumn {
                 id: "name".to_string(),
                 label: s.col_entry.to_string(),
                 width_weight: 1.0,
-                min_width: 180.0,
+                min_width: 110.0,
+                max_width: None,
+                align: TableAlignment::Left,
+                sortable: false,
+            },
+            GridColumn {
+                id: "uncompressed".to_string(),
+                label: s.col_uncompressed.to_string(),
+                width_weight: 0.0,
+                min_width: 80.0,
+                max_width: Some(104.0),
+                align: TableAlignment::Right,
+                sortable: false,
+            },
+        ]
+    } else {
+        vec![
+            GridColumn {
+                id: "name".to_string(),
+                label: s.col_entry.to_string(),
+                width_weight: 1.0,
+                min_width: 160.0,
                 max_width: None,
                 align: TableAlignment::Left,
                 sortable: false,
@@ -495,7 +542,12 @@ pub fn open_archive(
                 align: TableAlignment::Right,
                 sortable: false,
             },
-        ],
+        ]
+    };
+
+    let grid = UiNode::DataGrid {
+        id: "archive-grid".to_string(),
+        columns,
         rows,
         sort_col: None,
         sort_asc: true,
@@ -514,9 +566,9 @@ pub fn open_archive(
             .unwrap_or_else(|| sel_entry.clone());
         UiNode::Split {
             id: "archive-split".to_string(),
-            left_width: 340.0,
-            min_left_width: 220.0,
-            max_left_width: 640.0,
+            left_width: 300.0,
+            min_left_width: 200.0,
+            max_left_width: 560.0,
             left: Box::new(grid),
             right: Box::new(UiNode::EmbeddedPreview {
                 slot_id: "archive-entry".to_string(),
@@ -525,6 +577,7 @@ pub fn open_archive(
                     display_name: sel_entry.clone(),
                 },
                 title_override: Some(leaf),
+                on_close: Some(EventTarget::plugin("close_preview")),
             }),
         }
     } else {
@@ -569,18 +622,6 @@ pub fn open_archive(
             "expand_all"
         }),
     });
-    if session.selected_entry.is_some() {
-        view.header_items.push(HeaderItem::Button {
-            id: "close-split".to_string(),
-            icon: Some(IconToken::Close),
-            label: Some(s.close_split.to_string()),
-            tooltip: Some(s.close_split_tip.to_string()),
-            active: false,
-            primary: false,
-            disabled: false,
-            action: EventTarget::plugin("close_preview"),
-        });
-    }
 
     let mut fmt_item = StatusItem::left("archive-fmt", format_label.clone());
     fmt_item.priority = 10;

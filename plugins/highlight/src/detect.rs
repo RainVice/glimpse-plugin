@@ -15,8 +15,17 @@ fn is_plain_text_syntax(syntax: &SyntaxReference) -> bool {
     syntax.name.eq_ignore_ascii_case("Plain Text")
 }
 
+fn strip_auto_tag(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    let without_tag = trimmed
+        .split_once(" (")
+        .map(|(head, _)| head.trim())
+        .unwrap_or(trimmed);
+    without_tag.trim_start_matches('.')
+}
+
 fn normalize_token(raw: &str) -> &str {
-    let token = raw.trim().trim_start_matches('.');
+    let token = strip_auto_tag(raw);
     match token.to_ascii_lowercase().as_str() {
         // Shell family — ensure bash/sh/zsh/shell/console/shellsession ALWAYS resolve crisply!
         "sh" | "bash" | "zsh" | "ksh" | "ash" | "shell" | "shellscript" | "shell-script"
@@ -56,7 +65,9 @@ pub(crate) fn resolve_tier1_explicit(
 ) -> Option<ResolvedSyntax> {
     let ss = syntax_set();
     let lower_name = file_name.to_ascii_lowercase();
-    let raw_hint = hint_ext_or_token.map(str::trim).filter(|s| !s.is_empty());
+    let raw_hint = hint_ext_or_token
+        .map(strip_auto_tag)
+        .filter(|s| !s.is_empty());
 
     // Skip explicit `.txt` / `"text"` / `"plaintext"` so Tier 2/3 can auto-detect embedded code!
     if let Some(h) = raw_hint
@@ -77,7 +88,7 @@ pub(crate) fn resolve_tier1_explicit(
                     label: "PowerShell".to_string(),
                 });
             }
-            "iss" | "innosetup" => {
+            "iss" | "innosetup" | "inno setup" => {
                 return Some(ResolvedSyntax::Special {
                     kind: SpecialSyntax::InnoSetup,
                     label: "Inno Setup".to_string(),
@@ -198,26 +209,48 @@ pub(crate) fn resolve_tier2_first_line(content: &str) -> Option<ResolvedSyntax> 
     None
 }
 
+fn is_pure_comment_line(line: &str) -> bool {
+    line.starts_with("//")
+        || line.starts_with("/*")
+        || line.starts_with('*')
+        || line.starts_with("*/")
+        || line.starts_with("<!--")
+}
+
 pub(crate) fn resolve_tier3_heuristic(content: &str) -> Option<ResolvedSyntax> {
     let sample_end = content
         .char_indices()
-        .take_while(|(i, _)| *i < 4096)
+        .take_while(|(i, _)| *i < 16_384)
         .last()
         .map(|(i, ch)| i + ch.len_utf8())
         .unwrap_or(0);
     let sample = &content[..sample_end];
 
-    let lines: Vec<&str> = sample
+    let all_non_empty: Vec<&str> = sample
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
-        .take(40)
+        .take(120)
         .collect();
-    if lines.is_empty() {
+    if all_non_empty.is_empty() {
         return None;
     }
 
+    // Prefer up to 80 code-bearing lines (skipping long copyright/license comment headers).
+    let non_comment: Vec<&str> = all_non_empty
+        .iter()
+        .copied()
+        .filter(|l| !is_pure_comment_line(l))
+        .take(80)
+        .collect();
+    let lines: Vec<&str> = if non_comment.is_empty() {
+        all_non_empty.into_iter().take(80).collect()
+    } else {
+        non_comment
+    };
+
     let first = lines[0].trim_start_matches('\u{FEFF}');
+    let trimmed_full = sample.trim_start_matches('\u{FEFF}').trim();
 
     // 1. Mermaid diagram header
     if looks_like_mermaid(content) {
@@ -227,7 +260,12 @@ pub(crate) fn resolve_tier3_heuristic(content: &str) -> Option<ResolvedSyntax> {
         });
     }
 
-    // 2. Diff / unified patch
+    // 2. PHP tag
+    if lines.iter().any(|l| l.starts_with("<?php")) {
+        return resolve_two_face_auto("php", "PHP");
+    }
+
+    // 3. Diff / unified patch
     if lines.iter().any(|l| l.starts_with("diff --git "))
         || (lines.iter().any(|l| l.starts_with("--- "))
             && lines.iter().any(|l| l.starts_with("+++ "))
@@ -236,17 +274,21 @@ pub(crate) fn resolve_tier3_heuristic(content: &str) -> Option<ResolvedSyntax> {
         return resolve_two_face_auto("diff", "Diff");
     }
 
-    // 3. JSON object / array
+    // 4. JSON object / array (exact parse for bounded payloads + streaming prefix check for large/truncated files)
     if (first.starts_with('{') || first.starts_with('['))
-        && sample.contains("\":")
-        && (sample.trim_end().ends_with('}')
-            || sample.trim_end().ends_with(']')
-            || lines.len() >= 2)
+        && ((trimmed_full.len() <= 16_384
+            && serde_json::from_str::<serde_json::Value>(trimmed_full)
+                .is_ok_and(|v| v.is_object() || v.is_array()))
+            || (sample.contains("\":")
+                && (sample.trim_end().ends_with('}')
+                    || sample.trim_end().ends_with(']')
+                    || lines.len() >= 2
+                    || sample.len() >= 128)))
     {
         return resolve_two_face_auto("json", "JSON");
     }
 
-    // 4. HTML / XML
+    // 5. HTML / XML
     let lower_sample = sample.to_ascii_lowercase();
     if lower_sample.contains("<!doctype html")
         || lower_sample.contains("<html")
@@ -261,7 +303,7 @@ pub(crate) fn resolve_tier3_heuristic(content: &str) -> Option<ResolvedSyntax> {
         return resolve_two_face_auto("xml", "XML");
     }
 
-    // 5. Dockerfile
+    // 6. Dockerfile
     if lines.iter().any(|l| l.starts_with("FROM "))
         && lines.iter().any(|l| {
             l.starts_with("RUN ")
@@ -274,8 +316,9 @@ pub(crate) fn resolve_tier3_heuristic(content: &str) -> Option<ResolvedSyntax> {
         return resolve_two_face_auto("Dockerfile", "Dockerfile");
     }
 
-    // 6. Score-based detection across common languages
+    // 7. Score-based detection across common languages
     let mut score_bash = 0i32;
+    let mut score_bat = 0i32;
     let mut score_ps = 0i32;
     let mut score_sql = 0i32;
     let mut score_rust = 0i32;
@@ -284,6 +327,12 @@ pub(crate) fn resolve_tier3_heuristic(content: &str) -> Option<ResolvedSyntax> {
     let mut score_js = 0i32;
     let mut score_go = 0i32;
     let mut score_cpp = 0i32;
+    let mut score_java = 0i32;
+    let mut score_cs = 0i32;
+    let mut score_css = 0i32;
+    let mut score_rb = 0i32;
+    let mut score_lua = 0i32;
+    let mut score_md = 0i32;
     let mut score_toml = 0i32;
     let mut score_yaml = 0i32;
     let mut score_ini = 0i32;
@@ -331,6 +380,20 @@ pub(crate) fn resolve_tier3_heuristic(content: &str) -> Option<ResolvedSyntax> {
             score_bash += 1;
         }
 
+        // Windows Batch / CMD
+        if low == "@echo off"
+            || low.starts_with("@echo ")
+            || low.starts_with("setlocal")
+            || low.starts_with("endlocal")
+            || low.starts_with("goto :")
+            || low.starts_with("set /p ")
+            || low.starts_with("set /a ")
+            || low.starts_with("rem ")
+            || (low.starts_with("if exist ") && low.contains('('))
+        {
+            score_bat += 3;
+        }
+
         // PowerShell
         if low.contains("write-host")
             || low.contains("get-childitem")
@@ -369,6 +432,7 @@ pub(crate) fn resolve_tier3_heuristic(content: &str) -> Option<ResolvedSyntax> {
             || line.starts_with("use std::")
             || line.starts_with("#[derive(")
             || line.contains("let mut ")
+            || line.contains("println!(")
         {
             score_rust += 3;
         }
@@ -376,8 +440,8 @@ pub(crate) fn resolve_tier3_heuristic(content: &str) -> Option<ResolvedSyntax> {
         // Python
         if (line.starts_with("def ") && line.ends_with(':'))
             || (line.starts_with("class ") && line.ends_with(':'))
-            || line.starts_with("from ") && line.contains(" import ")
-            || line.starts_with("import ") && !line.contains('{') && !line.ends_with(';')
+            || (line.starts_with("from ") && line.contains(" import "))
+            || (line.starts_with("import ") && !line.contains('{') && !line.ends_with(';'))
             || line.starts_with("elif ")
             || line.starts_with("if __name__ ==")
         {
@@ -394,14 +458,20 @@ pub(crate) fn resolve_tier3_heuristic(content: &str) -> Option<ResolvedSyntax> {
             score_ts += 3;
         }
         if line.starts_with("const ")
+            || line.starts_with("let ") && line.ends_with(';')
             || line.starts_with("export default ")
             || line.starts_with("export function ")
             || line.starts_with("function ")
             || line.starts_with("import {")
             || line.contains("console.log(")
             || line.contains(" => {")
+            || line.contains("document.querySelector")
         {
-            score_js += 2;
+            score_js += if line.contains("console.log(") || line.starts_with("export function ") {
+                3
+            } else {
+                2
+            };
             score_ts += 1;
         }
 
@@ -420,8 +490,75 @@ pub(crate) fn resolve_tier3_heuristic(content: &str) -> Option<ResolvedSyntax> {
             || line.contains("std::")
             || line.contains("int main(")
             || line.contains("printf(")
+            || line.starts_with("#define ")
+            || line.starts_with("typedef ")
         {
             score_cpp += 3;
+        }
+
+        // Java
+        if line.starts_with("import java.")
+            || line.starts_with("import javax.")
+            || line.contains("public static void main(")
+            || line.contains("System.out.println(")
+            || (line.starts_with("public class ") && line.ends_with('{'))
+        {
+            score_java += 3;
+        }
+
+        // C#
+        if line.starts_with("using System")
+            || line.contains("Console.WriteLine(")
+            || line.contains("public async Task")
+            || (line.starts_with("namespace ") && (line.ends_with(';') || line.ends_with('{')))
+        {
+            score_cs += 3;
+        }
+
+        // CSS
+        if line.starts_with("@media ")
+            || line.starts_with("@keyframes ")
+            || line.starts_with(":root {")
+            || ((line.starts_with('.') || line.starts_with('#')) && line.ends_with('{'))
+            || (line.ends_with(';')
+                && (low.starts_with("display:")
+                    || low.starts_with("color:")
+                    || low.starts_with("background-color:")
+                    || low.starts_with("font-size:")
+                    || low.starts_with("padding:")
+                    || low.starts_with("margin:")))
+        {
+            score_css += 2;
+        }
+
+        // Ruby
+        if line.starts_with("require '")
+            || line.starts_with("require \"")
+            || line.starts_with("attr_accessor ")
+            || line.starts_with("puts ")
+            || (line.starts_with("def ") && !line.ends_with(':'))
+        {
+            score_rb += 2;
+        }
+
+        // Lua
+        if line.starts_with("local function ")
+            || (line.starts_with("local ") && line.contains(" = "))
+            || line.starts_with("elseif ")
+        {
+            score_lua += 3;
+        }
+
+        // Markdown embedded in `.txt` / extensionless files
+        if line.starts_with("```")
+            || line.starts_with("## ")
+            || line.starts_with("### ")
+            || line.starts_with("- [ ] ")
+            || line.starts_with("- [x] ")
+        {
+            score_md += 2;
+        } else if line.starts_with("# ") && !line.starts_with("#!") {
+            score_md += 1;
         }
 
         // TOML vs INI vs YAML
@@ -469,20 +606,27 @@ pub(crate) fn resolve_tier3_heuristic(content: &str) -> Option<ResolvedSyntax> {
         (score_js, "js", "JavaScript"),
         (score_go, "go", "Go"),
         (score_cpp, "cpp", "C++"),
+        (score_java, "java", "Java"),
+        (score_cs, "cs", "C#"),
+        (score_css, "css", "CSS"),
+        (score_rb, "rb", "Ruby"),
+        (score_lua, "lua", "Lua"),
         (score_sql, "sql", "SQL"),
+        (score_bat, "bat", "Batch"),
         (score_ps, "__ps__", "PowerShell"),
         (score_bash, "sh", "Bash"),
         (score_toml, "toml", "TOML"),
         (score_ini, "ini", "INI"),
         (score_yaml, "yaml", "YAML"),
+        (score_md, "md", "Markdown"),
         (score_log, "__log__", "Log"),
     ];
 
     let (best_score, ext, label) = candidates.into_iter().max_by_key(|(score, _, _)| *score)?;
 
-    // Require strong confidence (>= 3, or >= 4 for YAML/Bash to prevent prose false positives)
+    // Require strong confidence (>= 3, or >= 4 for YAML/Markdown/CSS to prevent prose false positives)
     let threshold = match ext {
-        "yaml" => 4,
+        "yaml" | "md" | "css" => 4,
         _ => 3,
     };
     if best_score < threshold {

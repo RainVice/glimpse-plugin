@@ -572,4 +572,74 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(lines[0].is_empty());
     }
+
+    #[test]
+    fn resolves_auto_and_shebang_tagged_hints_and_expanded_tier3_languages() {
+        let cancel = CancelToken::new();
+
+        // Viewport highlight slices pass back `language = "JSON (auto)"` / `"PowerShell (shebang)"`.
+        let slice_json = highlight_with_left_context(
+            r#""key": 42}"#,
+            Some(r#"{"a": 1, "#),
+            Some("JSON (auto)"),
+            "payload.txt",
+            4,
+            false,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(slice_json.language.as_deref(), Some("JSON"));
+        assert!(slice_json.lines.is_some_and(|l| !l[0].is_empty()));
+
+        let slice_ps = highlight_with_left_context(
+            "Write-Host $env:TEMP\n",
+            None,
+            Some("PowerShell (shebang)"),
+            "script.txt",
+            4,
+            true,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(slice_ps.language.as_deref(), Some("PowerShell"));
+        assert!(slice_ps.lines.is_some_and(|l| !l[0].is_empty()));
+
+        // Tier 3 auto-detection for `.txt` & unknown extensions across newly added languages
+        assert_eq!(
+            detect_language("items.txt", Some("txt"), r#"["alpha", "beta", 42]"#).as_deref(),
+            Some("JSON (auto)")
+        );
+        assert_eq!(
+            detect_language(
+                "Main.txt",
+                Some("txt"),
+                "import java.util.List;\npublic class Main {\n  public static void main(String[] args) {}\n}\n"
+            )
+            .as_deref(),
+            Some("Java (auto)")
+        );
+        assert_eq!(
+            detect_language("run.txt", Some("txt"), "@echo off\nsetlocal\ngoto :eof\n").as_deref(),
+            Some("Batch (auto)")
+        );
+        assert_eq!(
+            detect_language("index.txt", Some("txt"), "<?php\necho 'hi';\n").as_deref(),
+            Some("PHP")
+        );
+        assert_eq!(
+            detect_language("index.txt", Some("txt"), "// comment\n<?php\necho 'hi';\n").as_deref(),
+            Some("PHP (auto)")
+        );
+
+        // Long comment header (>45 lines) must not hide actual Rust code below it.
+        let mut long_header = String::new();
+        for i in 0..50 {
+            long_header.push_str(&format!("// License line {i}\n"));
+        }
+        long_header.push_str("pub fn real_code() {\n    println!(\"detected\");\n}\n");
+        assert_eq!(
+            detect_language("snippet.txt", Some("txt"), &long_header).as_deref(),
+            Some("Rust (auto)")
+        );
+    }
 }
