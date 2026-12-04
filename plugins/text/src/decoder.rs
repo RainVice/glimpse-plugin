@@ -134,7 +134,7 @@ impl TextDecoder {
 
 impl Default for TextDecoder {
     fn default() -> Self {
-        Self::new(512 * 1024)
+        Self::new(2 * 1024 * 1024)
     }
 }
 
@@ -207,6 +207,22 @@ impl Decoder for TextDecoder {
     }
 }
 
+/// Drops up to 3 incomplete trailing UTF-8 bytes when a file was truncated at a byte boundary so
+/// valid UTF-8 documents are never misclassified as legacy encodings by `chardetng`.
+fn trim_incomplete_utf8_tail(raw: &mut Vec<u8>) {
+    if std::str::from_utf8(raw).is_ok() {
+        return;
+    }
+    let len = raw.len();
+    let max_trim = len.min(3);
+    for trim in 1..=max_trim {
+        if std::str::from_utf8(&raw[..len - trim]).is_ok() {
+            raw.truncate(len - trim);
+            return;
+        }
+    }
+}
+
 fn read_bounded_bytes(
     probe: &FileProbe,
     max_bytes: usize,
@@ -228,7 +244,11 @@ fn read_bounded_bytes(
         // and drop the mapping right away; no references outlive the mapping.
         if let Ok(mmap) = unsafe { Mmap::map(&file) } {
             let end = mmap.len().min(to_read);
-            return Ok((mmap[..end].to_vec(), truncated));
+            let mut out = mmap[..end].to_vec();
+            if truncated {
+                trim_incomplete_utf8_tail(&mut out);
+            }
+            return Ok((out, truncated));
         }
     }
 
@@ -246,6 +266,9 @@ fn read_bounded_bytes(
         offset += n;
     }
     raw.truncate(offset);
+    if truncated {
+        trim_incomplete_utf8_tail(&mut raw);
+    }
     Ok((raw, truncated))
 }
 
@@ -341,6 +364,35 @@ mod tests {
                 }
                 other => panic!("expected Text body for {name}, got {other:?}"),
             }
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preserves_utf8_when_bounded_truncation_splits_multibyte_char() {
+        let dir = std::env::temp_dir().join(format!("glimpse-text-utf8-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cjk.json");
+        // 10 Chinese chars = 30 UTF-8 bytes; cap at 10 bytes splits the 4th char.
+        fs::write(&path, "你好世界测试中文内容").unwrap();
+
+        let probe = FileProbe::from_path(&path).unwrap();
+        let doc = TextDecoder::new(10)
+            .decode(&probe, &CancelToken::new())
+            .unwrap();
+        match doc.body {
+            PreviewBody::Text {
+                content,
+                encoding,
+                truncated,
+                ..
+            } => {
+                assert!(truncated);
+                assert_eq!(encoding, "UTF-8");
+                assert_eq!(content, "你好世");
+            }
+            other => panic!("expected Text body, got {other:?}"),
         }
 
         let _ = fs::remove_dir_all(&dir);
