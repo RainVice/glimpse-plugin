@@ -1,0 +1,16 @@
+id = "dev.glimpse.binary"
+name = "Binary, Certificate & Crash Dump Inspector"
+version = "1.0.0-alpha.2"
+description = "Inspect PE/ELF/Mach-O/WebAssembly binaries (sections, imports, exports, security flags), X.509/PEM/DER/mobileprovision certificates with expiry badges, and Windows Minidump crash reports"
+repository = "https://github.com/RainVice/glimpse-plugin"
+runtime = "native"
+entry_windows = "glimpse_plugin_binary.dll"
+entry_macos = "libglimpse_plugin_binary.dylib"
+permissions = ["read_target_file"]
+
+[[capabilities]]
+name = "preview.open"
+priority = 78
+target = "file"
+extensions = ["exe", "dll", "sys", "so", "dylib", "elf", "o", "wasm", "cer", "crt", "pem", "der", "p12", "pfx", "mobileprovision", "dmp", "mdmp"]
+mime_prefixes = ["application/x-executable", "application/x-sharedlib", "application/wasm", "application/x-x509-ca-cert", "application/pkix-cert"]

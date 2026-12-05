@@ -1,0 +1,22 @@
+[package]
+name = "glimpse-plugin-binary"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native developer binary inspector for PE/ELF/Mach-O/Wasm executables, X.509/PEM/DER/mobileprovision certificates, and Windows Minidumps."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+glimpse-plugin-common.workspace = true
+glimpse-plugin-sdk.workspace = true
+goblin.workspace = true
+pem.workspace = true
+plist.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+x509-parser.workspace = true

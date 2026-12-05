@@ -1,0 +1,19 @@
+[package]
+name = "glimpse-plugin-utility"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse 5-in-1 utility previewer for BitTorrent (.torrent), subtitles (SRT/ASS/SSA/VTT), calendar/contacts (ICS/VCF), PostScript (EPS/PS), and HTML Help (CHM)."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+glimpse-plugin-common = { workspace = true, features = ["charset"] }
+glimpse-plugin-sdk.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
