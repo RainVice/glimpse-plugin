@@ -694,8 +694,8 @@ dependencies = [
 
 [[package]]
 name = "glimpse-core"
-version = "1.0.0-alpha.2"
-source = "git+https://github.com/RainVice/glimpse?rev=9b686c4c1ca05f7fc645fb6a33a3c151ee5f5dd1#9b686c4c1ca05f7fc645fb6a33a3c151ee5f5dd1"
+version = "1.0.0-alpha.4"
+source = "git+https://github.com/RainVice/glimpse?rev=8cedcf62bc9eed33aca1b766ba521b8fd451500d#8cedcf62bc9eed33aca1b766ba521b8fd451500d"
 dependencies = [
  "anyhow",
  "infer",
@@ -707,8 +707,8 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin"
-version = "1.0.0-alpha.2"
-source = "git+https://github.com/RainVice/glimpse?rev=9b686c4c1ca05f7fc645fb6a33a3c151ee5f5dd1#9b686c4c1ca05f7fc645fb6a33a3c151ee5f5dd1"
+version = "1.0.0-alpha.4"
+source = "git+https://github.com/RainVice/glimpse?rev=8cedcf62bc9eed33aca1b766ba521b8fd451500d#8cedcf62bc9eed33aca1b766ba521b8fd451500d"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -745,6 +745,19 @@ dependencies = [
  "anyhow",
  "glimpse-core",
  "glimpse-plugin-sdk",
+]
+
+[[package]]
+name = "glimpse-plugin-common"
+version = "1.0.0-alpha.2"
+dependencies = [
+ "anyhow",
+ "chardetng",
+ "encoding_rs",
+ "glimpse-plugin-sdk",
+ "serde",
+ "serde_json",
+ "zip",
 ]
 
 [[package]]
@@ -857,8 +870,8 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-sdk"
-version = "1.0.0-alpha.2"
-source = "git+https://github.com/RainVice/glimpse?rev=9b686c4c1ca05f7fc645fb6a33a3c151ee5f5dd1#9b686c4c1ca05f7fc645fb6a33a3c151ee5f5dd1"
+version = "1.0.0-alpha.4"
+source = "git+https://github.com/RainVice/glimpse?rev=8cedcf62bc9eed33aca1b766ba521b8fd451500d#8cedcf62bc9eed33aca1b766ba521b8fd451500d"
 dependencies = [
  "glimpse-core",
  "serde",

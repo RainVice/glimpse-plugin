@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/glimpse-plugin-common",
     "plugins/archive",
     "plugins/audio",
     "plugins/design",
@@ -27,11 +28,12 @@ license = "MIT OR Apache-2.0"
 anyhow = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+glimpse-plugin-common = { path = "crates/glimpse-plugin-common" }
 
 # Core SDK & v2 microkernel plugin host pinned to verified RainVice/glimpse commit
-glimpse-core = { git = "https://github.com/RainVice/glimpse", rev = "9b686c4c1ca05f7fc645fb6a33a3c151ee5f5dd1" }
-glimpse-plugin-sdk = { git = "https://github.com/RainVice/glimpse", rev = "9b686c4c1ca05f7fc645fb6a33a3c151ee5f5dd1" }
-glimpse-plugin = { git = "https://github.com/RainVice/glimpse", rev = "9b686c4c1ca05f7fc645fb6a33a3c151ee5f5dd1" }
+glimpse-core = { git = "https://github.com/RainVice/glimpse", rev = "8cedcf62bc9eed33aca1b766ba521b8fd451500d" }
+glimpse-plugin-sdk = { git = "https://github.com/RainVice/glimpse", rev = "8cedcf62bc9eed33aca1b766ba521b8fd451500d" }
+glimpse-plugin = { git = "https://github.com/RainVice/glimpse", rev = "8cedcf62bc9eed33aca1b766ba521b8fd451500d" }
 
 # Pure-Rust format decoding, syntax highlighting (ONLY used by plugins/highlight), formatting & Mermaid SVG rendering
 two-face = { version = "0.5", default-features = false, features = ["syntect-default-fancy"] }

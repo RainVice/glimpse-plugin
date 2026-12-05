@@ -1,0 +1,22 @@
+[package]
+name = "glimpse-plugin-common"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+charset = ["dep:chardetng", "dep:encoding_rs"]
+zip = ["dep:zip"]
+media-meta = []
+full = ["charset", "zip", "media-meta"]
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+glimpse-plugin-sdk.workspace = true
+chardetng = { workspace = true, optional = true }
+encoding_rs = { workspace = true, optional = true }
+zip = { workspace = true, optional = true }
