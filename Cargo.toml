@@ -42,7 +42,11 @@ pulldown-cmark = "0.13"
 chardetng = "0.1"
 encoding_rs = "0.8"
 memmap2 = "0.9"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "qoi", "tga", "hdr", "dds", "ff", "pnm"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "qoi", "tga", "hdr", "dds", "ff", "pnm", "exr"] }
+kamadak-exif = "0.6"
+wuff = "0.2"
+mathra = "1.12"
+quick-xml = "0.42"
 psd = "0.3"
 zip = { version = "9.9", default-features = false, features = ["deflate"] }
 tar = "0.4"

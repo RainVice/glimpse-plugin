@@ -194,3 +194,63 @@ pub fn base64_encode(input: &[u8]) -> String {
 pub fn data_uri(mime: &str, bytes: &[u8]) -> String {
     format!("data:{mime};base64,{}", base64_encode(bytes))
 }
+
+/// Standard RFC 4648 Base64 decoder (ignores ASCII whitespace, supports standard and URL-safe alphabets).
+/// Bounded by `max_output_bytes` to protect against memory exhaustion on untrusted inputs.
+pub fn base64_decode(input: &str, max_output_bytes: usize) -> Option<Vec<u8>> {
+    fn decode_char(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' | b'-' => Some(62),
+            b'/' | b'_' => Some(63),
+            _ => None,
+        }
+    }
+
+    let mut out = Vec::with_capacity((input.len() / 4 * 3).min(max_output_bytes));
+    let mut buf = [0u8; 4];
+    let mut count = 0usize;
+
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'=' {
+            break;
+        }
+        buf[count] = decode_char(b)?;
+        count += 1;
+        if count == 4 {
+            if out.len() + 3 > max_output_bytes {
+                return None;
+            }
+            out.push((buf[0] << 2) | (buf[1] >> 4));
+            out.push((buf[1] << 4) | (buf[2] >> 2));
+            out.push((buf[2] << 6) | buf[3]);
+            count = 0;
+        }
+    }
+
+    match count {
+        0 => Some(out),
+        1 => None,
+        2 => {
+            if out.len() + 1 > max_output_bytes {
+                return None;
+            }
+            out.push((buf[0] << 2) | (buf[1] >> 4));
+            Some(out)
+        }
+        3 => {
+            if out.len() + 2 > max_output_bytes {
+                return None;
+            }
+            out.push((buf[0] << 2) | (buf[1] >> 4));
+            out.push((buf[1] << 4) | (buf[2] >> 2));
+            Some(out)
+        }
+        _ => unreachable!(),
+    }
+}

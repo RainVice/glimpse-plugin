@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Glimpse native plugin for collapsible archive tree preview and on-demand entry extraction."
+description = "Glimpse native plugin for collapsible archive tree preview (ZIP, 7Z, TAR, GZ, BZ2, XZ, ZST, RAR, ISO 9660, Electron ASAR)."
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -14,6 +14,7 @@ anyhow.workspace = true
 bzip2-rs.workspace = true
 flate2.workspace = true
 glimpse-core.workspace = true
+glimpse-plugin-common.workspace = true
 glimpse-plugin-sdk.workspace = true
 lzma-rs.workspace = true
 ruzstd.workspace = true

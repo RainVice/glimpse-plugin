@@ -4,12 +4,13 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Glimpse native plugin for audio metadata, embedded album cover art, and WAV waveform preview."
+description = "Glimpse native plugin for streaming audio playback, Web Audio waveform/spectrum, metadata tags, and cover art."
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow.workspace = true
-glimpse-core.workspace = true
+glimpse-plugin-common = { workspace = true, features = ["media-meta"] }
 glimpse-plugin-sdk.workspace = true
+serde.workspace = true

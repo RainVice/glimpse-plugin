@@ -1,7 +1,7 @@
 id = "dev.glimpse.font"
 name = "Font Viewer"
 version = "1.0.0-alpha.2"
-description = "TrueType/OpenType/TTC font inspector with live native font-face waterfall rendering"
+description = "TrueType/OpenType/TTC/WOFF/WOFF2 font inspector with live waterfall rendering, TTC face switcher, and Unicode Glyph Map"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"
 entry_windows = "glimpse_plugin_font.dll"
@@ -12,5 +12,5 @@ permissions = ["read_target_file"]
 name = "preview.open"
 priority = 86
 target = "file"
-extensions = ["ttf", "otf", "ttc", "otc"]
+extensions = ["ttf", "otf", "ttc", "otc", "woff", "woff2"]
 mime_prefixes = ["font/"]

@@ -4,14 +4,14 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Glimpse native plugin for pure-Rust PDF rasterization and bookmark outline extraction."
+description = "Glimpse native plugin for pure-Rust PDF rasterization, 16-page windowed pagination, outline navigation, and text extraction."
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow.workspace = true
-glimpse-core.workspace = true
+glimpse-plugin-common.workspace = true
 glimpse-plugin-sdk.workspace = true
 hayro.workspace = true
 image.workspace = true

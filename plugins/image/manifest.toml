@@ -1,7 +1,7 @@
 id = "dev.glimpse.image"
 name = "Image Viewer"
 version = "1.0.0-alpha.2"
-description = "High-speed image viewer with EXIF auto-orientation, wheel zoom, drag pan, rotation, checkerboard, PSD, TGA, HDR, DDS, SVG, GIF, WebP"
+description = "High-speed image viewer with animated GIF/APNG/WebP playback, EXR, camera RAW, Aseprite, Excalidraw, AVIF/HEIC, EXIF camera metadata, and AI prompt inspector"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"
 entry_windows = "glimpse_plugin_image.dll"
@@ -12,5 +12,5 @@ permissions = ["read_target_file"]
 name = "preview.open"
 priority = 60
 target = "file"
-extensions = ["png", "jpg", "jpeg", "jpe", "webp", "gif", "svg", "bmp", "tif", "tiff", "ico", "pbm", "pgm", "ppm", "pnm", "psd", "qoi", "tga", "hdr", "dds", "ff"]
+extensions = ["png", "apng", "jpg", "jpeg", "jpe", "webp", "gif", "svg", "bmp", "tif", "tiff", "ico", "pbm", "pgm", "ppm", "pnm", "psd", "qoi", "tga", "hdr", "dds", "ff", "exr", "avif", "heic", "heif", "cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf", "pef", "ase", "aseprite", "excalidraw"]
 mime_prefixes = ["image/"]

@@ -4,14 +4,14 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Glimpse native plugin for lazy-loading hierarchical directory tree preview."
+description = "Glimpse native plugin for lazy-loading hierarchical directory tree, budgeted recursive size, filter, and Git repository inspector."
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow.workspace = true
-glimpse-core.workspace = true
+glimpse-plugin-common.workspace = true
 glimpse-plugin-sdk.workspace = true
 serde.workspace = true
 serde_json.workspace = true

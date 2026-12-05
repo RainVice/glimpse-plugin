@@ -10,16 +10,20 @@ use anyhow::{Context, Result, bail};
 use bzip2_rs::DecoderReader as Bz2Decoder;
 use flate2::read::GzDecoder;
 use glimpse_core::configure_no_window;
+use glimpse_plugin_common::{CommonKey, common_str, locale_of, ui::filter_bar};
 use glimpse_plugin_sdk::{
     Align, CancelToken, Direction, EmbeddedTarget, EventTarget, FileProbe, GridCell, GridColumn,
-    GridRow, HeaderItem, IconToken, InspectorField, InspectorSection, Justify, PluginView,
-    StatusItem, SurfaceStyle, TableAlignment, TextSize, TextWeight, UiNode, UiTone, format_bytes,
+    GridRow, HeaderItem, HostBridge, IconToken, InspectorField, InspectorSection, Justify,
+    PluginView, RenderContext, StatusItem, SurfaceStyle, TableAlignment, TextSize, TextWeight,
+    UiNode, UiTone, format_bytes,
 };
 use ruzstd::decoding::StreamingDecoder as ZstdDecoder;
 use serde::{Deserialize, Serialize};
 use sevenz_rust2::{ArchiveReader as SevenZReader, Password};
 
-const MAX_ARCHIVE_ENTRIES: usize = 500;
+use crate::iso_asar::{extract_asar_entry, extract_iso_entry, read_asar, read_iso};
+
+const MAX_ARCHIVE_ENTRIES: usize = 2_000;
 const MAX_NESTED_PREVIEW_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_STREAM_SCAN_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_RAR_HEADER_BYTES: usize = 64 * 1024;
@@ -35,10 +39,20 @@ pub struct ArchiveEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArchiveSession {
+    #[serde(default)]
     pub expanded_dirs: Vec<String>,
+    #[serde(default = "default_true")]
     pub expand_all: bool,
+    #[serde(default)]
     pub selected_entry: Option<String>,
+    #[serde(default)]
     pub extracted_temp: Option<String>,
+    #[serde(default)]
+    pub filter: String,
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 impl Default for ArchiveSession {
@@ -48,6 +62,7 @@ impl Default for ArchiveSession {
             expand_all: true,
             selected_entry: None,
             extracted_temp: None,
+            filter: String::new(),
         }
     }
 }
@@ -68,6 +83,8 @@ enum ArchiveKind {
     SingleXz,
     SingleZst,
     Rar,
+    Iso,
+    Asar,
 }
 
 impl ArchiveDecoder {
@@ -97,6 +114,7 @@ impl ArchiveDecoder {
                 "application/vnd.rar" | "application/x-rar-compressed" => {
                     return Some(ArchiveKind::Rar);
                 }
+                "application/x-iso9660-image" => return Some(ArchiveKind::Iso),
                 _ => {}
             }
         }
@@ -111,6 +129,8 @@ impl ArchiveDecoder {
             "xz" => Some(ArchiveKind::SingleXz),
             "zst" | "zstd" => Some(ArchiveKind::SingleZst),
             "rar" => Some(ArchiveKind::Rar),
+            "iso" => Some(ArchiveKind::Iso),
+            "asar" => Some(ArchiveKind::Asar),
             _ => None,
         }
     }
@@ -431,20 +451,27 @@ fn archive_strings(locale: glimpse_plugin_sdk::Locale) -> ArchiveStrings {
 pub fn open_archive(
     probe: &FileProbe,
     session: &ArchiveSession,
-    locale: glimpse_plugin_sdk::Locale,
+    ctx: &RenderContext,
+    _host: &HostBridge<'_>,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
     use glimpse_plugin_sdk::Locale;
     if probe.is_dir {
         bail!("archive plugin does not open directories");
     }
+    let locale = locale_of(ctx);
     let kind = ArchiveDecoder::detect(probe)
         .ok_or_else(|| anyhow::anyhow!("unsupported archive format"))?;
     let s = archive_strings(locale);
 
+    let mut is_encrypted = false;
     let (format_label, entries, total_entries, total_uncompressed, total_compressed, truncated) =
         match kind {
-            ArchiveKind::Zip => read_zip(probe, cancel)?,
+            ArchiveKind::Zip => {
+                let (res, enc) = read_zip(probe, cancel)?;
+                is_encrypted = enc;
+                res
+            }
             ArchiveKind::SevenZ => read_7z(probe, cancel)?,
             ArchiveKind::Tar => read_tar(File::open(&probe.path)?, "TAR", cancel)?,
             ArchiveKind::TarGz => {
@@ -467,6 +494,32 @@ pub fn open_archive(
             ArchiveKind::SingleXz => read_single_compressed(probe, "XZ", ".xz"),
             ArchiveKind::SingleZst => read_single_compressed(probe, "ZSTD", ".zst"),
             ArchiveKind::Rar => read_rar(probe, cancel)?,
+            ArchiveKind::Iso => {
+                let (mut entries, total, bytes) =
+                    read_iso(&probe.path, MAX_ARCHIVE_ENTRIES, cancel)?;
+                sort_archive_entries(&mut entries);
+                (
+                    "ISO 9660".to_string(),
+                    entries,
+                    total,
+                    bytes,
+                    probe.file_size,
+                    total > MAX_ARCHIVE_ENTRIES,
+                )
+            }
+            ArchiveKind::Asar => {
+                let (mut entries, total, bytes) =
+                    read_asar(&probe.path, MAX_ARCHIVE_ENTRIES, cancel)?;
+                sort_archive_entries(&mut entries);
+                (
+                    "Electron ASAR".to_string(),
+                    entries,
+                    total,
+                    bytes,
+                    probe.file_size,
+                    total > MAX_ARCHIVE_ENTRIES,
+                )
+            }
         };
 
     let ratio = if total_uncompressed > 0 && total_compressed > 0 {
@@ -476,15 +529,25 @@ pub fn open_archive(
         "—".to_string()
     };
 
+    let filter_q = session.filter.trim().to_ascii_lowercase();
+    let visible_entries: Vec<ArchiveEntry> = if filter_q.is_empty() {
+        entries
+    } else {
+        entries
+            .into_iter()
+            .filter(|e| e.path.to_ascii_lowercase().contains(&filter_q))
+            .collect()
+    };
+
     let compact_split = session.selected_entry.is_some() && session.extracted_temp.is_some();
-    let tree = build_archive_tree(&entries);
+    let tree = build_archive_tree(&visible_entries);
     let expanded_set: HashSet<&str> = session.expanded_dirs.iter().map(String::as_str).collect();
     let mut rows = Vec::new();
     flatten_tree(
         &tree,
         "",
         0,
-        session.expand_all,
+        session.expand_all || !filter_q.is_empty(),
         &expanded_set,
         session.selected_entry.as_deref(),
         compact_split,
@@ -660,7 +723,26 @@ pub fn open_archive(
             }),
         }
     } else {
-        grid
+        let bar = filter_bar(
+            "archive-filter",
+            &session.filter,
+            common_str(locale, CommonKey::FilterPlaceholder),
+            "filter",
+            Some(format!("{}", visible_entries.len())),
+        );
+        UiNode::Stack {
+            direction: Direction::Column,
+            gap: 0.0,
+            padding: 0.0,
+            align: Align::Stretch,
+            justify: Justify::Start,
+            surface: SurfaceStyle::None,
+            border: false,
+            rounded: false,
+            fill: true,
+            max_width: None,
+            children: vec![bar, grid],
+        }
     };
 
     let mut view = PluginView::new("dev.glimpse.archive", probe.file_name.clone(), body);
@@ -679,6 +761,12 @@ pub fn open_archive(
     });
     view.session_state = serde_json::to_string(session).ok();
 
+    if is_encrypted {
+        view.header_items.push(HeaderItem::Badge {
+            text: common_str(locale, CommonKey::Encrypted).to_string(),
+            tone: UiTone::Warning,
+        });
+    }
     view.header_items.push(HeaderItem::Button {
         id: "expand-toggle".to_string(),
         icon: Some(if session.expand_all {
@@ -736,17 +824,24 @@ pub fn open_archive(
         view.status_items.push(trunc);
     }
 
+    let mut fields = vec![
+        InspectorField::kv(s.prop_format, format_label),
+        InspectorField::kv(s.prop_entries, total_entries.to_string()),
+        InspectorField::kv(s.prop_archive_size, sz_arc),
+        InspectorField::kv(s.prop_uncompressed, sz_unp),
+        InspectorField::kv(s.prop_ratio, ratio),
+    ];
+    if is_encrypted {
+        fields.push(InspectorField::kv(
+            common_str(locale, CommonKey::Encrypted),
+            "Yes",
+        ));
+    }
     view.inspector_sections.push(InspectorSection {
         id: "archive-details".to_string(),
         title: s.inspector_title.to_string(),
         priority: 20,
-        fields: vec![
-            InspectorField::kv(s.prop_format, format_label),
-            InspectorField::kv(s.prop_entries, total_entries.to_string()),
-            InspectorField::kv(s.prop_archive_size, sz_arc),
-            InspectorField::kv(s.prop_uncompressed, sz_unp),
-            InspectorField::kv(s.prop_ratio, ratio),
-        ],
+        fields,
     });
 
     Ok(view)
@@ -794,19 +889,23 @@ fn read_single_compressed(probe: &FileProbe, label: &str, suffix: &str) -> Archi
     )
 }
 
-fn read_zip(probe: &FileProbe, cancel: &CancelToken) -> Result<ArchiveScanResult> {
+fn read_zip(probe: &FileProbe, cancel: &CancelToken) -> Result<(ArchiveScanResult, bool)> {
     let file = File::open(&probe.path)?;
     let mut archive = zip::ZipArchive::new(file)?;
     let total_entries = archive.len();
     let mut entries = Vec::with_capacity(total_entries.min(MAX_ARCHIVE_ENTRIES));
     let mut total_uncompressed = 0u64;
     let mut total_compressed = 0u64;
+    let mut any_encrypted = false;
 
     for i in 0..total_entries {
         if cancel.is_cancelled() {
             bail!("zip scan cancelled");
         }
         let item = archive.by_index_raw(i)?;
+        if item.encrypted() {
+            any_encrypted = true;
+        }
         let is_dir = item.is_dir();
         let uncompressed = item.size();
         let compressed = item.compressed_size();
@@ -825,12 +924,15 @@ fn read_zip(probe: &FileProbe, cancel: &CancelToken) -> Result<ArchiveScanResult
 
     sort_archive_entries(&mut entries);
     Ok((
-        "ZIP".to_string(),
-        entries,
-        total_entries,
-        total_uncompressed,
-        total_compressed,
-        total_entries > MAX_ARCHIVE_ENTRIES,
+        (
+            "ZIP".to_string(),
+            entries,
+            total_entries,
+            total_uncompressed,
+            total_compressed,
+            total_entries > MAX_ARCHIVE_ENTRIES,
+        ),
+        any_encrypted,
     ))
 }
 
@@ -1329,6 +1431,12 @@ pub fn extract_archive_entry_to_temp(archive_path: &Path, entry_path: &str) -> R
         ArchiveKind::Rar => {
             extract_rar_via_system_tool(archive_path, entry_path, &dest)?;
         }
+        ArchiveKind::Iso => {
+            extract_iso_entry(archive_path, entry_path, &dest, MAX_NESTED_PREVIEW_BYTES)?;
+        }
+        ArchiveKind::Asar => {
+            extract_asar_entry(archive_path, entry_path, &dest, MAX_NESTED_PREVIEW_BYTES)?;
+        }
     }
 
     Ok(dest)
@@ -1412,17 +1520,22 @@ mod tests {
         let view = open_archive(
             &probe,
             &ArchiveSession::default(),
-            glimpse_plugin_sdk::Locale::En,
+            &RenderContext::default(),
+            &HostBridge::noop(),
             &CancelToken::new(),
         )
         .unwrap();
         assert!(view.subtitle.as_deref().unwrap_or("").starts_with("ZIP"));
-        match &view.body {
-            UiNode::DataGrid { rows, .. } => {
-                assert!(rows.iter().any(|r| r.searchable_text == "src/main.rs"));
-            }
-            other => panic!("expected DataGrid body, got {other:?}"),
-        }
+        let has_main = view
+            .body
+            .find_map(&mut |n| match n {
+                UiNode::DataGrid { rows, .. } => {
+                    Some(rows.iter().any(|r| r.searchable_text == "src/main.rs"))
+                }
+                _ => None,
+            })
+            .unwrap_or(false);
+        assert!(has_main, "expected DataGrid with src/main.rs");
 
         let extracted = extract_archive_entry_to_temp(&zip_path, "src/main.rs").unwrap();
         assert_eq!(
@@ -1460,17 +1573,22 @@ mod tests {
         let view = open_archive(
             &probe,
             &ArchiveSession::default(),
-            glimpse_plugin_sdk::Locale::En,
+            &RenderContext::default(),
+            &HostBridge::noop(),
             &CancelToken::new(),
         )
         .unwrap();
         assert!(view.subtitle.as_deref().unwrap_or("").starts_with("TAR.XZ"));
-        match &view.body {
-            UiNode::DataGrid { rows, .. } => {
-                assert!(rows.iter().any(|r| r.searchable_text == "docs/readme.txt"));
-            }
-            other => panic!("expected DataGrid body, got {other:?}"),
-        }
+        let has_readme = view
+            .body
+            .find_map(&mut |n| match n {
+                UiNode::DataGrid { rows, .. } => {
+                    Some(rows.iter().any(|r| r.searchable_text == "docs/readme.txt"))
+                }
+                _ => None,
+            })
+            .unwrap_or(false);
+        assert!(has_readme, "expected docs/readme.txt row in DataGrid");
 
         let extracted = extract_archive_entry_to_temp(&txz_path, "docs/readme.txt").unwrap();
         assert_eq!(

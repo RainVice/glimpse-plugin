@@ -3,172 +3,320 @@ use std::{
     io::{Read, Seek, SeekFrom},
 };
 
-use anyhow::{Context, Result, bail};
-use glimpse_plugin_sdk::{
-    Align, CancelToken, Direction, FileProbe, IconToken, ImageFormatKind, InspectorField,
-    InspectorSection, Justify, MediaSource, PluginView, StatusItem, SurfaceStyle, TextSize,
-    TextWeight, UiNode, UiTone, VectorShape, format_bytes,
+use anyhow::{Result, bail};
+use glimpse_plugin_common::{
+    CommonKey, DispatchOutcome, common_str, locale_of,
+    media_meta::{format_duration, probe_media_meta},
+    tr,
+    ui::{data_uri, kv_section},
+    webview::{MediaPlayerKind, MediaPlayerMeta, build_media_player_html},
 };
+use glimpse_plugin_sdk::{
+    Align, CancelToken, Direction, EventTarget, FileProbe, HeaderItem, HostBridge, IconToken,
+    ImageFormatKind, Justify, Locale, MediaSource, PluginView, RenderContext, SegmentOption,
+    StatusItem, SurfaceStyle, TextSize, TextWeight, UiNode, UiTone, VectorShape, WebFrameSource,
+    format_bytes,
+};
+use serde::{Deserialize, Serialize};
 
 const MAX_TAG_SCAN_BYTES: usize = 8 * 1024 * 1024;
 const WAVEFORM_BARS: usize = 64;
 
-struct AudioStrings {
-    mono: &'static str,
-    stereo: &'static str,
-    mono_detail: &'static str,
-    stereo_detail: &'static str,
-    inspector_title: &'static str,
-    prop_format: &'static str,
-    prop_size: &'static str,
-    prop_title: &'static str,
-    prop_artist: &'static str,
-    prop_album: &'static str,
-    prop_duration: &'static str,
-    prop_sample_rate: &'static str,
-    prop_channels: &'static str,
-    prop_bitrate: &'static str,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioSession {
+    /// `"player"` (Web Audio hardware streaming player) or `"card"` (zero-WebView GPUI info card).
+    #[serde(default = "default_mode")]
+    pub mode: String,
 }
 
-fn audio_strings(locale: glimpse_plugin_sdk::Locale) -> AudioStrings {
-    use glimpse_plugin_sdk::Locale;
-    match locale {
-        Locale::ZhCn => AudioStrings {
-            mono: "单声道",
-            stereo: "立体声",
-            mono_detail: "单声道 (1 声道)",
-            stereo_detail: "立体声 (2 声道)",
-            inspector_title: "音频",
-            prop_format: "格式",
-            prop_size: "大小",
-            prop_title: "标题",
-            prop_artist: "艺术家",
-            prop_album: "专辑",
-            prop_duration: "时长",
-            prop_sample_rate: "采样率",
-            prop_channels: "声道",
-            prop_bitrate: "码率",
-        },
-        Locale::ZhTw => AudioStrings {
-            mono: "單聲道",
-            stereo: "立體聲",
-            mono_detail: "單聲道 (1 聲道)",
-            stereo_detail: "立體聲 (2 聲道)",
-            inspector_title: "音訊",
-            prop_format: "格式",
-            prop_size: "大小",
-            prop_title: "標題",
-            prop_artist: "演出者",
-            prop_album: "專輯",
-            prop_duration: "長度",
-            prop_sample_rate: "取樣率",
-            prop_channels: "聲道",
-            prop_bitrate: "位元率",
-        },
-        Locale::Ja => AudioStrings {
-            mono: "モノラル",
-            stereo: "ステレオ",
-            mono_detail: "モノラル (1 ch)",
-            stereo_detail: "ステレオ (2 ch)",
-            inspector_title: "オーディオ",
-            prop_format: "形式",
-            prop_size: "サイズ",
-            prop_title: "タイトル",
-            prop_artist: "アーティスト",
-            prop_album: "アルバム",
-            prop_duration: "再生時間",
-            prop_sample_rate: "サンプルレート",
-            prop_channels: "チャンネル",
-            prop_bitrate: "ビットレート",
-        },
-        Locale::En => AudioStrings {
-            mono: "Mono",
-            stereo: "Stereo",
-            mono_detail: "Mono (1 ch)",
-            stereo_detail: "Stereo (2 ch)",
-            inspector_title: "Audio",
-            prop_format: "Format",
-            prop_size: "Size",
-            prop_title: "Title",
-            prop_artist: "Artist",
-            prop_album: "Album",
-            prop_duration: "Duration",
-            prop_sample_rate: "Sample Rate",
-            prop_channels: "Channels",
-            prop_bitrate: "Bitrate",
-        },
+fn default_mode() -> String {
+    "player".to_string()
+}
+
+impl Default for AudioSession {
+    fn default() -> Self {
+        Self {
+            mode: default_mode(),
+        }
     }
+}
+
+#[derive(Default)]
+struct AudioTags {
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    cover_art: Option<(ImageFormatKind, Vec<u8>)>,
+    waveform: Vec<u8>,
+}
+
+pub fn dispatch_audio(
+    _probe: &FileProbe,
+    session: &mut AudioSession,
+    event_id: &str,
+    payload: Option<&str>,
+    _ctx: &RenderContext,
+    _host: &HostBridge<'_>,
+    _cancel: &CancelToken,
+) -> Result<DispatchOutcome> {
+    if event_id == "mode"
+        && let Some(m) = payload
+    {
+        session.mode = if m == "card" {
+            "card".to_string()
+        } else {
+            "player".to_string()
+        };
+        return Ok(DispatchOutcome::Render);
+    }
+    bail!("unknown audio event `{event_id}`")
 }
 
 pub fn open_audio(
     probe: &FileProbe,
-    locale: glimpse_plugin_sdk::Locale,
+    session: &AudioSession,
+    ctx: &RenderContext,
+    _host: &HostBridge<'_>,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
-    use glimpse_plugin_sdk::Locale;
     if probe.is_dir {
         bail!("audio plugin does not open directories");
     }
     if cancel.is_cancelled() {
         bail!("audio decode cancelled");
     }
-    let s = audio_strings(locale);
-
+    let locale = locale_of(ctx);
     let ext = probe.extension.as_deref().unwrap_or("audio");
-    let parsed = match ext {
-        "wav" => parse_wav(probe)?,
-        "flac" => parse_flac(probe)?,
-        "mp3" => parse_mp3(probe)?,
-        _ => ParsedAudio {
-            format: ext.to_ascii_uppercase(),
-            ..Default::default()
-        },
-    };
+    let meta = probe_media_meta(&probe.path);
+    let tags = extract_tags(probe, ext);
 
-    let display_title = parsed
+    let format_label = meta
+        .as_ref()
+        .map(|m| {
+            m.audio_codec
+                .as_deref()
+                .map(|c| format!("{} ({c})", m.container))
+                .unwrap_or_else(|| m.container.clone())
+        })
+        .unwrap_or_else(|| ext.to_ascii_uppercase());
+
+    let display_title = tags
         .title
         .clone()
         .unwrap_or_else(|| probe.file_name.clone());
 
-    let mut parts = vec![parsed.format.clone()];
-    if let Some(dur) = parsed.duration_secs {
+    let duration_secs = meta.as_ref().and_then(|m| m.duration_secs);
+    let sample_rate = meta.as_ref().and_then(|m| m.sample_rate_hz);
+    let channels = meta.as_ref().and_then(|m| m.channels);
+    let bitrate_kbps = meta.as_ref().and_then(|m| m.bitrate_kbps);
+    let bits_per_sample = meta.as_ref().and_then(|m| m.bits_per_sample);
+
+    let mut parts = vec![format_label.clone()];
+    if let Some(dur) = duration_secs {
         parts.push(format_duration(dur));
     }
-    if let Some(sr) = parsed.sample_rate {
+    if let Some(sr) = sample_rate {
         parts.push(format!("{:.1} kHz", f64::from(sr) / 1000.0));
     }
-    if let Some(br) = parsed.bitrate_kbps {
+    if let Some(br) = bitrate_kbps {
         parts.push(format!("{br} kbps"));
     }
     parts.push(format_bytes(probe.file_size));
+    let subtitle_str = parts.join(" · ");
 
+    let mut cover_blob: Option<Vec<u8>> = None;
+    let body = if session.mode == "card" {
+        build_gpui_card(
+            &display_title,
+            &format_label,
+            duration_secs,
+            sample_rate,
+            channels,
+            bitrate_kbps,
+            &tags,
+            locale,
+            &mut cover_blob,
+        )
+    } else {
+        let cover_uri = tags.cover_art.as_ref().map(|(fmt, bytes)| {
+            let mime = match fmt {
+                ImageFormatKind::Png => "image/png",
+                ImageFormatKind::Webp => "image/webp",
+                _ => "image/jpeg",
+            };
+            data_uri(mime, bytes)
+        });
+        let codec_badge = Some(match (sample_rate, bits_per_sample, bitrate_kbps) {
+            (Some(sr), Some(bps), _) => {
+                format!("{format_label} · {:.1} kHz · {bps}-bit", sr as f64 / 1000.0)
+            }
+            (Some(sr), None, Some(br)) => {
+                format!("{format_label} · {:.1} kHz · {br} kbps", sr as f64 / 1000.0)
+            }
+            _ => format_label.clone(),
+        });
+        let player_meta = MediaPlayerMeta {
+            title: display_title.clone(),
+            subtitle: subtitle_str.clone(),
+            artist: tags.artist.clone(),
+            album: tags.album.clone(),
+            codec_badge,
+            duration_secs,
+        };
+        let html = build_media_player_html(
+            MediaPlayerKind::Audio,
+            ctx.dark_mode,
+            locale,
+            &player_meta,
+            cover_uri.as_deref(),
+        );
+        UiNode::WebFrame {
+            id: "audio-player".to_string(),
+            source: WebFrameSource::Html { html },
+            checkerboard_bg: false,
+            wait_ipc_ready: true,
+        }
+    };
+
+    let mut view = PluginView::new("dev.glimpse.audio", display_title, body);
+    view.title_icon = Some(IconToken::Music);
+    view.subtitle = Some(subtitle_str);
+    if let Some(bytes) = cover_blob {
+        view.blobs.insert("cover".to_string(), bytes);
+    }
+
+    view.header_items.push(HeaderItem::Segmented {
+        id: "audio-mode".to_string(),
+        selected: session.mode.clone(),
+        options: vec![
+            SegmentOption {
+                value: "player".to_string(),
+                icon: Some(IconToken::Music),
+                label: tr(locale, "播放器", "播放器", "プレーヤー", "Player").to_string(),
+                tooltip: None,
+                action: EventTarget::plugin_with("mode", "player"),
+            },
+            SegmentOption {
+                value: "card".to_string(),
+                icon: Some(IconToken::Info),
+                label: tr(locale, "信息卡", "資訊卡", "情報カード", "Card").to_string(),
+                tooltip: None,
+                action: EventTarget::plugin_with("mode", "card"),
+            },
+        ],
+    });
+
+    let mut fmt_st = StatusItem::left("audio-fmt", format_label.clone());
+    fmt_st.priority = 10;
+    view.status_items.push(fmt_st);
+    if let Some(dur) = duration_secs {
+        let mut dur_st = StatusItem::left("audio-dur", format_duration(dur));
+        dur_st.priority = 20;
+        view.status_items.push(dur_st);
+    }
+
+    let mut fields = vec![
+        (common_str(locale, CommonKey::Format), format_label),
+        (
+            common_str(locale, CommonKey::FileSize),
+            format_bytes(probe.file_size),
+        ),
+    ];
+    if let Some(t) = tags.title {
+        fields.push((tr(locale, "标题", "標題", "タイトル", "Title"), t));
+    }
+    if let Some(a) = tags.artist {
+        fields.push((tr(locale, "艺术家", "演出者", "アーティスト", "Artist"), a));
+    }
+    if let Some(alb) = tags.album {
+        fields.push((tr(locale, "专辑", "專輯", "アルバム", "Album"), alb));
+    }
+    if let Some(dur) = duration_secs {
+        fields.push((
+            common_str(locale, CommonKey::Duration),
+            format_duration(dur),
+        ));
+    }
+    if let Some(sr) = sample_rate {
+        fields.push((
+            common_str(locale, CommonKey::SampleRate),
+            format!("{sr} Hz"),
+        ));
+    }
+    if let Some(ch) = channels {
+        let ch_label = match ch {
+            1 => tr(
+                locale,
+                "单声道 (1ch)",
+                "單聲道 (1ch)",
+                "モノラル (1ch)",
+                "Mono (1ch)",
+            )
+            .to_string(),
+            2 => tr(
+                locale,
+                "立体声 (2ch)",
+                "立體聲 (2ch)",
+                "ステレオ (2ch)",
+                "Stereo (2ch)",
+            )
+            .to_string(),
+            n => format!("{n} ch"),
+        };
+        fields.push((common_str(locale, CommonKey::Channels), ch_label));
+    }
+    if let Some(br) = bitrate_kbps {
+        fields.push((common_str(locale, CommonKey::Bitrate), format!("{br} kbps")));
+    }
+    view.inspector_sections.push(kv_section(
+        "audio-details",
+        tr(locale, "音频", "音訊", "オーディオ", "Audio"),
+        20,
+        fields,
+    ));
+
+    Ok(view)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_gpui_card(
+    display_title: &str,
+    format_label: &str,
+    duration_secs: Option<f64>,
+    sample_rate: Option<u32>,
+    channels: Option<u16>,
+    bitrate_kbps: Option<u32>,
+    tags: &AudioTags,
+    locale: Locale,
+    cover_blob: &mut Option<Vec<u8>>,
+) -> UiNode {
     let mut meta_badges = vec![UiNode::Badge {
-        text: parsed.format.clone(),
+        text: format_label.to_string(),
         tone: UiTone::Accent,
     }];
-    if let Some(dur) = parsed.duration_secs {
+    if let Some(dur) = duration_secs {
         meta_badges.push(UiNode::Badge {
             text: format_duration(dur),
             tone: UiTone::Default,
         });
     }
-    if let Some(sr) = parsed.sample_rate {
+    if let Some(sr) = sample_rate {
         meta_badges.push(UiNode::Badge {
             text: format!("{:.1} kHz", f64::from(sr) / 1000.0),
             tone: UiTone::Muted,
         });
     }
-    if let Some(ch) = parsed.channels {
+    if let Some(ch) = channels {
         meta_badges.push(UiNode::Badge {
             text: match ch {
-                1 => s.mono.to_string(),
-                2 => s.stereo.to_string(),
+                1 => tr(locale, "单声道", "單聲道", "モノラル", "Mono").to_string(),
+                2 => tr(locale, "立体声", "立體聲", "ステレオ", "Stereo").to_string(),
                 n => format!("{n} ch"),
             },
             tone: UiTone::Muted,
         });
     }
-    if let Some(br) = parsed.bitrate_kbps {
+    if let Some(br) = bitrate_kbps {
         meta_badges.push(UiNode::Badge {
             text: format!("{br} kbps"),
             tone: UiTone::Muted,
@@ -176,7 +324,7 @@ pub fn open_audio(
     }
 
     let mut text_col = vec![UiNode::Text {
-        text: display_title.clone(),
+        text: display_title.to_string(),
         size: TextSize::Xl,
         weight: TextWeight::Semibold,
         tone: UiTone::Default,
@@ -185,13 +333,13 @@ pub fn open_audio(
         selectable: true,
         truncate: false,
     }];
-    if let Some(artist) = &parsed.artist {
-        let subtitle_line = match &parsed.album {
+    if let Some(artist) = &tags.artist {
+        let line = match &tags.album {
             Some(album) => format!("{artist} — {album}"),
             None => artist.clone(),
         };
         text_col.push(UiNode::Text {
-            text: subtitle_line,
+            text: line,
             size: TextSize::Sm,
             weight: TextWeight::Normal,
             tone: UiTone::Muted,
@@ -215,14 +363,13 @@ pub fn open_audio(
         children: meta_badges,
     });
 
-    let mut cover_blob: Option<Vec<u8>> = None;
-    let artwork_node = if let Some((fmt, bytes)) = parsed.cover_art {
-        cover_blob = Some(bytes);
+    let artwork_node = if let Some((fmt, bytes)) = &tags.cover_art {
+        *cover_blob = Some(bytes.clone());
         UiNode::MediaStage {
             id: "audio-cover".to_string(),
             source: MediaSource::Blob {
                 blob_id: "cover".to_string(),
-                format: fmt,
+                format: *fmt,
             },
             width: Some(128),
             height: Some(128),
@@ -280,11 +427,11 @@ pub fn open_audio(
         ],
     }];
 
-    if !parsed.waveform.is_empty() {
-        let count = parsed.waveform.len() as f32;
+    if !tags.waveform.is_empty() {
+        let count = tags.waveform.len() as f32;
         let slot_w = 1.0 / count;
         let bar_w = slot_w * 0.62;
-        let shapes: Vec<VectorShape> = parsed
+        let shapes: Vec<VectorShape> = tags
             .waveform
             .iter()
             .enumerate()
@@ -304,7 +451,6 @@ pub fn open_audio(
                 }
             })
             .collect();
-
         card_children.push(UiNode::Divider);
         card_children.push(UiNode::VectorCanvas {
             width: None,
@@ -313,7 +459,7 @@ pub fn open_audio(
         });
     }
 
-    let body = UiNode::Stack {
+    UiNode::Stack {
         direction: Direction::Column,
         gap: 0.0,
         padding: 24.0,
@@ -337,113 +483,32 @@ pub fn open_audio(
             max_width: Some(620.0),
             children: card_children,
         }],
+    }
+}
+
+fn extract_tags(probe: &FileProbe, ext: &str) -> AudioTags {
+    let mut out = AudioTags::default();
+    let Ok(mut file) = File::open(&probe.path) else {
+        return out;
     };
-
-    let mut view = PluginView::new("dev.glimpse.audio", display_title, body);
-    view.title_icon = Some(IconToken::Music);
-    view.subtitle = Some(parts.join(" · "));
-    if let Some(bytes) = cover_blob {
-        view.blobs.insert("cover".to_string(), bytes);
+    match ext {
+        "wav" => extract_wav_waveform(&mut file, &mut out),
+        "flac" => extract_flac_tags(&mut file, &mut out),
+        "mp3" => extract_id3v2_tags(&mut file, &mut out),
+        _ => {}
     }
-
-    let mut fmt_st = StatusItem::left("audio-fmt", parsed.format.clone());
-    fmt_st.priority = 10;
-    view.status_items.push(fmt_st);
-    if let Some(dur) = parsed.duration_secs {
-        let mut dur_st = StatusItem::left("audio-dur", format_duration(dur));
-        dur_st.priority = 20;
-        view.status_items.push(dur_st);
-    }
-
-    let mut fields = vec![
-        InspectorField::kv(s.prop_format, parsed.format),
-        InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
-    ];
-    if let Some(t) = parsed.title {
-        fields.push(InspectorField::kv(s.prop_title, t));
-    }
-    if let Some(a) = parsed.artist {
-        fields.push(InspectorField::kv(s.prop_artist, a));
-    }
-    if let Some(alb) = parsed.album {
-        fields.push(InspectorField::kv(s.prop_album, alb));
-    }
-    if let Some(dur) = parsed.duration_secs {
-        fields.push(InspectorField::kv(s.prop_duration, format_duration(dur)));
-    }
-    if let Some(sr) = parsed.sample_rate {
-        fields.push(InspectorField::kv(s.prop_sample_rate, format!("{sr} Hz")));
-    }
-    if let Some(ch) = parsed.channels {
-        let label = match ch {
-            1 => s.mono_detail.to_string(),
-            2 => s.stereo_detail.to_string(),
-            n => match locale {
-                Locale::ZhCn | Locale::ZhTw => format!("{n} 声道"),
-                Locale::Ja => format!("{n} チャンネル"),
-                Locale::En => format!("{n} channels"),
-            },
-        };
-        fields.push(InspectorField::kv(s.prop_channels, label));
-    }
-    if let Some(br) = parsed.bitrate_kbps {
-        fields.push(InspectorField::kv(s.prop_bitrate, format!("{br} kbps")));
-    }
-    view.inspector_sections.push(InspectorSection {
-        id: "audio-details".to_string(),
-        title: s.inspector_title.to_string(),
-        priority: 20,
-        fields,
-    });
-
-    Ok(view)
+    out
 }
 
-#[derive(Default)]
-struct ParsedAudio {
-    format: String,
-    title: Option<String>,
-    artist: Option<String>,
-    album: Option<String>,
-    duration_secs: Option<f64>,
-    sample_rate: Option<u32>,
-    channels: Option<u16>,
-    bitrate_kbps: Option<u32>,
-    cover_art: Option<(ImageFormatKind, Vec<u8>)>,
-    waveform: Vec<u8>,
-}
-
-fn format_duration(secs: f64) -> String {
-    let total = secs.max(0.0).round() as u64;
-    let mins = total / 60;
-    let rem = total % 60;
-    if mins >= 60 {
-        format!("{}:{:02}:{:02}", mins / 60, mins % 60, rem)
-    } else {
-        format!("{mins}:{rem:02}")
-    }
-}
-
-fn parse_wav(probe: &FileProbe) -> Result<ParsedAudio> {
-    let mut out = ParsedAudio {
-        format: "WAV (PCM)".to_string(),
-        ..Default::default()
-    };
-
-    let mut file = File::open(&probe.path)
-        .with_context(|| format!("failed to open WAV: {}", probe.path.display()))?;
+fn extract_wav_waveform(file: &mut File, out: &mut AudioTags) {
     let mut header = [0u8; 12];
     if file.read_exact(&mut header).is_err()
         || &header[0..4] != b"RIFF"
         || &header[8..12] != b"WAVE"
     {
-        return Ok(out);
+        return;
     }
-
     let mut bits_per_sample: u16 = 16;
-    let mut data_offset: Option<u64> = None;
-    let mut data_size: u64 = 0;
-
     loop {
         let mut chunk_hdr = [0u8; 8];
         if file.read_exact(&mut chunk_hdr).is_err() {
@@ -452,56 +517,26 @@ fn parse_wav(probe: &FileProbe) -> Result<ParsedAudio> {
         let id = &chunk_hdr[0..4];
         let size = u32::from_le_bytes([chunk_hdr[4], chunk_hdr[5], chunk_hdr[6], chunk_hdr[7]]);
         let pos = file.stream_position().unwrap_or(0);
-
         if id == b"fmt " && size >= 16 {
             let mut fmt_buf = [0u8; 16];
             if file.read_exact(&mut fmt_buf).is_ok() {
-                let channels = u16::from_le_bytes([fmt_buf[2], fmt_buf[3]]);
-                let sample_rate =
-                    u32::from_le_bytes([fmt_buf[4], fmt_buf[5], fmt_buf[6], fmt_buf[7]]);
-                let byte_rate =
-                    u32::from_le_bytes([fmt_buf[8], fmt_buf[9], fmt_buf[10], fmt_buf[11]]);
                 bits_per_sample = u16::from_le_bytes([fmt_buf[14], fmt_buf[15]]);
-                out.channels = Some(channels);
-                out.sample_rate = Some(sample_rate);
-                if byte_rate > 0 {
-                    out.bitrate_kbps = Some((byte_rate * 8) / 1000);
-                }
             }
-        } else if id == b"data" {
-            data_offset = Some(pos);
-            data_size = u64::from(size);
+        } else if id == b"data" && size > 0 && bits_per_sample == 16 {
+            out.waveform = sample_wav_pcm16_waveform(file, pos, u64::from(size));
             break;
         }
-
         let next = pos.saturating_add(u64::from(size) + (u64::from(size) & 1));
         if file.seek(SeekFrom::Start(next)).is_err() {
             break;
         }
     }
-
-    if let (Some(sr), Some(ch)) = (out.sample_rate, out.channels) {
-        let bytes_per_sec = f64::from(sr) * f64::from(ch) * f64::from(bits_per_sample.max(8) / 8);
-        if bytes_per_sec > 0.0 && data_size > 0 {
-            out.duration_secs = Some(data_size as f64 / bytes_per_sec);
-        }
-    }
-
-    if let Some(offset) = data_offset
-        && data_size > 0
-        && bits_per_sample == 16
-    {
-        out.waveform = sample_wav_pcm16_waveform(&mut file, offset, data_size);
-    }
-
-    Ok(out)
 }
 
 fn sample_wav_pcm16_waveform(file: &mut File, offset: u64, data_size: u64) -> Vec<u8> {
     let mut peaks = Vec::with_capacity(WAVEFORM_BARS);
     let step = (data_size / WAVEFORM_BARS as u64).max(2);
     let mut buf = [0u8; 512];
-
     for i in 0..WAVEFORM_BARS {
         let pos = offset + (i as u64).saturating_mul(step);
         if file.seek(SeekFrom::Start(pos)).is_err() {
@@ -520,19 +555,11 @@ fn sample_wav_pcm16_waveform(file: &mut File, offset: u64, data_size: u64) -> Ve
     peaks
 }
 
-fn parse_flac(probe: &FileProbe) -> Result<ParsedAudio> {
-    let mut out = ParsedAudio {
-        format: "FLAC (Lossless)".to_string(),
-        ..Default::default()
-    };
-
-    let mut file = File::open(&probe.path)
-        .with_context(|| format!("failed to open FLAC: {}", probe.path.display()))?;
+fn extract_flac_tags(file: &mut File, out: &mut AudioTags) {
     let mut magic = [0u8; 4];
     if file.read_exact(&mut magic).is_err() || &magic != b"fLaC" {
-        return Ok(out);
+        return;
     }
-
     loop {
         let mut hdr = [0u8; 4];
         if file.read_exact(&mut hdr).is_err() {
@@ -541,7 +568,6 @@ fn parse_flac(probe: &FileProbe) -> Result<ParsedAudio> {
         let is_last = (hdr[0] & 0x80) != 0;
         let block_type = hdr[0] & 0x7F;
         let len = ((hdr[1] as usize) << 16) | ((hdr[2] as usize) << 8) | (hdr[3] as usize);
-
         if len > MAX_TAG_SCAN_BYTES {
             let _ = file.seek(SeekFrom::Current(len as i64));
         } else {
@@ -550,49 +576,18 @@ fn parse_flac(probe: &FileProbe) -> Result<ParsedAudio> {
                 break;
             }
             match block_type {
-                // STREAMINFO
-                0 if body.len() >= 18 => {
-                    let sr = ((body[10] as u32) << 12)
-                        | ((body[11] as u32) << 4)
-                        | ((body[12] as u32) >> 4);
-                    let channels = (((body[12] >> 1) & 0x07) + 1) as u16;
-                    let total_samples: u64 = (((body[13] & 0x0F) as u64) << 32)
-                        | ((body[14] as u64) << 24)
-                        | ((body[15] as u64) << 16)
-                        | ((body[16] as u64) << 8)
-                        | (body[17] as u64);
-                    if sr > 0 {
-                        out.sample_rate = Some(sr);
-                        out.channels = Some(channels);
-                        if total_samples > 0 {
-                            let dur = total_samples as f64 / f64::from(sr);
-                            out.duration_secs = Some(dur);
-                            if dur > 0.1 {
-                                out.bitrate_kbps =
-                                    Some(((probe.file_size as f64 * 8.0 / dur) / 1000.0) as u32);
-                            }
-                        }
-                    }
-                }
-                // VORBIS_COMMENT
-                4 => parse_vorbis_comment(&body, &mut out),
-                // PICTURE
-                6 if out.cover_art.is_none() => {
-                    out.cover_art = parse_flac_picture(&body);
-                }
+                4 => parse_vorbis_comment(&body, out),
+                6 if out.cover_art.is_none() => out.cover_art = parse_flac_picture(&body),
                 _ => {}
             }
         }
-
         if is_last {
             break;
         }
     }
-
-    Ok(out)
 }
 
-fn parse_vorbis_comment(data: &[u8], out: &mut ParsedAudio) {
+fn parse_vorbis_comment(data: &[u8], out: &mut AudioTags) {
     if data.len() < 4 {
         return;
     }
@@ -657,45 +652,19 @@ fn parse_flac_picture(data: &[u8]) -> Option<(ImageFormatKind, Vec<u8>)> {
     Some((kind, bytes))
 }
 
-fn parse_mp3(probe: &FileProbe) -> Result<ParsedAudio> {
-    let mut out = ParsedAudio {
-        format: "MP3 Audio".to_string(),
-        ..Default::default()
-    };
-
-    let mut file = File::open(&probe.path)
-        .with_context(|| format!("failed to open MP3: {}", probe.path.display()))?;
+fn extract_id3v2_tags(file: &mut File, out: &mut AudioTags) {
     let mut hdr = [0u8; 10];
-    let mut audio_start: u64 = 0;
-
-    if file.read_exact(&mut hdr).is_ok() && &hdr[0..3] == b"ID3" {
-        let major_ver = hdr[3];
-        let tag_size = decode_synchsafe(&hdr[6..10]);
-        audio_start = 10 + tag_size as u64;
-        if tag_size <= MAX_TAG_SCAN_BYTES {
-            let mut tag_buf = vec![0u8; tag_size];
-            if file.read_exact(&mut tag_buf).is_ok() {
-                parse_id3v2_frames(&tag_buf, major_ver, &mut out);
-            }
+    if file.read_exact(&mut hdr).is_err() || &hdr[0..3] != b"ID3" {
+        return;
+    }
+    let major_ver = hdr[3];
+    let tag_size = decode_synchsafe(&hdr[6..10]);
+    if tag_size <= MAX_TAG_SCAN_BYTES {
+        let mut tag_buf = vec![0u8; tag_size];
+        if file.read_exact(&mut tag_buf).is_ok() {
+            parse_id3v2_frames(&tag_buf, major_ver, out);
         }
     }
-
-    // Probe first MPEG Layer III frame header for bitrate, sample rate, and channels.
-    if file.seek(SeekFrom::Start(audio_start)).is_ok() {
-        let mut scan = [0u8; 4096];
-        let n = file.read(&mut scan).unwrap_or(0);
-        if let Some((sr, br, ch)) = find_mp3_frame_info(&scan[..n]) {
-            out.sample_rate = Some(sr);
-            out.bitrate_kbps = Some(br);
-            out.channels = Some(ch);
-            let audio_bytes = probe.file_size.saturating_sub(audio_start);
-            if br > 0 && audio_bytes > 0 {
-                out.duration_secs = Some((audio_bytes as f64 * 8.0) / (f64::from(br) * 1000.0));
-            }
-        }
-    }
-
-    Ok(out)
 }
 
 fn decode_synchsafe(bytes: &[u8]) -> usize {
@@ -705,7 +674,7 @@ fn decode_synchsafe(bytes: &[u8]) -> usize {
         | (bytes[3] as usize & 0x7F)
 }
 
-fn parse_id3v2_frames(data: &[u8], major_ver: u8, out: &mut ParsedAudio) {
+fn parse_id3v2_frames(data: &[u8], major_ver: u8, out: &mut AudioTags) {
     if major_ver < 3 {
         return;
     }
@@ -730,9 +699,7 @@ fn parse_id3v2_frames(data: &[u8], major_ver: u8, out: &mut ParsedAudio) {
             b"TIT2" => out.title = decode_id3_text(body),
             b"TPE1" => out.artist = decode_id3_text(body),
             b"TALB" => out.album = decode_id3_text(body),
-            b"APIC" if out.cover_art.is_none() => {
-                out.cover_art = decode_id3_apic(body);
-            }
+            b"APIC" if out.cover_art.is_none() => out.cover_art = decode_id3_apic(body),
             _ => {}
         }
         pos += size;
@@ -783,7 +750,7 @@ fn decode_id3_apic(body: &[u8]) -> Option<(ImageFormatKind, Vec<u8>)> {
     let enc = body[0];
     let mime_end = body[1..].iter().position(|&b| b == 0)? + 1;
     let mime = std::str::from_utf8(&body[1..mime_end]).unwrap_or("");
-    let desc_start = mime_end + 2; // skip NUL + picture type byte
+    let desc_start = mime_end + 2;
     if desc_start >= body.len() {
         return None;
     }
@@ -823,52 +790,26 @@ fn detect_cover_format(mime: &str, bytes: &[u8]) -> Option<ImageFormatKind> {
     }
 }
 
-fn find_mp3_frame_info(buf: &[u8]) -> Option<(u32, u32, u16)> {
-    const BITRATES_V1_L3: [u32; 16] = [
-        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0,
-    ];
-    const RATES_V1: [u32; 4] = [44100, 48000, 32000, 0];
-
-    for win in buf.windows(4) {
-        if win[0] == 0xFF && (win[1] & 0xE0) == 0xE0 {
-            let version = (win[1] >> 3) & 0x03;
-            let layer = (win[1] >> 1) & 0x03;
-            if version == 3 && layer == 1 {
-                let br_idx = ((win[2] >> 4) & 0x0F) as usize;
-                let sr_idx = ((win[2] >> 2) & 0x03) as usize;
-                let mode = (win[3] >> 6) & 0x03;
-                let br = BITRATES_V1_L3[br_idx];
-                let sr = RATES_V1[sr_idx];
-                if br > 0 && sr > 0 {
-                    let ch = if mode == 3 { 1 } else { 2 };
-                    return Some((sr, br, ch));
-                }
-            }
-        }
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
 
     #[test]
-    fn parses_wav_metadata_and_generates_waveform() {
-        let path = std::env::temp_dir().join(format!("glimpse-test-{}.wav", std::process::id()));
+    fn renders_streaming_player_and_gpui_card_fallback_for_wav() {
+        let path =
+            std::env::temp_dir().join(format!("glimpse-audio-p1-{}.wav", std::process::id()));
         let sample_rate: u32 = 8000;
-        let samples = 4000usize; // 0.5s mono 16-bit PCM
+        let samples = 4000usize;
         let data_bytes = (samples * 2) as u32;
 
         let mut f = File::create(&path).unwrap();
         f.write_all(b"RIFF").unwrap();
         f.write_all(&(36 + data_bytes).to_le_bytes()).unwrap();
-        f.write_all(b"WAVE").unwrap();
-        f.write_all(b"fmt ").unwrap();
+        f.write_all(b"WAVEfmt ").unwrap();
         f.write_all(&16u32.to_le_bytes()).unwrap();
-        f.write_all(&1u16.to_le_bytes()).unwrap(); // PCM
-        f.write_all(&1u16.to_le_bytes()).unwrap(); // mono
+        f.write_all(&1u16.to_le_bytes()).unwrap();
+        f.write_all(&1u16.to_le_bytes()).unwrap();
         f.write_all(&sample_rate.to_le_bytes()).unwrap();
         f.write_all(&(sample_rate * 2).to_le_bytes()).unwrap();
         f.write_all(&2u16.to_le_bytes()).unwrap();
@@ -882,10 +823,42 @@ mod tests {
         drop(f);
 
         let probe = FileProbe::from_path(&path).unwrap();
-        let view = open_audio(&probe, glimpse_plugin_sdk::Locale::En, &CancelToken::new()).unwrap();
-        assert_eq!(view.plugin_id, "dev.glimpse.audio");
-        assert!(view.subtitle.as_deref().unwrap_or("").contains("8.0 kHz"));
-        let has_waveform = match &view.body {
+        let ctx = RenderContext::default();
+        let host = HostBridge::noop();
+
+        // Default mode: WebFrame hardware player with Web Audio visualizer
+        let player_view = open_audio(
+            &probe,
+            &AudioSession::default(),
+            &ctx,
+            &host,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert!(
+            player_view
+                .subtitle
+                .as_deref()
+                .unwrap_or("")
+                .contains("8.0 kHz")
+        );
+        assert!(matches!(
+            &player_view.body,
+            UiNode::WebFrame { source: WebFrameSource::Html { html }, .. } if html.contains("createAnalyser")
+        ));
+
+        // Card mode: zero-WebView GPUI card with 64-bar VectorCanvas waveform
+        let card_view = open_audio(
+            &probe,
+            &AudioSession {
+                mode: "card".into(),
+            },
+            &ctx,
+            &host,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        let has_waveform = match &card_view.body {
             UiNode::Stack { children, .. } => match children.first() {
                 Some(UiNode::Stack { children: card, .. }) => card.iter().any(|n| {
                     matches!(n, UiNode::VectorCanvas { shapes, .. } if shapes.len() == WAVEFORM_BARS)
@@ -894,7 +867,7 @@ mod tests {
             },
             _ => false,
         };
-        assert!(has_waveform, "expected 64-bar VectorCanvas waveform");
+        assert!(has_waveform);
 
         let _ = std::fs::remove_file(&path);
     }

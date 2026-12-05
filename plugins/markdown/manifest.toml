@@ -1,7 +1,7 @@
 id = "dev.glimpse.markdown"
-name = "Markdown Viewer"
+name = "Markdown & Diagrams Viewer"
 version = "1.0.0-alpha.2"
-description = "Rich Markdown preview with pure-Rust Mermaid SVG diagrams, shared 200+ language syntax highlighting, inline images, TOC outline, and source mode"
+description = "Rich Markdown, LaTeX math SVG, Mermaid/Draw.io/Graphviz/PlantUML diagrams, Jupyter Notebooks (.ipynb), AsciiDoc, and reStructuredText preview"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"
 entry_windows = "glimpse_plugin_markdown.dll"
@@ -10,6 +10,6 @@ permissions = ["read_target_file"]
 
 [[capabilities]]
 name = "preview.open"
-priority = 55
+priority = 56
 target = "file"
-extensions = ["md", "markdown", "mdown", "mkd", "mdx"]
+extensions = ["md", "markdown", "mdown", "mkd", "mdx", "mmd", "mermaid", "drawio", "dot", "gv", "puml", "plantuml", "ipynb", "adoc", "asciidoc", "rst"]

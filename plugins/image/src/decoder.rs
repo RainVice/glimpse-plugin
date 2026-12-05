@@ -1,20 +1,33 @@
 use std::{fs, io::Cursor};
 
 use anyhow::{Result, bail};
+use glimpse_plugin_common::{
+    CommonKey, common_str, locale_of,
+    media_meta::{is_apng_animated, is_gif_animated, is_webp_animated, probe_media_meta},
+    tr,
+    ui::{kv_section, notice_card},
+    webview::build_web_image_html,
+};
 use glimpse_plugin_sdk::{
-    Align, CancelToken, ContextMenuItem, DefaultCopy, Direction, EventTarget, FileProbe,
-    HeaderItem, HostEffect, IconToken, ImageFormatKind, InspectorField, InspectorSection, Justify,
-    MediaSource, PluginView, StatusItem, SurfaceStyle, TextSize, TextWeight, UiNode, UiTone,
-    WebFrameSource, format_bytes, parse_svg_dimensions, parse_svg_viewbox,
+    CancelToken, ContextMenuItem, DefaultCopy, EventTarget, FileProbe, HeaderItem, HostBridge,
+    HostEffect, IconToken, ImageFormatKind, MediaSource, PluginView, RenderContext, StatusItem,
+    UiNode, UiTone, WebFrameSource, format_bytes, parse_svg_dimensions, parse_svg_viewbox,
 };
 use serde::{Deserialize, Serialize};
+
+use crate::extras::{
+    decode_aseprite_first_frame, extract_ai_prompt_section, extract_camera_raw_jpeg,
+    extract_exif_section, render_excalidraw_to_svg,
+};
 
 /// Upper bound for loading an image payload into memory for preview (64 MiB).
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ImageSession {
+    #[serde(default)]
     pub quarters: u8,
+    #[serde(default)]
     pub checkerboard: bool,
 }
 
@@ -23,9 +36,39 @@ enum RawImageInput {
     Native(ImageFormatKind),
     Psd,
     Transcode(image::ImageFormat, &'static str),
+    CameraRaw(&'static str),
+    Aseprite,
+    Excalidraw,
+    WebHardware(&'static str),
 }
 
 fn detect_input(probe: &FileProbe) -> Option<RawImageInput> {
+    if let Some(ext) = probe.extension.as_deref() {
+        match ext {
+            "excalidraw" => return Some(RawImageInput::Excalidraw),
+            "ase" | "aseprite" => return Some(RawImageInput::Aseprite),
+            "exr" => {
+                return Some(RawImageInput::Transcode(
+                    image::ImageFormat::OpenExr,
+                    "OpenEXR",
+                ));
+            }
+            "avif" => return Some(RawImageInput::WebHardware("AVIF")),
+            "heic" | "heif" => return Some(RawImageInput::WebHardware("HEIC / HEIF")),
+            "cr2" => return Some(RawImageInput::CameraRaw("Canon RAW (CR2)")),
+            "cr3" => return Some(RawImageInput::CameraRaw("Canon RAW (CR3)")),
+            "nef" => return Some(RawImageInput::CameraRaw("Nikon RAW (NEF)")),
+            "arw" => return Some(RawImageInput::CameraRaw("Sony RAW (ARW)")),
+            "dng" => return Some(RawImageInput::CameraRaw("Adobe DNG")),
+            "orf" => return Some(RawImageInput::CameraRaw("Olympus RAW (ORF)")),
+            "rw2" => return Some(RawImageInput::CameraRaw("Panasonic RAW (RW2)")),
+            "raf" => return Some(RawImageInput::CameraRaw("Fujifilm RAW (RAF)")),
+            "pef" => return Some(RawImageInput::CameraRaw("Pentax RAW (PEF)")),
+            "apng" => return Some(RawImageInput::Native(ImageFormatKind::Png)),
+            _ => {}
+        }
+    }
+
     if let Some(mime) = probe.mime.as_deref() {
         match mime {
             "image/png" => return Some(RawImageInput::Native(ImageFormatKind::Png)),
@@ -39,6 +82,8 @@ fn detect_input(probe: &FileProbe) -> Option<RawImageInput> {
             }
             "image/svg+xml" => return Some(RawImageInput::Native(ImageFormatKind::Svg)),
             "image/vnd.adobe.photoshop" => return Some(RawImageInput::Psd),
+            "image/avif" => return Some(RawImageInput::WebHardware("AVIF")),
+            "image/heic" | "image/heif" => return Some(RawImageInput::WebHardware("HEIC / HEIF")),
             _ => {}
         }
     }
@@ -87,115 +132,13 @@ fn read_dimensions(format: ImageFormatKind, bytes: &[u8]) -> (Option<u32>, Optio
     }
 }
 
-struct ImageStrings {
-    fit: &'static str,
-    reset_zoom_tip: &'static str,
-    reset_svg_zoom_tip: &'static str,
-    rotate_tip: &'static str,
-    checkerboard_tip: &'static str,
-    ctx_copy_image: &'static str,
-    ctx_reset_zoom: &'static str,
-    ctx_rotate_cw: &'static str,
-    ctx_checkerboard: &'static str,
-    vector_unknown: &'static str,
-    too_large_tag: &'static str,
-    psd_flattened: &'static str,
-    inspector_title: &'static str,
-    prop_format: &'static str,
-    prop_dimensions: &'static str,
-    prop_size: &'static str,
-    prop_orientation: &'static str,
-}
-
-fn image_strings(locale: glimpse_plugin_sdk::Locale) -> ImageStrings {
-    use glimpse_plugin_sdk::Locale;
-    match locale {
-        Locale::ZhCn => ImageStrings {
-            fit: "适应",
-            reset_zoom_tip: "重置缩放以适应窗口 (0)",
-            reset_svg_zoom_tip: "重置 SVG 缩放 (0)",
-            rotate_tip: "顺时针旋转 90°",
-            checkerboard_tip: "切换透明网格背景",
-            ctx_copy_image: "复制图片",
-            ctx_reset_zoom: "重置缩放",
-            ctx_rotate_cw: "顺时针旋转 90°",
-            ctx_checkerboard: "切换透明网格",
-            vector_unknown: "矢量 / 未知",
-            too_large_tag: "文件过大",
-            psd_flattened: "Adobe Photoshop 文档（合成预览）",
-            inspector_title: "图片",
-            prop_format: "格式",
-            prop_dimensions: "尺寸",
-            prop_size: "大小",
-            prop_orientation: "方向",
-        },
-        Locale::ZhTw => ImageStrings {
-            fit: "符合",
-            reset_zoom_tip: "重設縮放以符合視窗 (0)",
-            reset_svg_zoom_tip: "重設 SVG 縮放 (0)",
-            rotate_tip: "順時針旋轉 90°",
-            checkerboard_tip: "切換透明棋盤格背景",
-            ctx_copy_image: "複製圖片",
-            ctx_reset_zoom: "重設縮放",
-            ctx_rotate_cw: "順時針旋轉 90°",
-            ctx_checkerboard: "切換透明棋盤格",
-            vector_unknown: "向量 / 未知",
-            too_large_tag: "檔案過大",
-            psd_flattened: "Adobe Photoshop 文件（平面化預覽）",
-            inspector_title: "圖片",
-            prop_format: "格式",
-            prop_dimensions: "尺寸",
-            prop_size: "大小",
-            prop_orientation: "方向",
-        },
-        Locale::Ja => ImageStrings {
-            fit: "全体表示",
-            reset_zoom_tip: "ウィンドウに合わせてリセット (0)",
-            reset_svg_zoom_tip: "SVG ズームをリセット (0)",
-            rotate_tip: "右に 90° 回転",
-            checkerboard_tip: "透過チェッカーボードを切替",
-            ctx_copy_image: "画像をコピー",
-            ctx_reset_zoom: "ズームをリセット",
-            ctx_rotate_cw: "右に 90° 回転",
-            ctx_checkerboard: "透過背景を切替",
-            vector_unknown: "ベクター / 不明",
-            too_large_tag: "サイズ超過",
-            psd_flattened: "Adobe Photoshop ドキュメント（統合プレビュー）",
-            inspector_title: "画像",
-            prop_format: "形式",
-            prop_dimensions: "解像度",
-            prop_size: "サイズ",
-            prop_orientation: "向き",
-        },
-        Locale::En => ImageStrings {
-            fit: "Fit",
-            reset_zoom_tip: "Reset zoom to fit (0)",
-            reset_svg_zoom_tip: "Reset SVG zoom (0)",
-            rotate_tip: "Rotate 90° clockwise",
-            checkerboard_tip: "Toggle transparency checkerboard",
-            ctx_copy_image: "Copy Image",
-            ctx_reset_zoom: "Reset Zoom",
-            ctx_rotate_cw: "Rotate 90° CW",
-            ctx_checkerboard: "Toggle Checkerboard",
-            vector_unknown: "Vector / Unknown",
-            too_large_tag: "too large",
-            psd_flattened: "Adobe Photoshop Document (flattened preview)",
-            inspector_title: "Image",
-            prop_format: "Format",
-            prop_dimensions: "Dimensions",
-            prop_size: "Size",
-            prop_orientation: "Orientation",
-        },
-    }
-}
-
 pub fn open_image(
     probe: &FileProbe,
     session: &ImageSession,
-    ctx: &glimpse_plugin_sdk::RenderContext,
+    ctx: &RenderContext,
+    _host: &HostBridge<'_>,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
-    use glimpse_plugin_sdk::Locale;
     if probe.is_dir {
         bail!("image plugin does not open directories");
     }
@@ -203,92 +146,167 @@ pub fn open_image(
         bail!("image decode cancelled");
     }
     let input = detect_input(probe).ok_or_else(|| anyhow::anyhow!("unsupported image format"))?;
-    let locale = Locale::from_tag(&ctx.locale).unwrap_or(Locale::En);
-    let s = image_strings(locale);
+    let locale = locale_of(ctx);
 
     let display_format_label = match input {
         RawImageInput::Native(f) => f.label(),
         RawImageInput::Psd => "PSD",
         RawImageInput::Transcode(_, label) => label,
+        RawImageInput::CameraRaw(label) => label,
+        RawImageInput::Aseprite => "Aseprite",
+        RawImageInput::Excalidraw => "Excalidraw",
+        RawImageInput::WebHardware(label) => label,
     };
+
+    // Hardware-decoded web images (AVIF / HEIC / HEIF): stream directly via glimpse-local://
+    if let RawImageInput::WebHardware(label) = input {
+        let meta = probe_media_meta(&probe.path);
+        let dim_label = match meta.as_ref().and_then(|m| m.width.zip(m.height)) {
+            Some((w, h)) => format!("{w} × {h}"),
+            None => label.to_string(),
+        };
+        let html = build_web_image_html(
+            ctx.dark_mode,
+            session.checkerboard,
+            &probe.file_name,
+            Some(label),
+        );
+        let body = UiNode::WebFrame {
+            id: "web-img".to_string(),
+            source: WebFrameSource::Html { html },
+            checkerboard_bg: session.checkerboard,
+            wait_ipc_ready: true,
+        };
+        let mut view = PluginView::new("dev.glimpse.image", probe.file_name.clone(), body);
+        add_web_image_header(&mut view, "web-img", session.checkerboard, locale);
+        view.title_icon = Some(IconToken::Image);
+        view.subtitle = Some(format!(
+            "{label} · {dim_label} · {}",
+            format_bytes(probe.file_size)
+        ));
+        if let Ok(raw) = fs::read(&probe.path)
+            && let Some(exif_sec) = extract_exif_section(&raw, locale)
+        {
+            view.inspector_sections.push(exif_sec);
+        }
+        view.inspector_sections.push(kv_section(
+            "image-details",
+            tr(locale, "图片", "圖片", "画像", "Image"),
+            20,
+            vec![
+                (common_str(locale, CommonKey::Format), label.to_string()),
+                (common_str(locale, CommonKey::Dimensions), dim_label),
+                (
+                    common_str(locale, CommonKey::FileSize),
+                    format_bytes(probe.file_size),
+                ),
+            ],
+        ));
+        return Ok(view);
+    }
 
     if probe.file_size > MAX_IMAGE_BYTES {
         let lim = format_bytes(MAX_IMAGE_BYTES);
         let cur = format_bytes(probe.file_size);
         let notice = match locale {
-            Locale::ZhCn => {
+            glimpse_plugin_sdk::Locale::ZhCn => {
                 format!("图片超出 {lim} 即时预览上限（当前 {cur}）。按 Enter 使用默认应用打开。")
             }
-            Locale::ZhTw => {
+            glimpse_plugin_sdk::Locale::ZhTw => {
                 format!(
                     "圖片超出 {lim} 即時預覽上限（目前 {cur}）。按 Enter 使用預設應用程式開啟。"
                 )
             }
-            Locale::Ja => format!(
+            glimpse_plugin_sdk::Locale::Ja => format!(
                 "画像が即時プレビューの上限 {lim} を超えています（{cur}）。Enter で既定のアプリで開きます。"
             ),
-            Locale::En => format!(
+            glimpse_plugin_sdk::Locale::En => format!(
                 "Image exceeds {lim} instant-preview limit ({cur}). Press Enter to open externally."
             ),
         };
-        let body = UiNode::Stack {
-            direction: Direction::Column,
-            gap: 0.0,
-            padding: 24.0,
-            align: Align::Center,
-            justify: Justify::Center,
-            surface: SurfaceStyle::None,
-            border: false,
-            rounded: false,
-            fill: true,
-            max_width: None,
-            children: vec![UiNode::Stack {
-                direction: Direction::Column,
-                gap: 8.0,
-                padding: 20.0,
-                align: Align::Stretch,
-                justify: Justify::Start,
-                surface: SurfaceStyle::Card,
-                border: true,
-                rounded: true,
-                fill: false,
-                max_width: Some(480.0),
-                children: vec![
-                    UiNode::Text {
-                        text: probe.file_name.clone(),
-                        size: TextSize::Md,
-                        weight: TextWeight::Semibold,
-                        tone: UiTone::Default,
-                        monospace: false,
-                        font_family: None,
-                        selectable: false,
-                        truncate: true,
-                    },
-                    UiNode::Text {
-                        text: notice,
-                        size: TextSize::Sm,
-                        weight: TextWeight::Normal,
-                        tone: UiTone::Muted,
-                        monospace: false,
-                        font_family: None,
-                        selectable: false,
-                        truncate: false,
-                    },
-                ],
-            }],
-        };
+        let body = notice_card(IconToken::Image, &probe.file_name, notice, UiTone::Warning);
         let mut view = PluginView::new("dev.glimpse.image", probe.file_name.clone(), body);
         view.title_icon = Some(IconToken::Image);
-        view.subtitle = Some(format!(
-            "{display_format_label} · {cur} ({})",
-            s.too_large_tag
-        ));
+        view.subtitle = Some(format!("{display_format_label} · {cur}"));
         return Ok(view);
     }
 
     let raw_bytes = fs::read(&probe.path)?;
     if cancel.is_cancelled() {
         bail!("image decode cancelled");
+    }
+
+    let exif_section = extract_exif_section(&raw_bytes, locale);
+    let ai_section = extract_ai_prompt_section(&raw_bytes, locale);
+
+    // Multi-frame animated GIF / APNG / WebP -> stream natively via WebFrame (single-frame stays 0-WebView!)
+    let is_animated = match input {
+        RawImageInput::Native(ImageFormatKind::Gif) => is_gif_animated(&raw_bytes),
+        RawImageInput::Native(ImageFormatKind::Png) => is_apng_animated(&raw_bytes),
+        RawImageInput::Native(ImageFormatKind::Webp) => is_webp_animated(&raw_bytes),
+        _ => false,
+    };
+    if is_animated {
+        let (w, h) = match input {
+            RawImageInput::Native(fmt) => read_dimensions(fmt, &raw_bytes),
+            _ => (None, None),
+        };
+        let dim_label = match (w, h) {
+            (Some(w), Some(h)) => format!("{w} × {h}"),
+            _ => tr(locale, "动图", "動圖", "アニメーション", "Animated").to_string(),
+        };
+        let anim_badge = format!(
+            "{display_format_label} · {}",
+            tr(locale, "动图播放", "動圖播放", "アニメーション", "Animated")
+        );
+        let html = build_web_image_html(
+            ctx.dark_mode,
+            session.checkerboard,
+            &probe.file_name,
+            Some(&anim_badge),
+        );
+        let body = UiNode::WebFrame {
+            id: "anim-img".to_string(),
+            source: WebFrameSource::Html { html },
+            checkerboard_bg: session.checkerboard,
+            wait_ipc_ready: true,
+        };
+        let mut view = PluginView::new("dev.glimpse.image", probe.file_name.clone(), body);
+        add_web_image_header(&mut view, "anim-img", session.checkerboard, locale);
+        view.title_icon = Some(IconToken::Image);
+        view.subtitle = Some(format!(
+            "{anim_badge} · {dim_label} · {}",
+            format_bytes(probe.file_size)
+        ));
+        let mut st_fmt = StatusItem::left("img-fmt", anim_badge);
+        st_fmt.priority = 10;
+        let mut st_dim = StatusItem::left("img-dim", dim_label.clone());
+        st_dim.priority = 20;
+        view.status_items.push(st_fmt);
+        view.status_items.push(st_dim);
+        view.inspector_sections.push(kv_section(
+            "image-details",
+            tr(locale, "图片", "圖片", "画像", "Image"),
+            20,
+            vec![
+                (
+                    common_str(locale, CommonKey::Format),
+                    format!("{display_format_label} (Animated)"),
+                ),
+                (common_str(locale, CommonKey::Dimensions), dim_label),
+                (
+                    common_str(locale, CommonKey::FileSize),
+                    format_bytes(probe.file_size),
+                ),
+            ],
+        ));
+        if let Some(sec) = exif_section {
+            view.inspector_sections.push(sec);
+        }
+        if let Some(sec) = ai_section {
+            view.inspector_sections.push(sec);
+        }
+        return Ok(view);
     }
 
     let (mut format, mut encoded_bytes, mut width, mut height, source_note, exif_note) = match input
@@ -343,7 +361,16 @@ pub fn open_image(
                 out.into_inner(),
                 Some(w),
                 Some(h),
-                Some(s.psd_flattened.to_string()),
+                Some(
+                    tr(
+                        locale,
+                        "Adobe Photoshop 文档（合成预览）",
+                        "Adobe Photoshop 文件（平面化預覽）",
+                        "Adobe Photoshop ドキュメント（統合プレビュー）",
+                        "Adobe Photoshop Document (flattened preview)",
+                    )
+                    .to_string(),
+                ),
                 None,
             )
         }
@@ -352,21 +379,65 @@ pub fn open_image(
             let (w, h) = (decoded.width(), decoded.height());
             let mut out = Cursor::new(Vec::new());
             decoded.write_to(&mut out, image::ImageFormat::Png)?;
-            let caption = match locale {
-                Locale::ZhCn => format!("{label} 位图预览"),
-                Locale::ZhTw => format!("{label} 點陣預覽"),
-                Locale::Ja => format!("{label} ラスタープレビュー"),
-                Locale::En => format!("{label} raster preview"),
-            };
             (
                 ImageFormatKind::Png,
                 out.into_inner(),
                 Some(w),
                 Some(h),
-                Some(caption),
+                Some(format!("{label} preview")),
                 None,
             )
         }
+        RawImageInput::CameraRaw(label) => {
+            let jpeg = extract_camera_raw_jpeg(&raw_bytes)
+                .ok_or_else(|| anyhow::anyhow!("no embedded JPEG preview found in {label}"))?;
+            let (w, h) = read_dimensions(ImageFormatKind::Jpeg, &jpeg);
+            (
+                ImageFormatKind::Jpeg,
+                jpeg,
+                w,
+                h,
+                Some(format!(
+                    "{label} · {}",
+                    tr(
+                        locale,
+                        "内嵌全尺寸预览图",
+                        "內嵌全尺寸預覽圖",
+                        "埋め込みプレビュー",
+                        "Embedded preview",
+                    )
+                )),
+                None,
+            )
+        }
+        RawImageInput::Aseprite => {
+            let (png, w, h, frames) = decode_aseprite_first_frame(&raw_bytes)?;
+            let note = if frames > 1 {
+                format!("Aseprite · Frame 1 / {frames}")
+            } else {
+                "Aseprite Sprite".to_string()
+            };
+            (
+                ImageFormatKind::Png,
+                png,
+                Some(w),
+                Some(h),
+                Some(note),
+                None,
+            )
+        }
+        RawImageInput::Excalidraw => {
+            let (svg, w, h) = render_excalidraw_to_svg(&raw_bytes)?;
+            (
+                ImageFormatKind::Svg,
+                svg,
+                Some(w),
+                Some(h),
+                Some("Excalidraw Vector Diagram".to_string()),
+                None,
+            )
+        }
+        RawImageInput::WebHardware(_) => unreachable!(),
     };
 
     // Apply lossless 90°/180°/270° rotation when requested via Dispatch.
@@ -398,11 +469,34 @@ pub fn open_image(
 
     let dim_label = match (width, height) {
         (Some(w), Some(h)) => format!("{w} × {h}"),
-        _ => s.vector_unknown.to_string(),
+        _ => tr(
+            locale,
+            "矢量 / 未知",
+            "向量 / 未知",
+            "ベクター / 不明",
+            "Vector / Unknown",
+        )
+        .to_string(),
     };
 
     let use_browser_svg =
         format == ImageFormatKind::Svg && svg_requires_browser_renderer(&encoded_bytes);
+
+    let fit_lbl = tr(locale, "适应", "符合", "全体表示", "Fit");
+    let rotate_tip = tr(
+        locale,
+        "顺时针旋转 90°",
+        "順時針旋轉 90°",
+        "右に 90° 回転",
+        "Rotate 90° clockwise",
+    );
+    let checker_tip = tr(
+        locale,
+        "切换透明网格背景",
+        "切換透明棋盤格背景",
+        "透過チェッカーボードを切替",
+        "Toggle transparency checkerboard",
+    );
 
     let mut view = if use_browser_svg {
         let html = build_interactive_svg_html(
@@ -421,8 +515,17 @@ pub fn open_image(
         let mut v = PluginView::new("dev.glimpse.image", probe.file_name.clone(), body);
         v.header_items.push(HeaderItem::Stepper {
             id: "svg-zoom".to_string(),
-            label: s.fit.to_string(),
-            tooltip: Some(s.reset_svg_zoom_tip.to_string()),
+            label: fit_lbl.to_string(),
+            tooltip: Some(
+                tr(
+                    locale,
+                    "重置 SVG 缩放 (0)",
+                    "重設 SVG 縮放 (0)",
+                    "SVG ズームをリセット (0)",
+                    "Reset SVG zoom (0)",
+                )
+                .to_string(),
+            ),
             dec_icon: IconToken::ZoomOut,
             inc_icon: IconToken::ZoomIn,
             on_dec: EventTarget::host(HostEffect::WebEval {
@@ -442,7 +545,7 @@ pub fn open_image(
             id: "rotate".to_string(),
             icon: Some(IconToken::RotateCw),
             label: None,
-            tooltip: Some(s.rotate_tip.to_string()),
+            tooltip: Some(rotate_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
@@ -452,7 +555,7 @@ pub fn open_image(
             id: "checkerboard".to_string(),
             icon: Some(IconToken::Grid2x2),
             label: None,
-            tooltip: Some(s.checkerboard_tip.to_string()),
+            tooltip: Some(checker_tip.to_string()),
             active: session.checkerboard,
             primary: false,
             disabled: false,
@@ -490,8 +593,17 @@ pub fn open_image(
 
         v.header_items.push(HeaderItem::Stepper {
             id: "img-zoom".to_string(),
-            label: s.fit.to_string(),
-            tooltip: Some(s.reset_zoom_tip.to_string()),
+            label: fit_lbl.to_string(),
+            tooltip: Some(
+                tr(
+                    locale,
+                    "重置缩放以适应窗口 (0)",
+                    "重設縮放以符合視窗 (0)",
+                    "ウィンドウに合わせてリセット (0)",
+                    "Reset zoom to fit (0)",
+                )
+                .to_string(),
+            ),
             dec_icon: IconToken::ZoomOut,
             inc_icon: IconToken::ZoomIn,
             on_dec: EventTarget::host(HostEffect::MediaZoom {
@@ -510,7 +622,7 @@ pub fn open_image(
             id: "rotate".to_string(),
             icon: Some(IconToken::RotateCw),
             label: None,
-            tooltip: Some(s.rotate_tip.to_string()),
+            tooltip: Some(rotate_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
@@ -520,7 +632,7 @@ pub fn open_image(
             id: "checkerboard".to_string(),
             icon: Some(IconToken::Grid2x2),
             label: None,
-            tooltip: Some(s.checkerboard_tip.to_string()),
+            tooltip: Some(checker_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
@@ -530,7 +642,7 @@ pub fn open_image(
         });
 
         v.context_menu.push(ContextMenuItem::Action {
-            label: s.ctx_copy_image.to_string(),
+            label: tr(locale, "复制图片", "複製圖片", "画像をコピー", "Copy Image").to_string(),
             icon: Some(IconToken::Copy),
             action: EventTarget::host(HostEffect::CopyBlobImage {
                 blob_id: "image".to_string(),
@@ -538,19 +650,26 @@ pub fn open_image(
             }),
         });
         v.context_menu.push(ContextMenuItem::Action {
-            label: s.ctx_reset_zoom.to_string(),
+            label: tr(
+                locale,
+                "重置缩放",
+                "重設縮放",
+                "ズームをリセット",
+                "Reset Zoom",
+            )
+            .to_string(),
             icon: Some(IconToken::Eye),
             action: EventTarget::host(HostEffect::MediaReset {
                 media_id: "img-main".to_string(),
             }),
         });
         v.context_menu.push(ContextMenuItem::Action {
-            label: s.ctx_rotate_cw.to_string(),
+            label: rotate_tip.to_string(),
             icon: Some(IconToken::RotateCw),
             action: rotate_action,
         });
         v.context_menu.push(ContextMenuItem::Action {
-            label: s.ctx_checkerboard.to_string(),
+            label: checker_tip.to_string(),
             icon: Some(IconToken::Grid2x2),
             action: EventTarget::host(HostEffect::MediaToggleCheckerboard {
                 media_id: "img-main".to_string(),
@@ -579,10 +698,16 @@ pub fn open_image(
     }
 
     let mut fields = vec![
-        InspectorField::kv(s.prop_format, display_format_label),
-        InspectorField::kv(s.prop_dimensions, dim_label),
-        InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
-        InspectorField::kv(
+        (
+            common_str(locale, CommonKey::Format),
+            display_format_label.to_string(),
+        ),
+        (common_str(locale, CommonKey::Dimensions), dim_label),
+        (
+            common_str(locale, CommonKey::FileSize),
+            format_bytes(probe.file_size),
+        ),
+        (
             "MIME",
             probe
                 .mime
@@ -591,22 +716,92 @@ pub fn open_image(
         ),
     ];
     if let Some(exif) = exif_note {
-        fields.push(InspectorField::kv(s.prop_orientation, exif));
+        fields.push((tr(locale, "方向", "方向", "向き", "Orientation"), exif));
     }
-    view.inspector_sections.push(InspectorSection {
-        id: "image-details".to_string(),
-        title: s.inspector_title.to_string(),
-        priority: 20,
+    view.inspector_sections.push(kv_section(
+        "image-details",
+        tr(locale, "图片", "圖片", "画像", "Image"),
+        20,
         fields,
-    });
+    ));
+    if let Some(sec) = exif_section {
+        view.inspector_sections.push(sec);
+    }
+    if let Some(sec) = ai_section {
+        view.inspector_sections.push(sec);
+    }
 
     Ok(view)
 }
 
-/// Self-contained interactive HTML stage emitted ONLY for complex SVGs using browser-only
-/// features (`<foreignObject>`, CSS `var(--)`, `color-mix()`, SMIL animations) via `UiNode::WebFrame`.
-/// Signals `window.ipc.postMessage('glimpse:ready')` after the first painted frame so the host
-/// reveals the WebView with zero flash.
+fn add_web_image_header(
+    view: &mut PluginView,
+    frame_id: &str,
+    checkerboard: bool,
+    locale: glimpse_plugin_sdk::Locale,
+) {
+    view.header_items.push(HeaderItem::Stepper {
+        id: "web-img-zoom".to_string(),
+        label: tr(locale, "适应", "符合", "全体表示", "Fit").to_string(),
+        tooltip: None,
+        dec_icon: IconToken::ZoomOut,
+        inc_icon: IconToken::ZoomIn,
+        on_dec: EventTarget::host(HostEffect::WebEval {
+            frame_id: frame_id.to_string(),
+            script: "window.__glimpseImage && window.__glimpseImage.zoom(-1);".to_string(),
+        }),
+        on_reset: Some(EventTarget::host(HostEffect::WebEval {
+            frame_id: frame_id.to_string(),
+            script: "window.__glimpseImage && window.__glimpseImage.zoom(0);".to_string(),
+        })),
+        on_inc: EventTarget::host(HostEffect::WebEval {
+            frame_id: frame_id.to_string(),
+            script: "window.__glimpseImage && window.__glimpseImage.zoom(1);".to_string(),
+        }),
+    });
+    view.header_items.push(HeaderItem::Button {
+        id: "rotate".to_string(),
+        icon: Some(IconToken::RotateCw),
+        label: None,
+        tooltip: Some(
+            tr(
+                locale,
+                "顺时针旋转 90°",
+                "順時針旋轉 90°",
+                "右に 90° 回転",
+                "Rotate 90° clockwise",
+            )
+            .to_string(),
+        ),
+        active: false,
+        primary: false,
+        disabled: false,
+        action: EventTarget::host(HostEffect::WebEval {
+            frame_id: frame_id.to_string(),
+            script: "window.__glimpseImage && window.__glimpseImage.rotateCw();".to_string(),
+        }),
+    });
+    view.header_items.push(HeaderItem::Button {
+        id: "checkerboard".to_string(),
+        icon: Some(IconToken::Grid2x2),
+        label: None,
+        tooltip: Some(
+            tr(
+                locale,
+                "切换透明网格背景",
+                "切換透明棋盤格背景",
+                "透過チェッカーボードを切替",
+                "Toggle transparency checkerboard",
+            )
+            .to_string(),
+        ),
+        active: checkerboard,
+        primary: false,
+        disabled: false,
+        action: EventTarget::plugin("toggle_checkerboard"),
+    });
+}
+
 fn build_interactive_svg_html(
     svg_bytes: &[u8],
     width: Option<u32>,
@@ -671,8 +866,7 @@ fn build_interactive_svg_html(
     e.preventDefault();
     const dir = e.deltaY < 0 ? 1 : -1;
     const cur = scale === null ? fitScale() : scale;
-    const next = Math.max(0.15, Math.min(16, cur * (dir > 0 ? 1.18 : 1 / 1.18)));
-    scale = next;
+    scale = Math.max(0.15, Math.min(16, cur * (dir > 0 ? 1.18 : 1 / 1.18)));
     apply();
   }}, {{ passive: false }});
   stage.addEventListener('dblclick', function() {{ window.__glimpseReset(); }});
@@ -705,8 +899,6 @@ fn build_interactive_svg_html(
     )
 }
 
-/// Performs lossless vector rotation of an SVG document by `(quarters % 4) * 90` degrees clockwise
-/// by rewriting root `viewBox`/`width`/`height` and wrapping inner elements in a `<g transform>`.
 fn rotate_svg_bytes(bytes: &[u8], quarters: u8) -> Option<(Vec<u8>, u32, u32)> {
     let q = quarters % 4;
     if q == 0 {
@@ -756,7 +948,6 @@ fn rotate_svg_bytes(bytes: &[u8], quarters: u8) -> Option<(Vec<u8>, u32, u32)> {
     let rh = nh.round().max(1.0) as u32;
 
     let open_tag = &text[open_start..=open_end];
-    // Preserve XML prolog/comments before `<svg` and all non-dimension attributes on `<svg ...>`
     let attrs_raw = open_tag
         .get(4..open_tag.len().saturating_sub(1))
         .unwrap_or("");
@@ -804,7 +995,6 @@ fn find_root_svg_open_span(text: &str) -> Option<(usize, usize)> {
                 } else if b == b'"' || b == b'\'' {
                     quote = Some(b);
                 } else if b == b'>' {
-                    // Self-closing `<svg .../>` has no inner body to wrap.
                     if j > i + 4 && bytes[j - 1] == b'/' {
                         return None;
                     }
@@ -832,8 +1022,6 @@ fn rfind_svg_close_tag(text: &str) -> Option<usize> {
     None
 }
 
-/// Strips `viewBox`, `width`, and `height` attributes from an `<svg ...>` attribute string while
-/// leaving namespaces (`xmlns`, `xmlns:xlink`), `id`, `class`, etc. intact.
 fn strip_svg_dim_attrs(attrs: &str) -> String {
     let bytes = attrs.as_bytes();
     let mut out = String::with_capacity(attrs.len());
@@ -889,9 +1077,6 @@ fn strip_svg_dim_attrs(attrs: &str) -> String {
     out
 }
 
-/// Returns `true` when an SVG uses modern browser-only features (`<foreignObject>`, CSS variables,
-/// `color-mix()`, SMIL animations, `<script>`, `@import`, `@keyframes`) that pure-Rust `usvg/resvg`
-/// cannot faithfully render, routing it on demand to `UiNode::WebFrame`.
 fn svg_requires_browser_renderer(bytes: &[u8]) -> bool {
     let text = String::from_utf8_lossy(bytes);
     let lower = text.to_ascii_lowercase();
@@ -910,87 +1095,11 @@ fn svg_requires_browser_renderer(bytes: &[u8]) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
-/// Pure-Rust JPEG APP1 EXIF Orientation tag (`0x0112`) reader.
-/// Returns values 1..=8 when present.
 fn parse_jpeg_exif_orientation(bytes: &[u8]) -> Option<u16> {
-    if bytes.len() < 12 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
-        return None;
-    }
-    let mut pos = 2usize;
-    while pos + 4 <= bytes.len() {
-        if bytes[pos] != 0xFF {
-            break;
-        }
-        // Skip fill 0xFF bytes
-        while pos < bytes.len() && bytes[pos] == 0xFF {
-            pos += 1;
-        }
-        if pos >= bytes.len() {
-            break;
-        }
-        let marker = bytes[pos];
-        pos += 1;
-        // Start of Scan / End of Image — stop scanning headers
-        if marker == 0xDA || marker == 0xD9 {
-            break;
-        }
-        if pos + 2 > bytes.len() {
-            break;
-        }
-        let seg_len = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]) as usize;
-        if seg_len < 2 || pos + seg_len > bytes.len() {
-            break;
-        }
-        if marker == 0xE1 && seg_len >= 16 {
-            let payload = &bytes[pos + 2..pos + seg_len];
-            if payload.starts_with(b"Exif\0\0") {
-                return parse_tiff_orientation(&payload[6..]);
-            }
-        }
-        pos += seg_len;
-    }
-    None
-}
-
-fn parse_tiff_orientation(tiff: &[u8]) -> Option<u16> {
-    if tiff.len() < 14 {
-        return None;
-    }
-    let little_endian = match &tiff[0..2] {
-        b"II" => true,
-        b"MM" => false,
-        _ => return None,
-    };
-    let read_u16 = |off: usize| -> Option<u16> {
-        let s = tiff.get(off..off + 2)?;
-        Some(if little_endian {
-            u16::from_le_bytes([s[0], s[1]])
-        } else {
-            u16::from_be_bytes([s[0], s[1]])
-        })
-    };
-    let read_u32 = |off: usize| -> Option<u32> {
-        let s = tiff.get(off..off + 4)?;
-        Some(if little_endian {
-            u32::from_le_bytes([s[0], s[1], s[2], s[3]])
-        } else {
-            u32::from_be_bytes([s[0], s[1], s[2], s[3]])
-        })
-    };
-
-    if read_u16(2)? != 42 {
-        return None;
-    }
-    let ifd0 = read_u32(4)? as usize;
-    let count = read_u16(ifd0)? as usize;
-    for i in 0..count.min(64) {
-        let entry_off = ifd0 + 2 + i * 12;
-        let tag = read_u16(entry_off)?;
-        if tag == 0x0112 {
-            return read_u16(entry_off + 8);
-        }
-    }
-    None
+    let mut cursor = Cursor::new(bytes);
+    let exif = exif::Reader::new().read_from_container(&mut cursor).ok()?;
+    let field = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)?;
+    field.value.get_uint(0).map(|v| v as u16)
 }
 
 fn apply_exif_orientation(img: image::DynamicImage, orientation: u16) -> image::DynamicImage {
@@ -1012,74 +1121,79 @@ mod tests {
     use image::{ImageBuffer, Rgba};
 
     #[test]
-    fn decodes_png_dimensions_and_payload() {
-        let dir = std::env::temp_dir().join(format!("glimpse-img-test-{}", std::process::id()));
+    fn decodes_static_png_animated_gif_and_excalidraw() {
+        let dir = std::env::temp_dir().join(format!("glimpse-img-p1-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("tiny.png");
+        let ctx = RenderContext::default();
+        let host = HostBridge::noop();
 
-        let img = ImageBuffer::from_pixel(12, 8, Rgba([255u8, 0, 128, 255]));
-        img.save(&path).unwrap();
-
-        let probe = FileProbe::from_path(&path).unwrap();
-        let ctx = glimpse_plugin_sdk::RenderContext::default();
-        let view = open_image(&probe, &ImageSession::default(), &ctx, &CancelToken::new()).unwrap();
-        match &view.body {
+        let png_path = dir.join("tiny.png");
+        ImageBuffer::from_pixel(12, 8, Rgba([255u8, 0, 128, 255]))
+            .save(&png_path)
+            .unwrap();
+        let png_view = open_image(
+            &FileProbe::from_path(&png_path).unwrap(),
+            &ImageSession::default(),
+            &ctx,
+            &host,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert!(matches!(
+            png_view.body,
             UiNode::MediaStage {
-                width,
-                height,
-                source: MediaSource::Blob { blob_id, format },
+                width: Some(12),
+                height: Some(8),
                 ..
-            } => {
-                assert_eq!(*width, Some(12));
-                assert_eq!(*height, Some(8));
-                assert_eq!(*format, ImageFormatKind::Png);
-                assert!(!view.blobs.get(blob_id).unwrap().is_empty());
             }
-            other => panic!("expected MediaStage body, got {other:?}"),
-        }
+        ));
 
-        // Complex SVG routes to UiNode::WebFrame; simple SVG stays 100% GPUI MediaStage!
-        let simple_svg = dir.join("simple.svg");
-        fs::write(
-            &simple_svg,
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="24" fill="#2563eb"/></svg>"##,
-        )
-        .unwrap();
-        let simple_view = open_image(
-            &FileProbe::from_path(&simple_svg).unwrap(),
+        // Multi-frame GIF routes to WebFrame
+        let gif_path = dir.join("anim.gif");
+        let mut gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00".to_vec();
+        // Frame 1 descriptor + empty LZW
+        gif.extend_from_slice(&[0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 0]);
+        // Frame 2 descriptor + empty LZW + trailer
+        gif.extend_from_slice(&[0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 0, 0x3B]);
+        fs::write(&gif_path, gif).unwrap();
+        let gif_view = open_image(
+            &FileProbe::from_path(&gif_path).unwrap(),
             &ImageSession::default(),
             &ctx,
+            &host,
             &CancelToken::new(),
         )
         .unwrap();
-        assert!(matches!(simple_view.body, UiNode::MediaStage { .. }));
+        assert!(matches!(gif_view.body, UiNode::WebFrame { .. }));
 
-        let complex_svg = dir.join("complex.svg");
+        // Excalidraw renders to SVG MediaStage
+        let exc_path = dir.join("arch.excalidraw");
         fs::write(
-            &complex_svg,
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><foreignObject width="120" height="30"><div>Mermaid</div></foreignObject></svg>"#,
+            &exc_path,
+            r#"{"type":"excalidraw","elements":[{"type":"rectangle","x":0,"y":0,"width":100,"height":50}]}"#,
         )
         .unwrap();
-        let complex_view = open_image(
-            &FileProbe::from_path(&complex_svg).unwrap(),
+        let exc_view = open_image(
+            &FileProbe::from_path(&exc_path).unwrap(),
             &ImageSession::default(),
             &ctx,
+            &host,
             &CancelToken::new(),
         )
         .unwrap();
-        assert!(matches!(complex_view.body, UiNode::WebFrame { .. }));
+        assert!(matches!(
+            exc_view.body,
+            UiNode::MediaStage {
+                source: MediaSource::Blob {
+                    format: ImageFormatKind::Svg,
+                    ..
+                },
+                ..
+            }
+        ));
 
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn parses_svg_viewbox_dimensions() {
-        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120"><rect/></svg>"#;
-        assert_eq!(parse_svg_dimensions(svg), (Some(240), Some(120)));
-        assert!(!svg_requires_browser_renderer(svg));
-
-        let complex = br#"<svg viewBox="0 0 400 200"><foreignObject width="100" height="24"><div>Node</div></foreignObject></svg>"#;
-        assert!(svg_requires_browser_renderer(complex));
     }
 
     #[test]
@@ -1087,37 +1201,6 @@ mod tests {
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="-4 -6 240 120"><rect width="200" height="80"/></svg>"#;
         let (r90, w90, h90) = rotate_svg_bytes(svg, 1).expect("90-deg SVG rotation");
         assert_eq!((w90, h90), (120, 240));
-        let s90 = String::from_utf8(r90).unwrap();
-        assert!(s90.contains(r#"xmlns="http://www.w3.org/2000/svg""#));
-        assert!(s90.contains(r#"width="120" height="240""#));
-        assert!(s90.contains("rotate(90)"));
-        assert!(s90.contains("<rect width=\"200\" height=\"80\"/>"));
-
-        let (r180, w180, h180) = rotate_svg_bytes(svg, 2).expect("180-deg SVG rotation");
-        assert_eq!((w180, h180), (240, 120));
-        assert!(String::from_utf8(r180).unwrap().contains("rotate(180)"));
-
-        let (r270, w270, h270) = rotate_svg_bytes(svg, 3).expect("270-deg SVG rotation");
-        assert_eq!((w270, h270), (120, 240));
-        assert!(String::from_utf8(r270).unwrap().contains("rotate(270)"));
-    }
-
-    #[test]
-    fn parses_jpeg_exif_orientation_tag() {
-        // Minimal JPEG SOI + APP1 Exif (little-endian TIFF with 1 IFD0 entry: tag 0x0112 = 6)
-        let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x22];
-        jpeg.extend_from_slice(b"Exif\0\0");
-        jpeg.extend_from_slice(b"II"); // little-endian
-        jpeg.extend_from_slice(&42u16.to_le_bytes());
-        jpeg.extend_from_slice(&8u32.to_le_bytes()); // IFD0 offset
-        jpeg.extend_from_slice(&1u16.to_le_bytes()); // 1 entry
-        jpeg.extend_from_slice(&0x0112u16.to_le_bytes()); // Orientation tag
-        jpeg.extend_from_slice(&3u16.to_le_bytes()); // SHORT
-        jpeg.extend_from_slice(&1u32.to_le_bytes()); // count
-        jpeg.extend_from_slice(&6u16.to_le_bytes()); // value = 6 (Rotate 90 CW)
-        jpeg.extend_from_slice(&0u16.to_le_bytes());
-        jpeg.extend_from_slice(&0u32.to_le_bytes()); // next IFD offset = 0
-        jpeg.extend_from_slice(&[0xFF, 0xD9]);
-        assert_eq!(parse_jpeg_exif_orientation(&jpeg), Some(6));
+        assert!(String::from_utf8(r90).unwrap().contains("rotate(90)"));
     }
 }

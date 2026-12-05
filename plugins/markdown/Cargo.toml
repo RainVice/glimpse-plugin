@@ -4,16 +4,19 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Glimpse native plugin for Markdown preview with Mermaid SVG diagrams, 200+ language code highlighting, and TOC."
+description = "Glimpse native plugin for Markdown, LaTeX math SVG, Mermaid/Draw.io/DOT/PlantUML diagrams, Jupyter Notebooks, AsciiDoc, and reStructuredText."
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow.workspace = true
-glimpse-core.workspace = true
+flate2.workspace = true
+glimpse-plugin-common = { workspace = true, features = ["charset"] }
 glimpse-plugin-sdk.workspace = true
+mathra.workspace = true
 mermaid-svg.workspace = true
 pulldown-cmark.workspace = true
+quick-xml.workspace = true
 serde.workspace = true
 serde_json.workspace = true

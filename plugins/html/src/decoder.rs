@@ -1,8 +1,4 @@
-use std::{
-    fs::File,
-    io::Read,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use glimpse_plugin_sdk::{
@@ -15,7 +11,7 @@ use glimpse_plugin_sdk::{
 };
 use serde::{Deserialize, Serialize};
 
-const MAX_HTML_BYTES: usize = 512 * 1024;
+const MAX_HTML_BYTES: usize = 2 * 1024 * 1024;
 const MAX_LNK_BYTES: usize = 256 * 1024;
 const MAX_URL_BYTES: usize = 64 * 1024;
 const MAX_BLOCKS: usize = 4_000;
@@ -214,15 +210,7 @@ enum HtmlBlock {
 }
 
 fn read_file_bounded(path: &Path, max_bytes: usize) -> Result<(Vec<u8>, bool)> {
-    let file = File::open(path)?;
-    let mut buf = Vec::new();
-    file.take((max_bytes as u64).saturating_add(1))
-        .read_to_end(&mut buf)?;
-    let truncated = buf.len() > max_bytes;
-    if truncated {
-        buf.truncate(max_bytes);
-    }
-    Ok((buf, truncated))
+    glimpse_plugin_common::io::read_bounded(path, max_bytes, &CancelToken::new())
 }
 
 fn resolve_asset(src: &str, base_dir: Option<&Path>) -> Option<String> {

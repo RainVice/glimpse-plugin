@@ -1,76 +1,22 @@
 use std::{fs::File, io::Read};
 
 use anyhow::{Result, bail};
-use chardetng::EncodingDetector;
-use encoding_rs::Encoding;
+use glimpse_plugin_common::{
+    CommonKey, common_str,
+    io::{decode_text_auto, trim_incomplete_utf8_tail},
+    locale_of, tr,
+    ui::kv_section,
+};
 use glimpse_plugin_sdk::{
     CancelToken, DefaultCopy, EventTarget, FileProbe, HeaderItem, HighlightRequest,
-    HighlightResponse, HostBridge, HostEffect, IconToken, InspectorField, InspectorSection, Locale,
-    PluginView, RenderContext, StatusItem, UiNode, UiTone, cap, format_bytes,
+    HighlightResponse, HostBridge, HostEffect, IconToken, Locale, PluginView, RenderContext,
+    StatusItem, StyledSpan, UiNode, UiTone, cap, format_bytes,
 };
 use memmap2::Mmap;
 
-struct TextStrings {
-    plain_text: &'static str,
-    wrap_tip: &'static str,
-    minimap_tip: &'static str,
-    inspector_title: &'static str,
-    prop_language: &'static str,
-    prop_encoding: &'static str,
-    prop_lines: &'static str,
-    prop_size: &'static str,
-}
-
-fn text_strings(locale: Locale) -> TextStrings {
-    match locale {
-        Locale::ZhCn => TextStrings {
-            plain_text: "纯文本",
-            wrap_tip: "切换自动换行 (Alt+Z)",
-            minimap_tip: "切换迷你地图",
-            inspector_title: "文本与代码",
-            prop_language: "语言",
-            prop_encoding: "编码",
-            prop_lines: "已加载行数",
-            prop_size: "文件大小",
-        },
-        Locale::ZhTw => TextStrings {
-            plain_text: "純文字",
-            wrap_tip: "切換自動換行 (Alt+Z)",
-            minimap_tip: "切換迷你地圖",
-            inspector_title: "文字與程式碼",
-            prop_language: "語言",
-            prop_encoding: "編碼",
-            prop_lines: "已載入行數",
-            prop_size: "檔案大小",
-        },
-        Locale::Ja => TextStrings {
-            plain_text: "プレーンテキスト",
-            wrap_tip: "折り返し切替 (Alt+Z)",
-            minimap_tip: "ミニマップ切替",
-            inspector_title: "テキスト / コード",
-            prop_language: "言語",
-            prop_encoding: "エンコーディング",
-            prop_lines: "読み込み行数",
-            prop_size: "ファイルサイズ",
-        },
-        Locale::En => TextStrings {
-            plain_text: "Plain Text",
-            wrap_tip: "Toggle Word Wrap (Alt+Z)",
-            minimap_tip: "Toggle Minimap",
-            inspector_title: "Text & Code",
-            prop_language: "Language",
-            prop_encoding: "Encoding",
-            prop_lines: "Lines (loaded)",
-            prop_size: "File Size",
-        },
-    }
-}
-
 fn format_line_count(locale: Locale, lines: usize) -> String {
     match locale {
-        Locale::ZhCn => format!("{lines} 行"),
-        Locale::ZhTw => format!("{lines} 行"),
-        Locale::Ja => format!("{lines} 行"),
+        Locale::ZhCn | Locale::ZhTw | Locale::Ja => format!("{lines} 行"),
         Locale::En => format!("{lines} lines"),
     }
 }
@@ -233,48 +179,53 @@ impl TextDecoder {
         host: &HostBridge<'_>,
         cancel: &CancelToken,
     ) -> Result<PluginView> {
-        let locale = Locale::from_tag(&ctx.locale).unwrap_or(Locale::En);
-        let s = text_strings(locale);
+        let locale = locale_of(ctx);
         let (raw, truncated) = read_bounded_bytes(probe, self.max_bytes, cancel)?;
-        let (encoding, content) = decode_with_charset(&raw);
+        let (content, encoding) = decode_text_auto(&raw);
 
-        // Request syntax highlighting over the Capability Bus (gracefully degrades to plain text
-        // if no `text.highlight` capability plugin is installed).
-        let hl_resp: Option<HighlightResponse> = if !content.is_empty() {
-            host.call_capability(
-                cap::TEXT_HIGHLIGHT,
-                &HighlightRequest {
-                    content: content.clone(),
-                    language_hint: probe.extension.clone(),
-                    file_name: probe.file_name.clone(),
-                    left_context: None,
-                    max_lines: None,
-                    dark_mode: ctx.dark_mode,
-                },
+        let is_diff = matches!(probe.extension.as_deref(), Some("diff" | "patch"));
+        let (detected_language, highlighted_lines) = if is_diff && !content.is_empty() {
+            (
+                Some("Diff / Patch".to_string()),
+                Some(highlight_diff_lines(&content, ctx.dark_mode)),
             )
-            .ok()
-            .flatten()
         } else {
-            None
+            let hl_resp: Option<HighlightResponse> = if !content.is_empty() {
+                host.call_capability(
+                    cap::TEXT_HIGHLIGHT,
+                    &HighlightRequest {
+                        content: content.clone(),
+                        language_hint: probe.extension.clone(),
+                        file_name: probe.file_name.clone(),
+                        left_context: None,
+                        max_lines: None,
+                        dark_mode: ctx.dark_mode,
+                    },
+                )
+                .ok()
+                .flatten()
+            } else {
+                None
+            };
+            let lang = hl_resp
+                .as_ref()
+                .and_then(|r| r.detected_language.clone())
+                .or_else(|| {
+                    probe.extension.as_deref().and_then(|ext| {
+                        if matches!(ext, "txt" | "text" | "plain" | "plaintext") {
+                            None
+                        } else {
+                            Some(ext.to_string())
+                        }
+                    })
+                });
+            let lines = hl_resp.and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
+            (lang, lines)
         };
 
-        let detected_language = hl_resp
-            .as_ref()
-            .and_then(|r| r.detected_language.clone())
-            .or_else(|| {
-                probe.extension.as_deref().and_then(|ext| {
-                    if matches!(ext, "txt" | "text" | "plain" | "plaintext") {
-                        None
-                    } else {
-                        Some(ext.to_string())
-                    }
-                })
-            });
-        let highlighted_lines = hl_resp.and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
-
-        let syntax_label = detected_language
-            .clone()
-            .unwrap_or_else(|| s.plain_text.to_string());
+        let syntax_label = detected_language.clone().unwrap_or_else(|| {
+            tr(locale, "纯文本", "純文字", "プレーンテキスト", "Plain Text").to_string()
+        });
         let line_count = content.lines().count();
 
         let body = UiNode::VirtualText {
@@ -286,7 +237,11 @@ impl TextDecoder {
             show_line_numbers: true,
             allow_word_wrap: true,
             allow_minimap: true,
-            highlight_capability: Some(cap::TEXT_HIGHLIGHT.to_string()),
+            highlight_capability: if is_diff {
+                None
+            } else {
+                Some(cap::TEXT_HIGHLIGHT.to_string())
+            },
         };
 
         let mut view = PluginView::new("dev.glimpse.text", probe.file_name.clone(), body);
@@ -300,7 +255,16 @@ impl TextDecoder {
             id: "wrap".to_string(),
             icon: Some(IconToken::TextWrap),
             label: None,
-            tooltip: Some(s.wrap_tip.to_string()),
+            tooltip: Some(
+                tr(
+                    locale,
+                    "切换自动换行 (Alt+Z)",
+                    "切換自動換行 (Alt+Z)",
+                    "折り返し切替 (Alt+Z)",
+                    "Toggle Word Wrap (Alt+Z)",
+                )
+                .to_string(),
+            ),
             active: false,
             primary: false,
             disabled: false,
@@ -310,7 +274,16 @@ impl TextDecoder {
             id: "minimap".to_string(),
             icon: Some(IconToken::Map),
             label: None,
-            tooltip: Some(s.minimap_tip.to_string()),
+            tooltip: Some(
+                tr(
+                    locale,
+                    "切换迷你地图",
+                    "切換迷你地圖",
+                    "ミニマップ切替",
+                    "Toggle Minimap",
+                )
+                .to_string(),
+            ),
             active: false,
             primary: false,
             disabled: false,
@@ -337,17 +310,35 @@ impl TextDecoder {
             view.status_items.push(trunc_item);
         }
 
-        view.inspector_sections.push(InspectorSection {
-            id: "text-details".to_string(),
-            title: s.inspector_title.to_string(),
-            priority: 20,
-            fields: vec![
-                InspectorField::kv(s.prop_language, syntax_label),
-                InspectorField::kv(s.prop_encoding, encoding),
-                InspectorField::kv(s.prop_lines, line_count.to_string()),
-                InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
+        view.inspector_sections.push(kv_section(
+            "text-details",
+            tr(
+                locale,
+                "文本与代码",
+                "文字與程式碼",
+                "テキスト / コード",
+                "Text & Code",
+            ),
+            20,
+            vec![
+                (tr(locale, "语言", "語言", "言語", "Language"), syntax_label),
+                (common_str(locale, CommonKey::Encoding), encoding),
+                (
+                    tr(
+                        locale,
+                        "已加载行数",
+                        "已載入行數",
+                        "読み込み行数",
+                        "Lines (loaded)",
+                    ),
+                    line_count.to_string(),
+                ),
+                (
+                    common_str(locale, CommonKey::FileSize),
+                    format_bytes(probe.file_size),
+                ),
             ],
-        });
+        ));
 
         view.default_copy = Some(DefaultCopy::Text {
             text: content,
@@ -364,20 +355,49 @@ impl Default for TextDecoder {
     }
 }
 
-/// Drops up to 3 incomplete trailing UTF-8 bytes when a file was truncated at a byte boundary so
-/// valid UTF-8 documents are never misclassified as legacy encodings by `chardetng`.
-fn trim_incomplete_utf8_tail(raw: &mut Vec<u8>) {
-    if std::str::from_utf8(raw).is_ok() {
-        return;
-    }
-    let len = raw.len();
-    let max_trim = len.min(3);
-    for trim in 1..=max_trim {
-        if std::str::from_utf8(&raw[..len - trim]).is_ok() {
-            raw.truncate(len - trim);
-            return;
-        }
-    }
+fn highlight_diff_lines(content: &str, dark_mode: bool) -> Vec<Vec<StyledSpan>> {
+    let (add_rgb, del_rgb, hunk_rgb, meta_rgb, plain_rgb) = if dark_mode {
+        (
+            0x6EE7B7u32,
+            0xFCA5A5u32,
+            0x93C5FDu32,
+            0xA1A1AAu32,
+            0xE4E4E7u32,
+        )
+    } else {
+        (
+            0x15803Du32,
+            0xB91C1Cu32,
+            0x1D4ED8u32,
+            0x64748Bu32,
+            0x1F2329u32,
+        )
+    };
+    content
+        .lines()
+        .take(20_000)
+        .map(|line| {
+            let rgb = if line.starts_with("+++")
+                || line.starts_with("---")
+                || line.starts_with("diff ")
+                || line.starts_with("index ")
+            {
+                meta_rgb
+            } else if line.starts_with("@@") {
+                hunk_rgb
+            } else if line.starts_with('+') {
+                add_rgb
+            } else if line.starts_with('-') {
+                del_rgb
+            } else {
+                plain_rgb
+            };
+            vec![StyledSpan {
+                text: line.to_string(),
+                rgb,
+            }]
+        })
+        .collect()
 }
 
 fn read_bounded_bytes(
@@ -396,17 +416,16 @@ fn read_bounded_bytes(
     let truncated = probe.file_size > to_read as u64;
     let file = File::open(&probe.path)?;
 
-    if probe.file_size >= 64 * 1024 {
-        // SAFETY: We immediately copy the bounded prefix into an owned `Vec<u8>`
-        // and drop the mapping right away; no references outlive the mapping.
-        if let Ok(mmap) = unsafe { Mmap::map(&file) } {
-            let end = mmap.len().min(to_read);
-            let mut out = mmap[..end].to_vec();
-            if truncated {
-                trim_incomplete_utf8_tail(&mut out);
-            }
-            return Ok((out, truncated));
-        }
+    if probe.file_size >= 64 * 1024
+        && let Ok(mmap) = unsafe { Mmap::map(&file) }
+    {
+        let end = mmap.len().min(to_read);
+        let slice = if truncated {
+            trim_incomplete_utf8_tail(&mmap[..end])
+        } else {
+            &mmap[..end]
+        };
+        return Ok((slice.to_vec(), truncated));
     }
 
     let mut raw = vec![0u8; to_read];
@@ -424,26 +443,10 @@ fn read_bounded_bytes(
     }
     raw.truncate(offset);
     if truncated {
-        trim_incomplete_utf8_tail(&mut raw);
+        let keep = trim_incomplete_utf8_tail(&raw).len();
+        raw.truncate(keep);
     }
     Ok((raw, truncated))
-}
-
-fn decode_with_charset(bytes: &[u8]) -> (String, String) {
-    if let Some((bom_enc, bom_len)) = Encoding::for_bom(bytes) {
-        let (cow, _, _) = bom_enc.decode(&bytes[bom_len..]);
-        return (bom_enc.name().to_string(), cow.into_owned());
-    }
-
-    if let Ok(utf8) = std::str::from_utf8(bytes) {
-        return ("UTF-8".to_string(), utf8.to_string());
-    }
-
-    let mut detector = EncodingDetector::new();
-    detector.feed(bytes, true);
-    let encoding = detector.guess(None, true);
-    let (cow, _, _) = encoding.decode(bytes);
-    (encoding.name().to_string(), cow.into_owned())
 }
 
 #[cfg(test)]
@@ -452,44 +455,15 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn decodes_gbk_chinese_text_automatically() {
-        let dir = std::env::temp_dir().join(format!("glimpse-text-gbk-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("chinese.txt");
-
-        let original = "你好，Glimpse！中文 GBK 自动编码识别测试。";
-        let (encoded, _, _) = encoding_rs::GBK.encode(original);
-        fs::write(&path, encoded).unwrap();
-
-        let probe = FileProbe::from_path(&path).unwrap();
-        let decoder = TextDecoder::default();
-        assert!(decoder.can_handle(&probe));
-
-        let view = decoder
-            .open(
-                &probe,
-                &RenderContext::default(),
-                &HostBridge::noop(),
-                &CancelToken::new(),
-            )
-            .unwrap();
-        match view.body {
-            UiNode::VirtualText { content, .. } => assert_eq!(content, original),
-            other => panic!("expected VirtualText body, got {other:?}"),
-        }
-
+    fn highlights_unified_diff_lines_with_semantic_colors() {
+        let dir = std::env::temp_dir().join(format!("glimpse-diff-p1-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn preserves_utf8_when_bounded_truncation_splits_multibyte_char() {
-        let dir = std::env::temp_dir().join(format!("glimpse-text-utf8-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("cjk.json");
-        fs::write(&path, "你好世界测试中文内容").unwrap();
+        let path = dir.join("change.diff");
+        fs::write(&path, "@@ -1,2 +1,2 @@\n-old line\n+new line\n context\n").unwrap();
 
         let probe = FileProbe::from_path(&path).unwrap();
-        let view = TextDecoder::new(10)
+        let view = TextDecoder::default()
             .open(
                 &probe,
                 &RenderContext::default(),
@@ -497,15 +471,18 @@ mod tests {
                 &CancelToken::new(),
             )
             .unwrap();
-        match view.body {
-            UiNode::VirtualText { content, .. } => {
-                assert_eq!(content, "你好世");
+        match &view.body {
+            UiNode::VirtualText {
+                highlighted_lines: Some(lines),
+                ..
+            } => {
+                assert_eq!(lines.len(), 4);
+                assert_eq!(lines[0][0].rgb, 0x1D4ED8);
+                assert_eq!(lines[1][0].rgb, 0xB91C1C);
+                assert_eq!(lines[2][0].rgb, 0x15803D);
             }
-            other => panic!("expected VirtualText body, got {other:?}"),
+            other => panic!("expected highlighted VirtualText, got {other:?}"),
         }
-        assert!(view.subtitle.as_deref().unwrap_or("").contains("UTF-8"));
-        assert!(view.status_items.iter().any(|s| s.id == "text-trunc"));
-
         let _ = fs::remove_dir_all(&dir);
     }
 }

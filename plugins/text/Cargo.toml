@@ -4,15 +4,13 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Glimpse native plugin for 200+ language syntax highlighting, auto language detection, and auto charset decoding."
+description = "Glimpse native plugin for 2D virtualized text, diff/patch, and source code preview."
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow.workspace = true
-chardetng.workspace = true
-encoding_rs.workspace = true
-glimpse-core.workspace = true
+glimpse-plugin-common = { workspace = true, features = ["charset"] }
 glimpse-plugin-sdk.workspace = true
 memmap2.workspace = true

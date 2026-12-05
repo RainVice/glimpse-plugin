@@ -1,6 +1,10 @@
-use std::{fs::File, io::Read, path::Path};
+use std::path::Path;
 
 use anyhow::{Result, bail};
+use glimpse_plugin_common::{
+    i18n::locale_of,
+    io::{decode_text_auto, read_bounded},
+};
 use glimpse_plugin_sdk::{
     Align, CancelToken, DefaultCopy, Direction, EventTarget, FileProbe, HeaderItem,
     HighlightRequest, HighlightResponse, HostBridge, HostEffect, IconToken, InlineSpan,
@@ -12,7 +16,9 @@ use glimpse_plugin_sdk::{
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 
-const MAX_MARKDOWN_BYTES: usize = 512 * 1024;
+use crate::converters::convert_to_markdown;
+
+const MAX_MARKDOWN_BYTES: usize = 2 * 1024 * 1024;
 const MAX_BLOCKS: usize = 4_000;
 
 struct MdStrings {
@@ -150,13 +156,13 @@ fn format_md_counts(locale: Locale, headings: usize, blocks: usize) -> String {
     }
 }
 
-fn format_md_subtitle(locale: Locale, size: u64, blocks: usize) -> String {
+fn format_md_subtitle(locale: Locale, label: &str, size: u64, blocks: usize) -> String {
     let sz = format_bytes(size);
     match locale {
-        Locale::ZhCn => format!("Markdown · {sz} · {blocks} 个内容块"),
-        Locale::ZhTw => format!("Markdown · {sz} · {blocks} 個區塊"),
-        Locale::Ja => format!("Markdown · {sz} · {blocks} ブロック"),
-        Locale::En => format!("Markdown · {sz} · {blocks} blocks"),
+        Locale::ZhCn => format!("{label} · {sz} · {blocks} 个内容块"),
+        Locale::ZhTw => format!("{label} · {sz} · {blocks} 個區塊"),
+        Locale::Ja => format!("{label} · {sz} · {blocks} ブロック"),
+        Locale::En => format!("{label} · {sz} · {blocks} blocks"),
     }
 }
 
@@ -505,24 +511,17 @@ pub fn open_markdown(
         bail!("markdown decode cancelled");
     }
 
-    let locale = Locale::from_tag(&ctx.locale).unwrap_or(Locale::En);
+    let locale = locale_of(ctx);
     let s = md_strings(locale);
 
-    let mut raw_bytes = Vec::new();
-    let mut file_truncated = false;
-    if probe.file_size > 0 {
-        let mut file = File::open(&probe.path)?;
-        let to_read = usize::try_from(probe.file_size.min(MAX_MARKDOWN_BYTES as u64))
-            .unwrap_or(MAX_MARKDOWN_BYTES);
-        file_truncated = probe.file_size > to_read as u64;
-        raw_bytes.resize(to_read, 0);
-        let n = file.read(&mut raw_bytes)?;
-        raw_bytes.truncate(n);
-    }
+    let (raw_bytes, file_truncated) = read_bounded(&probe.path, MAX_MARKDOWN_BYTES, cancel)?;
+    let (raw_source, _encoding) = decode_text_auto(&raw_bytes);
+    let ext = probe.extension.as_deref().unwrap_or("");
+    let converted = convert_to_markdown(ext, &raw_source);
 
-    let raw_markdown = String::from_utf8_lossy(&raw_bytes).into_owned();
     let base_dir = probe.path.parent();
-    let (parsed_blocks, hit_block_limit) = parse_markdown_blocks(&raw_markdown, base_dir, cancel)?;
+    let (parsed_blocks, hit_block_limit) =
+        parse_markdown_blocks(&converted.markdown, base_dir, ctx.dark_mode, cancel)?;
     let blocks = merge_adjacent_blockquotes(parsed_blocks);
     let truncated = file_truncated || hit_block_limit;
     let heading_count = blocks
@@ -537,8 +536,8 @@ pub fn open_markdown(
             .call_capability::<HighlightRequest, HighlightResponse>(
                 cap::TEXT_HIGHLIGHT,
                 &HighlightRequest {
-                    content: raw_markdown.clone(),
-                    language_hint: Some("md".to_string()),
+                    content: raw_source.clone(),
+                    language_hint: Some(converted.source_language.to_string()),
                     file_name: probe.file_name.clone(),
                     left_context: None,
                     max_lines: None,
@@ -552,8 +551,8 @@ pub fn open_markdown(
         (
             UiNode::VirtualText {
                 id: "md-source".to_string(),
-                content: raw_markdown.clone(),
-                language: Some("Markdown".to_string()),
+                content: raw_source.clone(),
+                language: Some(converted.format_label.to_string()),
                 file_name: probe.file_name.clone(),
                 highlighted_lines: hl_lines,
                 show_line_numbers: true,
@@ -773,7 +772,22 @@ pub fn open_markdown(
                     src,
                     resolved_path,
                 } => {
-                    let (source, click_target) = if let Some(local) = resolved_path {
+                    let (source, click_target) = if let Some(blob_key) =
+                        src.strip_prefix("glimpse-blob://")
+                        && let Some((_, format)) = converted.blobs.get(blob_key)
+                    {
+                        (
+                            MediaSource::Blob {
+                                blob_id: blob_key.to_string(),
+                                format: *format,
+                            },
+                            None,
+                        )
+                    } else if let Some(svg_key) = src.strip_prefix("glimpse-svg://")
+                        && let Some(xml) = converted.inline_svgs.get(svg_key)
+                    {
+                        (MediaSource::SvgMarkup { xml: xml.clone() }, None)
+                    } else if let Some(local) = resolved_path {
                         (
                             MediaSource::FilePath {
                                 path: local.clone(),
@@ -1072,13 +1086,21 @@ pub fn open_markdown(
 
     let mut view = PluginView::new("dev.glimpse.markdown", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::File);
-    view.subtitle = Some(format_md_subtitle(locale, probe.file_size, blocks.len()));
+    view.subtitle = Some(format_md_subtitle(
+        locale,
+        converted.format_label,
+        probe.file_size,
+        blocks.len(),
+    ));
     view.session_state = serde_json::to_string(session).ok();
     view.left_sidebar = left_sidebar;
     view.default_copy = Some(DefaultCopy::Text {
-        text: raw_markdown,
+        text: raw_source,
         toast: None,
     });
+    for (blob_id, (bytes, _)) in converted.blobs {
+        view.blobs.insert(blob_id, bytes);
+    }
 
     view.header_items.push(HeaderItem::Segmented {
         id: "md-mode".to_string(),
@@ -1123,7 +1145,7 @@ pub fn open_markdown(
         });
     }
 
-    let mut st_type = StatusItem::left("md-type", "Markdown");
+    let mut st_type = StatusItem::left("md-type", converted.format_label);
     st_type.priority = 10;
     let mut st_blocks = StatusItem::left(
         "md-blocks",
@@ -1139,16 +1161,20 @@ pub fn open_markdown(
         view.status_items.push(st_trunc);
     }
 
+    let mut fields = vec![
+        InspectorField::kv(s.prop_type, converted.format_label),
+        InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
+        InspectorField::kv(s.prop_headings, heading_count.to_string()),
+        InspectorField::kv(s.prop_blocks, blocks.len().to_string()),
+    ];
+    for (k, v) in converted.extra_inspector {
+        fields.push(InspectorField::kv(k, v));
+    }
     view.inspector_sections.push(InspectorSection {
         id: "md-details".to_string(),
         title: s.inspector_title.to_string(),
         priority: 20,
-        fields: vec![
-            InspectorField::kv(s.prop_type, "Markdown"),
-            InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
-            InspectorField::kv(s.prop_headings, heading_count.to_string()),
-            InspectorField::kv(s.prop_blocks, blocks.len().to_string()),
-        ],
+        fields,
     });
 
     Ok(view)
@@ -1350,12 +1376,14 @@ impl InlineStyleState {
 fn parse_markdown_blocks(
     input: &str,
     base_dir: Option<&Path>,
+    dark_mode: bool,
     cancel: &CancelToken,
 ) -> Result<(Vec<MarkdownBlock>, bool)> {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
+    options.insert(Options::ENABLE_MATH);
 
     let parser = Parser::new_ext(input, options);
     let mut blocks = Vec::new();
@@ -1605,6 +1633,12 @@ fn parse_markdown_blocks(
                         let explicit_mermaid = language.as_deref().is_some_and(|l| {
                             l.eq_ignore_ascii_case("mermaid") || l.eq_ignore_ascii_case("mmd")
                         });
+                        let explicit_math = language.as_deref().is_some_and(|l| {
+                            l.eq_ignore_ascii_case("math")
+                                || l.eq_ignore_ascii_case("latex")
+                                || l.eq_ignore_ascii_case("tex")
+                                || l.eq_ignore_ascii_case("katex")
+                        });
                         let auto_mermaid = language.is_none() && looks_like_mermaid(&code);
                         let is_mermaid = explicit_mermaid || auto_mermaid;
 
@@ -1614,6 +1648,8 @@ fn parse_markdown_blocks(
 
                         let (rendered_svg, render_error) = if is_mermaid {
                             render_mermaid_safe(&code)
+                        } else if explicit_math {
+                            render_math_svg_safe(&code, dark_mode)
                         } else {
                             (None, None)
                         };
@@ -1779,6 +1815,48 @@ fn parse_markdown_blocks(
             Event::TaskListMarker(checked) => {
                 list_item_checked = Some(checked);
             }
+            Event::InlineMath(tex) => {
+                if in_code_block.is_some() {
+                    code_buf.push_str(&tex);
+                } else {
+                    push_inline_span(&mut spans, render_inline_math(&tex));
+                }
+            }
+            Event::DisplayMath(tex) => {
+                if in_code_block.is_some() {
+                    code_buf.push_str(&tex);
+                } else {
+                    if in_paragraph && has_non_empty_spans(&spans) {
+                        push_block(
+                            &mut blocks,
+                            MarkdownBlock::Paragraph {
+                                spans: trim_inline_spans(std::mem::take(&mut spans)),
+                            },
+                            &mut hit_block_limit,
+                        );
+                    } else if list_item_depth > 0 && has_non_empty_spans(&spans) {
+                        flush_pending_list_item(
+                            &mut blocks,
+                            &mut hit_block_limit,
+                            &mut list_stack,
+                            &mut list_item_checked,
+                            &mut spans,
+                        );
+                    }
+                    let code = tex.trim().to_string();
+                    let (rendered_svg, render_error) = render_math_svg_safe(&code, dark_mode);
+                    push_block(
+                        &mut blocks,
+                        MarkdownBlock::CodeBlock {
+                            language: Some("LaTeX Math".to_string()),
+                            code,
+                            rendered_svg,
+                            render_error,
+                        },
+                        &mut hit_block_limit,
+                    );
+                }
+            }
             _ => {}
         }
     }
@@ -1808,6 +1886,61 @@ fn render_mermaid_safe(source: &str) -> (Option<String>, Option<String>) {
     }
 }
 
+fn render_inline_math(tex: &str) -> InlineSpan {
+    let trimmed = tex.trim();
+    if trimmed.is_empty() {
+        return InlineSpan::Plain {
+            text: String::new(),
+        };
+    }
+    let opts = mathra::Options {
+        display: false,
+        ..Default::default()
+    };
+    match std::panic::catch_unwind(|| mathra::convert(trimmed, &opts)) {
+        Ok(Ok(out)) if !out.text.trim().is_empty() => InlineSpan::Italic { text: out.text },
+        _ => InlineSpan::Code {
+            text: trimmed.to_string(),
+        },
+    }
+}
+
+fn render_math_svg_safe(source: &str, dark_mode: bool) -> (Option<String>, Option<String>) {
+    let trimmed = source.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+    let opts = mathra::Options {
+        display: true,
+        ..Default::default()
+    };
+    match std::panic::catch_unwind(|| mathra::convert(trimmed, &opts)) {
+        Ok(Ok(out)) if out.svg.contains("<svg") => {
+            let ink = if dark_mode { "#e4e4e7" } else { "#18181b" };
+            let styled = adapt_math_svg(&out.svg, ink);
+            (Some(styled), None)
+        }
+        Ok(Ok(_)) => (None, Some("empty math SVG output".to_string())),
+        Ok(Err(err)) => (None, Some(err.to_string())),
+        Err(_) => (None, Some("math renderer error".to_string())),
+    }
+}
+
+/// Replaces `currentColor` with explicit theme ink and adds a concrete `font-size` so
+/// standalone SVG rasterizers (`resvg`) scale `em`-based math dimensions crisply.
+fn adapt_math_svg(svg: &str, ink: &str) -> String {
+    let recolored = svg.replace("currentColor", ink);
+    if let Some(pos) = recolored.find("<svg ") {
+        let mut out = String::with_capacity(recolored.len() + 24);
+        out.push_str(&recolored[..pos + 5]);
+        out.push_str("font-size=\"22\" ");
+        out.push_str(&recolored[pos + 5..]);
+        out
+    } else {
+        recolored
+    }
+}
+
 const fn heading_to_u8(level: HeadingLevel) -> u8 {
     match level {
         HeadingLevel::H1 => 1,
@@ -1822,7 +1955,6 @@ const fn heading_to_u8(level: HeadingLevel) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glimpse_core::spans_plain_text;
 
     #[test]
     fn parses_headings_inline_spans_code_mermaid_lists_images_and_gfm_tables() {
@@ -1870,7 +2002,8 @@ flowchart LR
 | --- | --- |
 | glimpse-core | IR & cache |
 "#;
-        let (blocks, truncated) = parse_markdown_blocks(md, None, &CancelToken::new()).unwrap();
+        let (blocks, truncated) =
+            parse_markdown_blocks(md, None, true, &CancelToken::new()).unwrap();
         assert!(!truncated);
         assert!(blocks.iter().any(|b| matches!(
             b,
@@ -1933,7 +2066,8 @@ flowchart LR
 | :---: | :--- | ---: |
 | **1** | `Payment/WeChatSdk` | 详见 [文档](https://example.com) 与 ~~旧接口~~<br><code>PayApi.java</code> |
 "#;
-        let (blocks, truncated) = parse_markdown_blocks(md, None, &CancelToken::new()).unwrap();
+        let (blocks, truncated) =
+            parse_markdown_blocks(md, None, true, &CancelToken::new()).unwrap();
         assert!(!truncated);
 
         // Heading preserves clean plain text (no literal backticks) AND rich inline spans.
@@ -2032,7 +2166,7 @@ flowchart LR
 >
 > Second paragraph
 "#;
-        let (blocks, _) = parse_markdown_blocks(md, None, &CancelToken::new()).unwrap();
+        let (blocks, _) = parse_markdown_blocks(md, None, true, &CancelToken::new()).unwrap();
         let items: Vec<(bool, Option<u64>, u8, String)> = blocks
             .iter()
             .filter_map(|b| match b {
@@ -2064,5 +2198,121 @@ flowchart LR
             })
             .expect("expected blockquote");
         assert_eq!(quote, "First paragraph\nSecond paragraph");
+    }
+
+    #[test]
+    fn renders_latex_inline_and_display_math_to_svg() {
+        let md = "Euler's identity $e^{i\\pi} + 1 = 0$ is famous.\n\n$$\n\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n$$\n";
+        let (blocks, _) = parse_markdown_blocks(md, None, true, &CancelToken::new()).unwrap();
+
+        let math_svg = blocks.iter().find_map(|b| match b {
+            MarkdownBlock::CodeBlock {
+                language: Some(lang),
+                rendered_svg: Some(svg),
+                render_error: None,
+                ..
+            } if lang == "LaTeX Math" => Some(svg.as_str()),
+            _ => None,
+        });
+        let svg = math_svg.expect("expected rendered LaTeX Math SVG");
+        assert!(svg.contains("<svg"));
+        assert!(svg.contains("#e4e4e7"));
+        assert!(!svg.contains("currentColor"));
+    }
+
+    #[test]
+    fn converts_ipynb_with_embedded_png_blob_and_renders_open_markdown() {
+        let dir = std::env::temp_dir().join(format!("glimpse-md-ipynb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("demo.ipynb");
+
+        // Tiny valid 1x1 PNG encoded in base64
+        let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        let nb = serde_json::json!({
+            "metadata": {
+                "kernelspec": { "display_name": "Python 3", "language": "python" }
+            },
+            "cells": [
+                { "cell_type": "markdown", "source": ["# Notebook Title\n", "Summary text."] },
+                {
+                    "cell_type": "code",
+                    "execution_count": 1,
+                    "source": ["print(42)\n"],
+                    "outputs": [
+                        { "output_type": "stream", "text": ["42\n"] },
+                        {
+                            "output_type": "display_data",
+                            "data": { "image/png": png_b64 }
+                        }
+                    ]
+                }
+            ]
+        });
+        std::fs::write(&path, serde_json::to_string(&nb).unwrap()).unwrap();
+
+        let probe = FileProbe::from_path(&path).unwrap();
+        let view = open_markdown(
+            &probe,
+            &MarkdownSession::default(),
+            &RenderContext::default(),
+            &HostBridge::noop(),
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert!(
+            view.subtitle
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Jupyter Notebook")
+        );
+        assert_eq!(view.blobs.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn converts_drawio_dot_plantuml_asciidoc_and_rst() {
+        // Draw.io inline mxCell
+        let drawio = r#"<mxfile><diagram name="Arch"><mxGraphModel><root>
+            <mxCell id="0"/><mxCell id="1" parent="0"/>
+            <mxCell id="a" value="Client" vertex="1" parent="1"/>
+            <mxCell id="b" value="Server" vertex="1" parent="1"/>
+            <mxCell id="e1" value="HTTP" edge="1" source="a" target="b" parent="1"/>
+        </root></mxGraphModel></diagram></mxfile>"#;
+        let doc = convert_to_markdown("drawio", drawio);
+        assert_eq!(doc.format_label, "Draw.io");
+        assert!(doc.markdown.contains("```mermaid"));
+        let (blocks, _) =
+            parse_markdown_blocks(&doc.markdown, None, false, &CancelToken::new()).unwrap();
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MarkdownBlock::CodeBlock {
+                rendered_svg: Some(svg),
+                ..
+            } if svg.contains("<svg")
+        )));
+
+        // Graphviz DOT
+        let dot = "digraph G { rankdir=LR; A [label=\"Start\"]; A -> B [label=\"go\"]; }";
+        let dot_doc = convert_to_markdown("dot", dot);
+        assert!(dot_doc.markdown.contains("flowchart LR"));
+
+        // PlantUML sequence
+        let puml = "@startuml\nparticipant Alice\nAlice -> Bob : Hello\n@enduml";
+        let puml_doc = convert_to_markdown("puml", puml);
+        assert!(puml_doc.markdown.contains("sequenceDiagram"));
+
+        // AsciiDoc
+        let adoc = "= Main Title\n\n== Sub\n\n* Item 1\n\nNOTE: Watch out\n";
+        let adoc_doc = convert_to_markdown("adoc", adoc);
+        assert!(adoc_doc.markdown.contains("# Main Title"));
+        assert!(adoc_doc.markdown.contains("## Sub"));
+        assert!(adoc_doc.markdown.contains("- Item 1"));
+
+        // reStructuredText
+        let rst = "Doc Heading\n===========\n\n.. code-block:: rust\n\n   fn main() {}\n";
+        let rst_doc = convert_to_markdown("rst", rst);
+        assert!(rst_doc.markdown.contains("# Doc Heading"));
+        assert!(rst_doc.markdown.contains("```rust"));
     }
 }

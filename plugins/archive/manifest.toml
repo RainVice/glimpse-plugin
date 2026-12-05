@@ -1,7 +1,7 @@
 id = "dev.glimpse.archive"
 name = "Archive Viewer"
 version = "1.0.0-alpha.2"
-description = "Collapsible tree preview and on-demand nested preview for ZIP, 7Z, TAR, GZ, BZ2, XZ, ZST, and RAR archives"
+description = "Collapsible tree preview and on-demand nested preview for ZIP, 7Z, TAR, GZ, BZ2, XZ, ZST, RAR, ISO 9660, and Electron ASAR archives"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"
 entry_windows = "glimpse_plugin_archive.dll"
@@ -12,5 +12,5 @@ permissions = ["read_target_file"]
 name = "preview.open"
 priority = 50
 target = "file"
-extensions = ["zip", "jar", "whl", "epub", "apk", "ipa", "nupkg", "qlplugin", "7z", "tar", "tar.gz", "tgz", "gz", "tar.bz2", "tbz2", "tbz", "bz2", "tar.xz", "txz", "xz", "tar.zst", "tzst", "zst", "zstd", "rar"]
-mime_prefixes = ["application/zip", "application/x-7z-compressed", "application/x-tar", "application/vnd.rar", "application/x-rar-compressed"]
+extensions = ["zip", "jar", "whl", "epub", "apk", "ipa", "nupkg", "qlplugin", "7z", "tar", "tar.gz", "tgz", "gz", "tar.bz2", "tbz2", "tbz", "bz2", "tar.xz", "txz", "xz", "tar.zst", "tzst", "zst", "zstd", "rar", "iso", "asar"]
+mime_prefixes = ["application/zip", "application/x-7z-compressed", "application/x-tar", "application/vnd.rar", "application/x-rar-compressed", "application/x-iso9660-image"]

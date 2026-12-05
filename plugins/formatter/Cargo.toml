@@ -10,7 +10,7 @@ description = "Glimpse native formatter plugin for pretty-printing JSON/JSONC/JS
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-glimpse-core.workspace = true
+glimpse-plugin-common.workspace = true
 glimpse-plugin-sdk.workspace = true
 prettyplease.workspace = true
 serde_json.workspace = true

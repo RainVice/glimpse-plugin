@@ -4,16 +4,18 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Glimpse native plugin for high-speed image preview (PNG, JPEG, WebP, GIF, SVG, PSD, TGA, HDR, DDS, etc.)."
+description = "Glimpse native plugin for high-speed image, animated GIF/APNG/WebP, EXR, camera RAW, Aseprite, Excalidraw, AVIF/HEIC, EXIF, and AI prompt preview."
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow.workspace = true
-glimpse-core.workspace = true
+flate2.workspace = true
+glimpse-plugin-common = { workspace = true, features = ["media-meta"] }
 glimpse-plugin-sdk.workspace = true
 image.workspace = true
+kamadak-exif.workspace = true
 psd.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -4,14 +4,17 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Glimpse native plugin for embedded thumbnail preview of Figma, Sketch, XMind, and Krita files."
+description = "Glimpse native plugin for Figma, Sketch, XMind, Krita, Adobe XD/AI, CorelDRAW, Paint.NET, Affinity, Clip Studio, Blender, Pixso, and Lottie previews."
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow.workspace = true
-glimpse-core.workspace = true
+flate2.workspace = true
+glimpse-plugin-common = { workspace = true, features = ["zip"] }
 glimpse-plugin-sdk.workspace = true
+hayro.workspace = true
 image.workspace = true
+serde_json.workspace = true
 zip.workspace = true

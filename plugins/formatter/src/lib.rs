@@ -892,171 +892,149 @@ pub fn format_rust(input: &str) -> String {
     }
 }
 
-struct FormatterStrings {
-    format_label: &'static str,
-    format_tip: &'static str,
-    formatting_busy: &'static str,
-    minified_pill: &'static str,
-    minified_tip: &'static str,
-    formatted_active: &'static str,
-}
-
-fn formatter_strings(locale: glimpse_plugin_sdk::Locale) -> FormatterStrings {
-    use glimpse_plugin_sdk::Locale;
-    match locale {
-        Locale::ZhCn => FormatterStrings {
-            format_label: "格式化",
-            format_tip: "美化 / 格式化代码",
-            formatting_busy: "格式化中…",
-            minified_pill: "已压缩 · 点击格式化",
-            minified_tip: "点击美化压缩源码",
-            formatted_active: "已格式化",
-        },
-        Locale::ZhTw => FormatterStrings {
-            format_label: "格式化",
-            format_tip: "美化 / 格式化程式碼",
-            formatting_busy: "格式化中…",
-            minified_pill: "已壓縮 · 點擊格式化",
-            minified_tip: "點擊美化壓縮原始碼",
-            formatted_active: "已格式化",
-        },
-        Locale::Ja => FormatterStrings {
-            format_label: "整形",
-            format_tip: "コードを整形 / フォーマット",
-            formatting_busy: "整形中…",
-            minified_pill: "圧縮済み · 整形する",
-            minified_tip: "クリックして圧縮コードを整形",
-            formatted_active: "整形済み",
-        },
-        Locale::En => FormatterStrings {
-            format_label: "Format",
-            format_tip: "Pretty-print / Format code",
-            formatting_busy: "Formatting...",
-            minified_pill: "Minified · Format",
-            minified_tip: "Click to pretty-print minified source",
-            formatted_active: "Formatted",
-        },
-    }
-}
-
 fn handle_request(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
+    use glimpse_plugin_common::tr;
     let locale = req.locale();
     match req {
         PluginRequest::InvokeCapability {
             capability,
             payload,
             context,
-        } => {
-            let s = formatter_strings(locale);
-            match capability.as_str() {
-                cap::CHROME_CONTRIBUTE => {
-                    let parsed: ChromeContributeRequest = match serde_json::from_value(payload) {
-                        Ok(v) => v,
-                        Err(err) => {
-                            return PluginResponse::Error {
-                                message: format!("invalid chrome.contribute request: {err}"),
-                            };
-                        }
-                    };
-                    let mut resp = ChromeContributeResponse::default();
-                    if let Some(vt) = &parsed.virtual_text
-                        && FormatKind::detect(
-                            vt.language_hint.as_deref(),
-                            &parsed.file_name,
-                            &vt.sample,
-                        )
-                        .is_some()
-                    {
-                        let action = EventTarget::contributor_with_busy(
-                            "dev.glimpse.formatter",
-                            cap::TEXT_TRANSFORM,
-                            "format",
-                            s.formatting_busy,
-                        );
-                        resp.header_items.push(HeaderItem::Button {
-                            id: "format".to_string(),
-                            icon: Some(IconToken::Sparkles),
-                            label: Some(s.format_label.to_string()),
-                            tooltip: Some(s.format_tip.to_string()),
-                            active: false,
-                            primary: false,
-                            disabled: false,
-                            action: action.clone(),
-                        });
-                        if is_likely_minified(&vt.sample) {
-                            resp.status_items.push(StatusItem {
-                                id: "minified-format".to_string(),
-                                align: StatusAlign::Right,
-                                icon: Some(IconToken::Sparkles),
-                                text: s.minified_pill.to_string(),
-                                tooltip: Some(s.minified_tip.to_string()),
-                                tone: UiTone::Accent,
-                                action: Some(action),
-                                priority: 20,
-                            });
-                        }
-                    }
-                    match serde_json::to_value(resp) {
-                        Ok(val) => PluginResponse::Capability { payload: val },
-                        Err(err) => PluginResponse::Error {
-                            message: err.to_string(),
-                        },
-                    }
-                }
-                cap::TEXT_TRANSFORM => {
-                    let parsed: ContributorActionRequest = match serde_json::from_value(payload) {
-                        Ok(v) => v,
-                        Err(err) => {
-                            return PluginResponse::Error {
-                                message: format!("invalid contributor action request: {err}"),
-                            };
-                        }
-                    };
-                    let Some(vt) = parsed.virtual_text else {
+        } => match capability.as_str() {
+            cap::CHROME_CONTRIBUTE => {
+                let parsed: ChromeContributeRequest = match serde_json::from_value(payload) {
+                    Ok(v) => v,
+                    Err(err) => {
                         return PluginResponse::Error {
-                            message: "no virtual text content available to format".to_string(),
+                            message: format!("invalid chrome.contribute request: {err}"),
                         };
-                    };
-                    match format_source(&vt.content, vt.language_hint.as_deref(), &vt.file_name) {
-                        Ok(formatted) => {
-                            // Delegate highlighting of formatted output over the Capability Bus!
-                            let hl_lines = host
-                                .call_capability::<HighlightRequest, HighlightResponse>(
-                                    cap::TEXT_HIGHLIGHT,
-                                    &HighlightRequest {
-                                        content: formatted.clone(),
-                                        language_hint: vt.language_hint.clone(),
-                                        file_name: vt.file_name.clone(),
-                                        left_context: None,
-                                        max_lines: None,
-                                        dark_mode: context.dark_mode,
-                                    },
+                    }
+                };
+                let mut resp = ChromeContributeResponse::default();
+                if let Some(vt) = &parsed.virtual_text
+                    && FormatKind::detect(
+                        vt.language_hint.as_deref(),
+                        &parsed.file_name,
+                        &vt.sample,
+                    )
+                    .is_some()
+                {
+                    let action = EventTarget::contributor_with_busy(
+                        "dev.glimpse.formatter",
+                        cap::TEXT_TRANSFORM,
+                        "format",
+                        tr(locale, "格式化中…", "格式化中…", "整形中…", "Formatting..."),
+                    );
+                    resp.header_items.push(HeaderItem::Button {
+                        id: "format".to_string(),
+                        icon: Some(IconToken::Sparkles),
+                        label: Some(tr(locale, "格式化", "格式化", "整形", "Format").to_string()),
+                        tooltip: Some(
+                            tr(
+                                locale,
+                                "美化 / 格式化代码",
+                                "美化 / 格式化程式碼",
+                                "コードを整形 / フォーマット",
+                                "Pretty-print / Format code",
+                            )
+                            .to_string(),
+                        ),
+                        active: false,
+                        primary: false,
+                        disabled: false,
+                        action: action.clone(),
+                    });
+                    if is_likely_minified(&vt.sample) {
+                        resp.status_items.push(StatusItem {
+                            id: "minified-format".to_string(),
+                            align: StatusAlign::Right,
+                            icon: Some(IconToken::Sparkles),
+                            text: tr(
+                                locale,
+                                "已压缩 · 点击格式化",
+                                "已壓縮 · 點擊格式化",
+                                "圧縮済み · 整形する",
+                                "Minified · Format",
+                            )
+                            .to_string(),
+                            tooltip: Some(
+                                tr(
+                                    locale,
+                                    "点击美化压缩源码",
+                                    "點擊美化壓縮原始碼",
+                                    "クリックして圧縮コードを整形",
+                                    "Click to pretty-print minified source",
                                 )
-                                .ok()
-                                .flatten()
-                                .and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
-
-                            let resp = ContributorActionResponse::ReplaceVirtualText {
-                                node_id: vt.node_id,
-                                content: formatted,
-                                highlighted_lines: hl_lines,
-                                active_label: Some(s.formatted_active.to_string()),
-                            };
-                            match serde_json::to_value(resp) {
-                                Ok(val) => PluginResponse::Capability { payload: val },
-                                Err(err) => PluginResponse::Error {
-                                    message: err.to_string(),
-                                },
-                            }
-                        }
-                        Err(message) => PluginResponse::Error { message },
+                                .to_string(),
+                            ),
+                            tone: UiTone::Accent,
+                            action: Some(action),
+                            priority: 20,
+                        });
                     }
                 }
-                other => PluginResponse::Error {
-                    message: format!("dev.glimpse.formatter does not provide capability `{other}`"),
-                },
+                match serde_json::to_value(resp) {
+                    Ok(val) => PluginResponse::Capability { payload: val },
+                    Err(err) => PluginResponse::Error {
+                        message: err.to_string(),
+                    },
+                }
             }
-        }
+            cap::TEXT_TRANSFORM => {
+                let parsed: ContributorActionRequest = match serde_json::from_value(payload) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        return PluginResponse::Error {
+                            message: format!("invalid contributor action request: {err}"),
+                        };
+                    }
+                };
+                let Some(vt) = parsed.virtual_text else {
+                    return PluginResponse::Error {
+                        message: "no virtual text content available to format".to_string(),
+                    };
+                };
+                match format_source(&vt.content, vt.language_hint.as_deref(), &vt.file_name) {
+                    Ok(formatted) => {
+                        let hl_lines = host
+                            .call_capability::<HighlightRequest, HighlightResponse>(
+                                cap::TEXT_HIGHLIGHT,
+                                &HighlightRequest {
+                                    content: formatted.clone(),
+                                    language_hint: vt.language_hint.clone(),
+                                    file_name: vt.file_name.clone(),
+                                    left_context: None,
+                                    max_lines: None,
+                                    dark_mode: context.dark_mode,
+                                },
+                            )
+                            .ok()
+                            .flatten()
+                            .and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
+
+                        let resp = ContributorActionResponse::ReplaceVirtualText {
+                            node_id: vt.node_id,
+                            content: formatted,
+                            highlighted_lines: hl_lines,
+                            active_label: Some(
+                                tr(locale, "已格式化", "已格式化", "整形済み", "Formatted")
+                                    .to_string(),
+                            ),
+                        };
+                        match serde_json::to_value(resp) {
+                            Ok(val) => PluginResponse::Capability { payload: val },
+                            Err(err) => PluginResponse::Error {
+                                message: err.to_string(),
+                            },
+                        }
+                    }
+                    Err(message) => PluginResponse::Error { message },
+                }
+            }
+            other => PluginResponse::Error {
+                message: format!("dev.glimpse.formatter does not provide capability `{other}`"),
+            },
+        },
         _ => PluginResponse::Error {
             message: "dev.glimpse.formatter only serves capability requests".to_string(),
         },

@@ -1,39 +1,19 @@
 mod decoder;
 
-use glimpse_plugin_sdk::{
-    CancelToken, FileProbe, HostBridge, PluginRequest, PluginResponse, export_native_plugin,
-};
+use anyhow::{Result, bail};
+use glimpse_plugin_sdk::{CancelToken, FileProbe, HostBridge, PluginView, RenderContext};
 
-fn handle_request(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
-    match req {
-        PluginRequest::Open { path, context, .. } => {
-            let probe = match FileProbe::from_path(&path) {
-                Ok(p) => p,
-                Err(err) => {
-                    return PluginResponse::Error {
-                        message: err.to_string(),
-                    };
-                }
-            };
-            let decoder = decoder::TextDecoder::default();
-            if !decoder.can_handle(&probe) {
-                return PluginResponse::Error {
-                    message: format!("not a text file: {}", probe.file_name),
-                };
-            }
-            match decoder.open(&probe, &context, host, &CancelToken::new()) {
-                Ok(view) => PluginResponse::View {
-                    view: Box::new(view),
-                },
-                Err(err) => PluginResponse::Error {
-                    message: err.to_string(),
-                },
-            }
-        }
-        _ => PluginResponse::Error {
-            message: "dev.glimpse.text only handles Open requests".to_string(),
-        },
+fn open(
+    probe: &FileProbe,
+    ctx: &RenderContext,
+    host: &HostBridge<'_>,
+    cancel: &CancelToken,
+) -> Result<PluginView> {
+    let dec = decoder::TextDecoder::default();
+    if !dec.can_handle(probe) {
+        bail!("not a text file: {}", probe.file_name);
     }
+    dec.open(probe, ctx, host, cancel)
 }
 
-export_native_plugin!(handle_request);
+glimpse_plugin_common::export_open_plugin!("dev.glimpse.text", open);

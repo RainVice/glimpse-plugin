@@ -55,12 +55,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cc7bb162ec39d46ab1ca8c77bf72e890535becd1751bb45f64c597edb4c8c6b3"
 
 [[package]]
+name = "alloc-no-stdlib"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
+
+[[package]]
 name = "alloc-stdlib"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195"
 dependencies = [
- "alloc-no-stdlib",
+ "alloc-no-stdlib 2.0.4",
 ]
 
 [[package]]
@@ -137,6 +143,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
 
 [[package]]
+name = "bit_field"
+version = "0.10.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb2907cc03d08cdb1c6724ad0670ce67c4a71e1c45a6d7635224011714cfc4b1"
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -166,9 +178,9 @@ version = "8.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5cc91aac060a7a1e25823bdccbfb6af1875b88f17c6daac97894eed8207166b3"
 dependencies = [
- "alloc-no-stdlib",
+ "alloc-no-stdlib 2.0.4",
  "alloc-stdlib",
- "brotli-decompressor",
+ "brotli-decompressor 5.0.3",
 ]
 
 [[package]]
@@ -177,8 +189,17 @@ version = "5.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a32acac15fe1967bc3986b2a6347dffc965602354ea6f450ad07e8bfd253583"
 dependencies = [
- "alloc-no-stdlib",
+ "alloc-no-stdlib 2.0.4",
  "alloc-stdlib",
+]
+
+[[package]]
+name = "brotli-decompressor"
+version = "6.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "968e28b51837a735d00f25c8d10cca6ab376cec4813a65bb8eab1bbce97502c2"
+dependencies = [
+ "alloc-no-stdlib 3.0.0",
 ]
 
 [[package]]
@@ -228,6 +249,12 @@ name = "byteorder-lite"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
+
+[[package]]
+name = "bytes"
+version = "1.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "bzip2-rs"
@@ -522,6 +549,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "exr"
+version = "1.74.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb29d0be702adf92c645d9b2f93472906ba83d400e59f98adb3770ce5c18c2f6"
+dependencies = [
+ "bit_field",
+ "half",
+ "lebe",
+ "miniz_oxide 0.8.9",
+ "multiversion",
+ "smallvec",
+ "zune-inflate",
+]
+
+[[package]]
 name = "fancy-regex"
 version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -728,6 +770,7 @@ dependencies = [
  "bzip2-rs",
  "flate2",
  "glimpse-core",
+ "glimpse-plugin-common",
  "glimpse-plugin-sdk",
  "lzma-rs",
  "ruzstd",
@@ -743,8 +786,9 @@ name = "glimpse-plugin-audio"
 version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
- "glimpse-core",
+ "glimpse-plugin-common",
  "glimpse-plugin-sdk",
+ "serde",
 ]
 
 [[package]]
@@ -765,9 +809,12 @@ name = "glimpse-plugin-design"
 version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
- "glimpse-core",
+ "flate2",
+ "glimpse-plugin-common",
  "glimpse-plugin-sdk",
+ "hayro",
  "image",
+ "serde_json",
  "zip",
 ]
 
@@ -776,7 +823,7 @@ name = "glimpse-plugin-folder"
 version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
- "glimpse-core",
+ "glimpse-plugin-common",
  "glimpse-plugin-sdk",
  "serde",
  "serde_json",
@@ -787,18 +834,19 @@ name = "glimpse-plugin-font"
 version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
- "glimpse-core",
+ "glimpse-plugin-common",
  "glimpse-plugin-sdk",
  "serde",
  "serde_json",
  "ttf-parser",
+ "wuff",
 ]
 
 [[package]]
 name = "glimpse-plugin-formatter"
 version = "1.0.0-alpha.2"
 dependencies = [
- "glimpse-core",
+ "glimpse-plugin-common",
  "glimpse-plugin-sdk",
  "prettyplease",
  "serde_json",
@@ -823,7 +871,7 @@ name = "glimpse-plugin-html"
 version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
- "glimpse-core",
+ "glimpse-plugin-common",
  "glimpse-plugin-sdk",
  "serde",
  "serde_json",
@@ -834,9 +882,11 @@ name = "glimpse-plugin-image"
 version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
- "glimpse-core",
+ "flate2",
+ "glimpse-plugin-common",
  "glimpse-plugin-sdk",
  "image",
+ "kamadak-exif",
  "psd",
  "serde",
  "serde_json",
@@ -847,10 +897,13 @@ name = "glimpse-plugin-markdown"
 version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
- "glimpse-core",
+ "flate2",
+ "glimpse-plugin-common",
  "glimpse-plugin-sdk",
+ "mathra",
  "mermaid-svg",
  "pulldown-cmark",
+ "quick-xml",
  "serde",
  "serde_json",
 ]
@@ -860,7 +913,7 @@ name = "glimpse-plugin-pdf"
 version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
- "glimpse-core",
+ "glimpse-plugin-common",
  "glimpse-plugin-sdk",
  "hayro",
  "image",
@@ -884,10 +937,8 @@ version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
  "calamine",
- "chardetng",
  "csv",
- "encoding_rs",
- "glimpse-core",
+ "glimpse-plugin-common",
  "glimpse-plugin-sdk",
  "serde",
  "serde_json",
@@ -908,9 +959,7 @@ name = "glimpse-plugin-text"
 version = "1.0.0-alpha.2"
 dependencies = [
  "anyhow",
- "chardetng",
- "encoding_rs",
- "glimpse-core",
+ "glimpse-plugin-common",
  "glimpse-plugin-sdk",
  "memmap2",
 ]
@@ -1097,6 +1146,7 @@ dependencies = [
  "bytemuck",
  "byteorder-lite",
  "color_quant",
+ "exr",
  "gif",
  "image-webp",
  "moxcms",
@@ -1174,6 +1224,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kamadak-exif"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8772c92c0f41c4a672cbdee6728253e5ae8fcc1c5eb5c6c676579565684bbf68"
+dependencies = [
+ "mutate_once",
+]
+
+[[package]]
 name = "kurbo"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1184,6 +1243,12 @@ dependencies = [
  "polycool",
  "smallvec",
 ]
+
+[[package]]
+name = "lebe"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
 name = "libc"
@@ -1271,6 +1336,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4c7861572250348d13073a9035c6a83f3e583ec9a76a65ce92f338fe1107d8f5"
 
 [[package]]
+name = "mathra"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9f5a8b5eebb4e4072178c603e9c4706deec733741dcdc5d933c37960acb7bb5"
+dependencies = [
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "ttf-parser",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1340,10 +1417,38 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "685a9ac4b61f4e728e1d2c6a7844609c16527aeb5e6c865915c08e619c16410f"
 
 [[package]]
+name = "multiversion"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb8a68be21d0755f83bfe47e79b896cc732687cf1903f0e50585e8d6ecc53076"
+dependencies = [
+ "multiversion-macros",
+ "target-features",
+]
+
+[[package]]
+name = "multiversion-macros"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a05e0c3c3e4edaa21d87c645852ed0b0c3663752bcc6ec43353bd6189dce35e1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+ "target-features",
+]
+
+[[package]]
 name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
+
+[[package]]
+name = "mutate_once"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13d2233c9842d08cfe13f9eac96e207ca6a2ea10b80259ebe8ad0268be27d2af"
 
 [[package]]
 name = "nix"
@@ -1649,6 +1754,12 @@ dependencies = [
  "rustc-hash 1.1.0",
  "text-size",
 ]
+
+[[package]]
+name = "roxmltree"
+version = "0.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 
 [[package]]
 name = "rustc-hash"
@@ -1971,6 +2082,12 @@ dependencies = [
  "libc",
  "xattr",
 ]
+
+[[package]]
+name = "target-features"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c1bbb9f3c5c463a01705937a24fdabc5047929ac764b2d5b9cf681c1f5041ed5"
 
 [[package]]
 name = "text-size"
@@ -2411,6 +2528,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "wuff"
+version = "0.2.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f6a992b57b3d1ee972b2e3fd9225e44793104d49818836dd812d5459187712dd"
+dependencies = [
+ "brotli-decompressor 6.4.2",
+ "bytes",
+ "flate2",
+]
+
+[[package]]
 name = "xattr"
 version = "1.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2562,6 +2690,15 @@ name = "zune-core"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1a65ee146f41cb456b005bc898af3ab1495ded4ee61ac3637103f40ccacac18"
+
+[[package]]
+name = "zune-inflate"
+version = "0.2.54"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73ab332fe2f6680068f3582b16a24f90ad7096d5d39b974d1c0aff0125116f02"
+dependencies = [
+ "simd-adler32",
+]
 
 [[package]]
 name = "zune-jpeg"

@@ -4,15 +4,16 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Glimpse native plugin for TrueType/OpenType/TTC font inspection."
+description = "Glimpse native plugin for TTF/OTF/TTC/WOFF/WOFF2 font waterfall, TTC face switcher, and glyph map inspection."
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow.workspace = true
-glimpse-core.workspace = true
+glimpse-plugin-common.workspace = true
 glimpse-plugin-sdk.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ttf-parser.workspace = true
+wuff.workspace = true
