@@ -1,0 +1,15 @@
+[package]
+name = "glimpse-plugin-mediainfo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse inspector.extract plugin providing pure-Rust media container and codec metadata across video, audio, and image files."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+glimpse-plugin-common = { workspace = true, features = ["media-meta"] }
+glimpse-plugin-sdk.workspace = true

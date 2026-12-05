@@ -1,0 +1,19 @@
+[package]
+name = "glimpse-plugin-office"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native pure-Rust preview plugin for Word (DOCX/DOCM/ODT/RTF) and PowerPoint (PPTX/PPTM/ODP) documents."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+glimpse-plugin-common = { workspace = true, features = ["charset", "zip"] }
+glimpse-plugin-sdk.workspace = true
+quick-xml.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zip.workspace = true

@@ -5,6 +5,7 @@ members = [
     "plugins/archive",
     "plugins/audio",
     "plugins/design",
+    "plugins/ebook",
     "plugins/folder",
     "plugins/font",
     "plugins/formatter",
@@ -12,9 +13,12 @@ members = [
     "plugins/html",
     "plugins/image",
     "plugins/markdown",
+    "plugins/mediainfo",
+    "plugins/office",
     "plugins/pdf",
     "plugins/table",
     "plugins/text",
+    "plugins/video",
     "tests/glimpse-plugin-tests",
 ]
 
@@ -47,6 +51,7 @@ kamadak-exif = "0.6"
 wuff = "0.2"
 mathra = "1.12"
 quick-xml = "0.42"
+mobi = "0.8"
 psd = "0.3"
 zip = { version = "9.9", default-features = false, features = ["deflate"] }
 tar = "0.4"

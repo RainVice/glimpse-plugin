@@ -1,0 +1,15 @@
+[package]
+name = "glimpse-plugin-video"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native video preview plugin with hardware-accelerated streaming playback and pure-Rust container metadata."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+glimpse-plugin-common = { workspace = true, features = ["media-meta"] }
+glimpse-plugin-sdk.workspace = true
