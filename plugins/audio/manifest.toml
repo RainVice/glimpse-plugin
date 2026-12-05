@@ -1,6 +1,6 @@
 id = "dev.glimpse.audio"
 name = "Audio Viewer"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 description = "Audio metadata, embedded album cover art, and WAV PCM waveform preview (WAV, FLAC, MP3, OGG, M4A, AAC, OPUS)"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

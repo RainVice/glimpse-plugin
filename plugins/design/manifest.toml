@@ -1,6 +1,6 @@
 id = "dev.glimpse.design"
 name = "Design & Creative Viewer"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 description = "Instant preview for Figma, Sketch, XMind, Krita, Adobe XD, Adobe Illustrator (.ai), CorelDRAW, Paint.NET, Affinity, Clip Studio, Pixso, Blender (.blend), and Lottie"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

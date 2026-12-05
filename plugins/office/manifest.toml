@@ -1,6 +1,6 @@
 id = "dev.glimpse.office"
 name = "Office Document Viewer"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 description = "Pure-Rust native preview for Word documents (DOCX, DOCM, ODT, RTF) with TOC, tables & images, and PowerPoint presentations (PPTX, PPTM, ODP) with slides & speaker notes"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

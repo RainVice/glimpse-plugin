@@ -1,6 +1,6 @@
 id = "dev.glimpse.video"
 name = "Video Player"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 description = "Hardware-accelerated video streaming preview with seek, speed, loop, mute, and container codec inspection (MP4, MKV, MOV, WebM, AVI, M4V, FLV, TS, OGV, WMV)"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

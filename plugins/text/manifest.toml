@@ -1,6 +1,6 @@
 id = "dev.glimpse.text"
 name = "Text & Code Viewer"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 description = "2D virtualized text & code viewer with auto charset decoding, word wrap, minimap, and shared syntax highlighting"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"
