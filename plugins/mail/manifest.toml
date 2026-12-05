@@ -1,0 +1,16 @@
+id = "dev.glimpse.mail"
+name = "Email Viewer"
+version = "1.0.0-alpha.2"
+description = "Native RFC 5322 EML and Outlook MSG email previewer with header card, safe HTML/Text toggle, and clickable inline attachment split preview"
+repository = "https://github.com/RainVice/glimpse-plugin"
+runtime = "native"
+entry_windows = "glimpse_plugin_mail.dll"
+entry_macos = "libglimpse_plugin_mail.dylib"
+permissions = ["read_target_file"]
+
+[[capabilities]]
+name = "preview.open"
+priority = 82
+target = "file"
+extensions = ["eml", "msg"]
+mime_prefixes = ["message/rfc822", "application/vnd.ms-outlook"]

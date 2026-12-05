@@ -1,0 +1,19 @@
+[package]
+name = "glimpse-plugin-mail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native email viewer for EML (RFC 5322) and Outlook MSG (OLE2) with inline attachment split preview."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+cfb.workspace = true
+glimpse-plugin-common = { workspace = true, features = ["charset"] }
+glimpse-plugin-sdk.workspace = true
+mail-parser.workspace = true
+serde.workspace = true
+serde_json.workspace = true

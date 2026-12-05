@@ -1,0 +1,22 @@
+id = "dev.glimpse.package"
+name = "App & Package Inspector"
+version = "1.0.0-alpha.2"
+description = "Pure-Rust installer and mobile bundle inspector (APK, AAB, IPA, MSI, MSIX, APPX, DEB, RPM, DMG) with manifest metadata, permissions, icon, and file browser"
+repository = "https://github.com/RainVice/glimpse-plugin"
+runtime = "native"
+entry_windows = "glimpse_plugin_package.dll"
+entry_macos = "libglimpse_plugin_package.dylib"
+permissions = ["read_target_file"]
+
+[[capabilities]]
+name = "preview.open"
+priority = 82
+target = "file"
+extensions = ["apk", "aab", "ipa", "msi", "msix", "appx", "deb", "rpm", "dmg"]
+mime_prefixes = [
+    "application/vnd.android.package-archive",
+    "application/x-debian-package",
+    "application/x-rpm",
+    "application/x-msi",
+    "application/x-apple-diskimage",
+]

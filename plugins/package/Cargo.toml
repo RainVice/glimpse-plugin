@@ -1,0 +1,27 @@
+[package]
+name = "glimpse-plugin-package"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Glimpse native application & installer package inspector for APK, AAB, IPA, MSI, MSIX, APPX, DEB, RPM, and DMG."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+ar.workspace = true
+bzip2-rs.workspace = true
+cfb.workspace = true
+flate2.workspace = true
+glimpse-plugin-common = { workspace = true, features = ["charset", "zip"] }
+glimpse-plugin-sdk.workspace = true
+lzma-rs.workspace = true
+plist.workspace = true
+quick-xml.workspace = true
+ruzstd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tar.workspace = true
+zip.workspace = true

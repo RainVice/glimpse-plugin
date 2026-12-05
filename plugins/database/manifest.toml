@@ -1,0 +1,16 @@
+id = "dev.glimpse.database"
+name = "Database & Parquet Viewer"
+version = "1.0.0-alpha.2"
+description = "Read-only SQLite browser (SQLite, DB, GPKG, MBTiles) with table sidebar, paginated/filterable DataGrid & schema DDL, plus zero-bloat pure-Rust Parquet schema inspector"
+repository = "https://github.com/RainVice/glimpse-plugin"
+runtime = "native"
+entry_windows = "glimpse_plugin_database.dll"
+entry_macos = "libglimpse_plugin_database.dylib"
+permissions = ["read_target_file"]
+
+[[capabilities]]
+name = "preview.open"
+priority = 82
+target = "file"
+extensions = ["sqlite", "sqlite3", "db", "db3", "sdb", "gpkg", "mbtiles", "parquet"]
+mime_prefixes = ["application/x-sqlite3", "application/vnd.sqlite3", "application/vnd.apache.parquet"]

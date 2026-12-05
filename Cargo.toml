@@ -4,6 +4,7 @@ members = [
     "crates/glimpse-plugin-common",
     "plugins/archive",
     "plugins/audio",
+    "plugins/database",
     "plugins/design",
     "plugins/ebook",
     "plugins/folder",
@@ -12,9 +13,12 @@ members = [
     "plugins/highlight",
     "plugins/html",
     "plugins/image",
+    "plugins/mail",
     "plugins/markdown",
     "plugins/mediainfo",
+    "plugins/model3d",
     "plugins/office",
+    "plugins/package",
     "plugins/pdf",
     "plugins/table",
     "plugins/text",
@@ -52,6 +56,11 @@ wuff = "0.2"
 mathra = "1.12"
 quick-xml = "0.42"
 mobi = "0.8"
+rusqlite = { version = "0.43", features = ["bundled"] }
+mail-parser = "1.0"
+cfb = "0.16"
+plist = "1.10"
+ar = "0.9"
 psd = "0.3"
 zip = { version = "9.9", default-features = false, features = ["deflate"] }
 tar = "0.4"
