@@ -169,29 +169,22 @@ impl MpvLib {
                         sym("mpv_terminate_destroy")?,
                     ),
                     #[cfg(target_os = "macos")]
-                    render_create: os_dl::symbol(handle, "mpv_render_context_create").map(
-                        |p| unsafe {
-                            std::mem::transmute::<*mut c_void, FnMpvRenderContextCreate>(p)
-                        },
-                    ),
+                    render_create: os_dl::symbol(handle, "mpv_render_context_create")
+                        .map(|p| std::mem::transmute::<*mut c_void, FnMpvRenderContextCreate>(p)),
                     #[cfg(target_os = "macos")]
                     render_set_update_cb: os_dl::symbol(
                         handle,
                         "mpv_render_context_set_update_callback",
                     )
-                    .map(|p| unsafe {
+                    .map(|p| {
                         std::mem::transmute::<*mut c_void, FnMpvRenderContextSetUpdateCallback>(p)
                     }),
                     #[cfg(target_os = "macos")]
-                    render_render: os_dl::symbol(handle, "mpv_render_context_render").map(
-                        |p| unsafe {
-                            std::mem::transmute::<*mut c_void, FnMpvRenderContextRender>(p)
-                        },
-                    ),
+                    render_render: os_dl::symbol(handle, "mpv_render_context_render")
+                        .map(|p| std::mem::transmute::<*mut c_void, FnMpvRenderContextRender>(p)),
                     #[cfg(target_os = "macos")]
-                    render_free: os_dl::symbol(handle, "mpv_render_context_free").map(|p| unsafe {
-                        std::mem::transmute::<*mut c_void, FnMpvRenderContextFree>(p)
-                    }),
+                    render_free: os_dl::symbol(handle, "mpv_render_context_free")
+                        .map(|p| std::mem::transmute::<*mut c_void, FnMpvRenderContextFree>(p)),
                 })
             };
 
