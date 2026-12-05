@@ -205,6 +205,7 @@ pub fn open_design(
     view.header_items.push(HeaderItem::Button {
         id: "checkerboard".to_string(),
         icon: Some(IconToken::Grid2x2),
+        custom_svg: None,
         label: None,
         tooltip: Some(
             tr(
@@ -219,6 +220,7 @@ pub fn open_design(
         active: false,
         primary: false,
         disabled: false,
+        binding: None,
         action: EventTarget::host(HostEffect::MediaToggleCheckerboard {
             media_id: "design-thumb".to_string(),
         }),

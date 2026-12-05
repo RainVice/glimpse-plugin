@@ -225,6 +225,7 @@ fn render_torrent(
     view.header_items.push(HeaderItem::Button {
         id: "tor-magnet".to_string(),
         icon: Some(IconToken::Copy),
+        custom_svg: None,
         label: Some(
             tr(
                 locale,
@@ -239,6 +240,7 @@ fn render_torrent(
         active: false,
         primary: true,
         disabled: false,
+        binding: None,
         action: EventTarget::host(HostEffect::CopyText {
             text: info.magnet_uri,
             toast: Some(
@@ -510,11 +512,13 @@ fn render_pim(probe: &FileProbe, bytes: &[u8], ext: &str, locale: Locale) -> Res
                     id: format!("pim-cp-{idx}-{f_idx}"),
                     label: None,
                     icon: Some(IconToken::Copy),
+                    custom_svg: None,
                     tooltip: Some(common_str(locale, CommonKey::Copy).to_string()),
                     primary: false,
                     active: false,
                     ghost: true,
                     disabled: false,
+                    binding: None,
                     action: EventTarget::host(HostEffect::CopyText {
                         text: v.clone(),
                         toast: Some(common_str(locale, CommonKey::Copied).to_string()),

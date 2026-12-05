@@ -309,8 +309,7 @@ pub fn open_image(
         return Ok(view);
     }
 
-    let (mut format, mut encoded_bytes, mut width, mut height, source_note, exif_note) = match input
-    {
+    let (format, mut encoded_bytes, mut width, mut height, source_note, exif_note) = match input {
         RawImageInput::Native(ImageFormatKind::Jpeg) => {
             let orientation = parse_jpeg_exif_orientation(&raw_bytes);
             if matches!(orientation, Some(2..=8)) {
@@ -440,31 +439,16 @@ pub fn open_image(
         RawImageInput::WebHardware(_) => unreachable!(),
     };
 
-    // Apply lossless 90°/180°/270° rotation when requested via Dispatch.
+    // Apply 90°/180°/270° SVG rotation for browser-rendered WebFrame SVGs (native MediaStage uses
+    // instant in-memory GPU D4 transforms via HostEffect::{MediaRotateCw, MediaFlipH, MediaFlipV}).
     let q = session.quarters % 4;
-    if q != 0 {
-        if format == ImageFormatKind::Svg {
-            if let Some((rotated, rw, rh)) = rotate_svg_bytes(&encoded_bytes, q) {
-                encoded_bytes = rotated;
-                width = Some(rw);
-                height = Some(rh);
-            }
-        } else if let Ok(decoded) = image::load_from_memory(&encoded_bytes) {
-            let rotated = match q {
-                1 => decoded.rotate90(),
-                2 => decoded.rotate180(),
-                3 => decoded.rotate270(),
-                _ => decoded,
-            };
-            let (rw, rh) = (rotated.width(), rotated.height());
-            let mut out = Cursor::new(Vec::new());
-            if rotated.write_to(&mut out, image::ImageFormat::Png).is_ok() {
-                width = Some(rw);
-                height = Some(rh);
-                format = ImageFormatKind::Png;
-                encoded_bytes = out.into_inner();
-            }
-        }
+    if q != 0
+        && format == ImageFormatKind::Svg
+        && let Some((rotated, rw, rh)) = rotate_svg_bytes(&encoded_bytes, q)
+    {
+        encoded_bytes = rotated;
+        width = Some(rw);
+        height = Some(rh);
     }
 
     let dim_label = match (width, height) {
@@ -544,21 +528,25 @@ pub fn open_image(
         v.header_items.push(HeaderItem::Button {
             id: "rotate".to_string(),
             icon: Some(IconToken::RotateCw),
+            custom_svg: None,
             label: None,
             tooltip: Some(rotate_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
+            binding: None,
             action: EventTarget::plugin("rotate_cw"),
         });
         v.header_items.push(HeaderItem::Button {
             id: "checkerboard".to_string(),
             icon: Some(IconToken::Grid2x2),
+            custom_svg: None,
             label: None,
             tooltip: Some(checker_tip.to_string()),
             active: session.checkerboard,
             primary: false,
             disabled: false,
+            binding: None,
             action: EventTarget::plugin("toggle_checkerboard"),
         });
         v
@@ -583,13 +571,34 @@ pub fn open_image(
             format,
         });
 
-        let rotate_action = if format == ImageFormatKind::Svg {
-            EventTarget::host(HostEffect::MediaRotateCw {
-                media_id: "img-main".to_string(),
-            })
-        } else {
-            EventTarget::plugin("rotate_cw")
-        };
+        let rotate_action = EventTarget::host(HostEffect::MediaRotateCw {
+            media_id: "img-main".to_string(),
+        });
+        let flip_h_action = EventTarget::host(HostEffect::MediaFlipH {
+            media_id: "img-main".to_string(),
+        });
+        let flip_v_action = EventTarget::host(HostEffect::MediaFlipV {
+            media_id: "img-main".to_string(),
+        });
+        let one_to_one_action = EventTarget::host(HostEffect::MediaZoomOneToOne {
+            media_id: "img-main".to_string(),
+        });
+
+        let flip_h_tip = tr(
+            locale,
+            "水平翻转",
+            "水平翻轉",
+            "左右反転",
+            "Flip Horizontal",
+        );
+        let flip_v_tip = tr(locale, "垂直翻转", "垂直翻轉", "上下反転", "Flip Vertical");
+        let one_to_one_tip = tr(
+            locale,
+            "切换 1:1 原始像素 / 适应窗口",
+            "切換 1:1 原始像素 / 符合視窗",
+            "1:1 等倍表示 / ウィンドウに合わせる",
+            "Toggle 1:1 Actual Size / Fit",
+        );
 
         v.header_items.push(HeaderItem::Stepper {
             id: "img-zoom".to_string(),
@@ -619,23 +628,63 @@ pub fn open_image(
             }),
         });
         v.header_items.push(HeaderItem::Button {
+            id: "img-1to1".to_string(),
+            icon: None,
+            custom_svg: None,
+            label: Some("1:1".to_string()),
+            tooltip: Some(one_to_one_tip.to_string()),
+            active: false,
+            primary: false,
+            disabled: false,
+            binding: None,
+            action: one_to_one_action.clone(),
+        });
+        v.header_items.push(HeaderItem::Button {
             id: "rotate".to_string(),
             icon: Some(IconToken::RotateCw),
+            custom_svg: None,
             label: None,
             tooltip: Some(rotate_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
+            binding: None,
             action: rotate_action.clone(),
+        });
+        v.header_items.push(HeaderItem::Button {
+            id: "flip-h".to_string(),
+            icon: Some(IconToken::FlipHorizontal),
+            custom_svg: None,
+            label: None,
+            tooltip: Some(flip_h_tip.to_string()),
+            active: false,
+            primary: false,
+            disabled: false,
+            binding: None,
+            action: flip_h_action.clone(),
+        });
+        v.header_items.push(HeaderItem::Button {
+            id: "flip-v".to_string(),
+            icon: Some(IconToken::FlipVertical),
+            custom_svg: None,
+            label: None,
+            tooltip: Some(flip_v_tip.to_string()),
+            active: false,
+            primary: false,
+            disabled: false,
+            binding: None,
+            action: flip_v_action.clone(),
         });
         v.header_items.push(HeaderItem::Button {
             id: "checkerboard".to_string(),
             icon: Some(IconToken::Grid2x2),
+            custom_svg: None,
             label: None,
             tooltip: Some(checker_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
+            binding: None,
             action: EventTarget::host(HostEffect::MediaToggleCheckerboard {
                 media_id: "img-main".to_string(),
             }),
@@ -648,6 +697,11 @@ pub fn open_image(
                 blob_id: "image".to_string(),
                 format,
             }),
+        });
+        v.context_menu.push(ContextMenuItem::Action {
+            label: one_to_one_tip.to_string(),
+            icon: Some(IconToken::Maximize),
+            action: one_to_one_action,
         });
         v.context_menu.push(ContextMenuItem::Action {
             label: tr(
@@ -667,6 +721,16 @@ pub fn open_image(
             label: rotate_tip.to_string(),
             icon: Some(IconToken::RotateCw),
             action: rotate_action,
+        });
+        v.context_menu.push(ContextMenuItem::Action {
+            label: flip_h_tip.to_string(),
+            icon: Some(IconToken::FlipHorizontal),
+            action: flip_h_action,
+        });
+        v.context_menu.push(ContextMenuItem::Action {
+            label: flip_v_tip.to_string(),
+            icon: Some(IconToken::FlipVertical),
+            action: flip_v_action,
         });
         v.context_menu.push(ContextMenuItem::Action {
             label: checker_tip.to_string(),
@@ -762,6 +826,7 @@ fn add_web_image_header(
     view.header_items.push(HeaderItem::Button {
         id: "rotate".to_string(),
         icon: Some(IconToken::RotateCw),
+        custom_svg: None,
         label: None,
         tooltip: Some(
             tr(
@@ -776,6 +841,7 @@ fn add_web_image_header(
         active: false,
         primary: false,
         disabled: false,
+        binding: None,
         action: EventTarget::host(HostEffect::WebEval {
             frame_id: frame_id.to_string(),
             script: "window.__glimpseImage && window.__glimpseImage.rotateCw();".to_string(),
@@ -784,6 +850,7 @@ fn add_web_image_header(
     view.header_items.push(HeaderItem::Button {
         id: "checkerboard".to_string(),
         icon: Some(IconToken::Grid2x2),
+        custom_svg: None,
         label: None,
         tooltip: Some(
             tr(
@@ -798,6 +865,7 @@ fn add_web_image_header(
         active: checkerboard,
         primary: false,
         disabled: false,
+        binding: None,
         action: EventTarget::plugin("toggle_checkerboard"),
     });
 }
@@ -1148,6 +1216,38 @@ mod tests {
                 ..
             }
         ));
+        assert!(png_view.header_items.iter().any(|h| matches!(
+            h,
+            HeaderItem::Button {
+                id,
+                action: EventTarget::Host { effect: HostEffect::MediaFlipH { .. } },
+                ..
+            } if id == "flip-h"
+        )));
+        assert!(png_view.header_items.iter().any(|h| matches!(
+            h,
+            HeaderItem::Button {
+                id,
+                action: EventTarget::Host { effect: HostEffect::MediaFlipV { .. } },
+                ..
+            } if id == "flip-v"
+        )));
+        assert!(png_view.header_items.iter().any(|h| matches!(
+            h,
+            HeaderItem::Button {
+                id,
+                action: EventTarget::Host { effect: HostEffect::MediaZoomOneToOne { .. } },
+                ..
+            } if id == "img-1to1"
+        )));
+        assert!(png_view.header_items.iter().any(|h| matches!(
+            h,
+            HeaderItem::Button {
+                id,
+                action: EventTarget::Host { effect: HostEffect::MediaRotateCw { .. } },
+                ..
+            } if id == "rotate"
+        )));
 
         // Multi-frame GIF routes to WebFrame
         let gif_path = dir.join("anim.gif");

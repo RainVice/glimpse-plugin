@@ -527,11 +527,13 @@ fn decode_url_shortcut(probe: &FileProbe, locale: Locale) -> Result<PluginView> 
         view.header_items.push(HeaderItem::Button {
             id: "open-browser".to_string(),
             icon: Some(IconToken::ExternalLink),
+            custom_svg: None,
             label: Some(s.open_browser.to_string()),
             tooltip: Some(url.clone()),
             active: false,
             primary: true,
             disabled: false,
+            binding: None,
             action: EventTarget::host(HostEffect::OpenUrl { url: url.clone() }),
         });
         view.default_copy = Some(DefaultCopy::Text {
@@ -1202,21 +1204,25 @@ fn build_html_view(
         view.header_items.push(HeaderItem::Button {
             id: "wrap".to_string(),
             icon: Some(IconToken::TextWrap),
+            custom_svg: None,
             label: None,
             tooltip: Some(s.wrap_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
+            binding: None,
             action: EventTarget::host(HostEffect::ToggleWordWrap),
         });
         view.header_items.push(HeaderItem::Button {
             id: "minimap".to_string(),
             icon: Some(IconToken::Map),
+            custom_svg: None,
             label: None,
             tooltip: Some(s.minimap_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
+            binding: None,
             action: EventTarget::host(HostEffect::ToggleMinimap),
         });
     }

@@ -1,6 +1,6 @@
 id = "dev.glimpse.image"
 name = "Image Viewer"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 description = "High-speed image viewer with animated GIF/APNG/WebP playback, EXR, camera RAW, Aseprite, Excalidraw, AVIF/HEIC, EXIF camera metadata, and AI prompt inspector"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

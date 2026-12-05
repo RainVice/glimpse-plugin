@@ -10,12 +10,12 @@ use anyhow::{Context, Result, bail};
 use bzip2_rs::DecoderReader as Bz2Decoder;
 use flate2::read::GzDecoder;
 use glimpse_core::configure_no_window;
-use glimpse_plugin_common::{CommonKey, common_str, locale_of, ui::filter_bar};
+use glimpse_plugin_common::{CommonKey, common_str, locale_of, tr, ui::filter_bar};
 use glimpse_plugin_sdk::{
     Align, CancelToken, Direction, EmbeddedTarget, EventTarget, FileProbe, GridCell, GridColumn,
-    GridRow, HeaderItem, HostBridge, IconToken, InspectorField, InspectorSection, Justify,
-    PluginView, RenderContext, StatusItem, SurfaceStyle, TableAlignment, TextSize, TextWeight,
-    UiNode, UiTone, format_bytes,
+    GridRow, HeaderItem, HostBridge, HostEffect, IconToken, InspectorField, InspectorSection,
+    Justify, PluginView, RenderContext, SaveSource, StatusItem, SurfaceStyle, TableAlignment,
+    TextSize, TextWeight, UiNode, UiTone, format_bytes,
 };
 use ruzstd::decoding::StreamingDecoder as ZstdDecoder;
 use serde::{Deserialize, Serialize};
@@ -678,11 +678,13 @@ pub fn open_archive(
                     } else {
                         IconToken::FolderOpen
                     }),
+                    custom_svg: None,
                     tooltip: Some(s.toggle_tree_tip.to_string()),
                     primary: false,
                     active: false,
                     ghost: true,
                     disabled: false,
+                    binding: None,
                     action: EventTarget::plugin(if session.expand_all {
                         "collapse_all"
                     } else {
@@ -767,6 +769,36 @@ pub fn open_archive(
             tone: UiTone::Warning,
         });
     }
+    if let (Some(sel_entry), Some(temp_path)) = (
+        session.selected_entry.as_ref(),
+        session.extracted_temp.as_ref(),
+    ) {
+        let suggested = sel_entry
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("extracted.bin")
+            .to_string();
+        view.header_items.push(HeaderItem::Button {
+            id: "archive-save-entry".to_string(),
+            icon: Some(IconToken::Download),
+            custom_svg: None,
+            label: Some(
+                tr(locale, "另存为", "另存新檔", "名前を付けて保存", "Save As").to_string(),
+            ),
+            tooltip: Some(suggested.clone()),
+            active: false,
+            primary: false,
+            disabled: false,
+            binding: None,
+            action: EventTarget::host(HostEffect::SaveFile {
+                suggested_name: suggested,
+                source: SaveSource::Path {
+                    path: temp_path.clone(),
+                },
+            }),
+        });
+    }
     view.header_items.push(HeaderItem::Button {
         id: "expand-toggle".to_string(),
         icon: Some(if session.expand_all {
@@ -774,6 +806,7 @@ pub fn open_archive(
         } else {
             IconToken::FolderOpen
         }),
+        custom_svg: None,
         label: Some(if session.expand_all {
             s.collapse_all.to_string()
         } else {
@@ -783,6 +816,7 @@ pub fn open_archive(
         active: false,
         primary: false,
         disabled: false,
+        binding: None,
         action: EventTarget::plugin(if session.expand_all {
             "collapse_all"
         } else {
@@ -1708,5 +1742,56 @@ mod tests {
         assert_eq!(comp, packed_len as u64);
         assert!(!truncated);
         assert_eq!(entries[0].path, "nested/hello.txt");
+    }
+
+    #[test]
+    fn emits_save_file_header_action_when_archive_entry_is_selected() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("glimpse-arc-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip_path = dir.join("sample.zip");
+        {
+            let f = File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            zw.start_file(
+                "nested/readme.txt",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            zw.write_all(b"hello archive").unwrap();
+            zw.finish().unwrap();
+        }
+        let temp_extracted = dir.join("readme.txt");
+        std::fs::write(&temp_extracted, b"hello archive").unwrap();
+
+        let probe = FileProbe::from_path(&zip_path).unwrap();
+        let session = ArchiveSession {
+            selected_entry: Some("nested/readme.txt".to_string()),
+            extracted_temp: Some(temp_extracted.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let view = open_archive(
+            &probe,
+            &session,
+            &RenderContext::default(),
+            &HostBridge::noop(),
+            &CancelToken::new(),
+        )
+        .unwrap();
+        let has_save = view.header_items.iter().any(|item| {
+            matches!(
+                item,
+                HeaderItem::Button {
+                    id,
+                    action: EventTarget::Host {
+                        effect: HostEffect::SaveFile { suggested_name, .. }
+                    },
+                    ..
+                } if id == "archive-save-entry" && suggested_name == "readme.txt"
+            )
+        });
+        assert!(has_save);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

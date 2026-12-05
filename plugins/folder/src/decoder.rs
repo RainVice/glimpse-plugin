@@ -803,6 +803,7 @@ pub fn open_folder(
             id: "folder-tree-sort".to_string(),
             label: None,
             icon: Some(IconToken::ArrowUpDown),
+            custom_svg: None,
             tooltip: Some(format_sort_cycle_tip(
                 locale,
                 session.sort_col,
@@ -812,6 +813,7 @@ pub fn open_folder(
             active: false,
             ghost: true,
             disabled: false,
+            binding: None,
             action: EventTarget::plugin("cycle_sort"),
         }];
         if !session.expanded_dirs.is_empty() {
@@ -819,11 +821,13 @@ pub fn open_folder(
                 id: "folder-tree-collapse".to_string(),
                 label: None,
                 icon: Some(IconToken::ChevronsDownUp),
+                custom_svg: None,
                 tooltip: Some(collapse_tip.to_string()),
                 primary: false,
                 active: false,
                 ghost: true,
                 disabled: false,
+                binding: None,
                 action: EventTarget::plugin("collapse_all"),
             });
         }
@@ -957,6 +961,7 @@ pub fn open_folder(
         view.header_items.push(HeaderItem::Button {
             id: "collapse-all".to_string(),
             icon: Some(IconToken::ChevronsDownUp),
+            custom_svg: None,
             label: Some(
                 tr(
                     locale,
@@ -971,12 +976,14 @@ pub fn open_folder(
             active: false,
             primary: false,
             disabled: false,
+            binding: None,
             action: EventTarget::plugin("collapse_all"),
         });
     }
     view.header_items.push(HeaderItem::Button {
         id: "refresh".to_string(),
         icon: Some(IconToken::Refresh),
+        custom_svg: None,
         label: None,
         tooltip: Some(
             tr(
@@ -991,6 +998,7 @@ pub fn open_folder(
         active: false,
         primary: false,
         disabled: false,
+        binding: None,
         action: EventTarget::plugin("refresh"),
     });
 

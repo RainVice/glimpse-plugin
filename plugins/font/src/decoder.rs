@@ -692,11 +692,13 @@ fn build_glyph_map_body(
                             id: format!("cp-{:x}", ch as u32),
                             label: Some(code),
                             icon: None,
+                            custom_svg: None,
                             tooltip: Some(common_str(locale, CommonKey::Copy).to_string()),
                             primary: false,
                             active: false,
                             ghost: true,
                             disabled: false,
+                            binding: None,
                             action: EventTarget::host(HostEffect::CopyText {
                                 text: glyph_str,
                                 toast: Some(copied_toast.clone()),

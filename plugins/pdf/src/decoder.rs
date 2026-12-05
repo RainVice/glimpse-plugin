@@ -533,6 +533,7 @@ pub fn open_pdf(
         view.header_items.push(HeaderItem::Button {
             id: "pdf-copy-text".to_string(),
             icon: Some(IconToken::Copy),
+            custom_svg: None,
             label: Some(common_str(locale, CommonKey::CopyText).to_string()),
             tooltip: Some(
                 tr(
@@ -547,6 +548,7 @@ pub fn open_pdf(
             active: false,
             primary: false,
             disabled: false,
+            binding: None,
             action: EventTarget::host(HostEffect::CopyText {
                 text: window_text,
                 toast: Some(common_str(locale, CommonKey::Copied).to_string()),
@@ -554,9 +556,36 @@ pub fn open_pdf(
         });
     }
 
+    if render_count > 1 {
+        view.header_items.push(HeaderItem::Button {
+            id: "pdf-dual-page".to_string(),
+            icon: Some(IconToken::Columns2),
+            custom_svg: None,
+            label: None,
+            tooltip: Some(
+                tr(
+                    locale,
+                    "切换单页 / 双页并排阅读",
+                    "切換單頁 / 雙頁並排閱讀",
+                    "単ページ / 見開き表示を切替",
+                    "Toggle Single / Dual-Page Spread",
+                )
+                .to_string(),
+            ),
+            active: false,
+            primary: false,
+            disabled: false,
+            binding: None,
+            action: EventTarget::host(HostEffect::PageFlowToggleDualPage {
+                flow_id: "pdf-pages".to_string(),
+            }),
+        });
+    }
+
     view.header_items.push(HeaderItem::Button {
         id: "pdf-fit-width".to_string(),
         icon: Some(IconToken::ArrowLeftRight),
+        custom_svg: None,
         label: None,
         tooltip: Some(
             tr(
@@ -571,6 +600,7 @@ pub fn open_pdf(
         active: render_count > 1,
         primary: false,
         disabled: false,
+        binding: None,
         action: EventTarget::host(HostEffect::PageFlowSetFit {
             flow_id: "pdf-pages".to_string(),
             mode: PageFitMode::FitWidth,
@@ -579,6 +609,7 @@ pub fn open_pdf(
     view.header_items.push(HeaderItem::Button {
         id: "pdf-fit-page".to_string(),
         icon: Some(IconToken::Maximize),
+        custom_svg: None,
         label: None,
         tooltip: Some(
             tr(
@@ -593,6 +624,7 @@ pub fn open_pdf(
         active: render_count <= 1,
         primary: false,
         disabled: false,
+        binding: None,
         action: EventTarget::host(HostEffect::PageFlowSetFit {
             flow_id: "pdf-pages".to_string(),
             mode: PageFitMode::FitPage,
@@ -1028,6 +1060,14 @@ mod tests {
                 .iter()
                 .any(|h| matches!(h, HeaderItem::Stepper { id, .. } if id == "pdf-window"))
         );
+        assert!(v0.header_items.iter().any(|h| matches!(
+            h,
+            HeaderItem::Button {
+                id,
+                action: EventTarget::Host { effect: HostEffect::PageFlowToggleDualPage { flow_id } },
+                ..
+            } if id == "pdf-dual-page" && flow_id == "pdf-pages"
+        )));
 
         // Window 1: pages 17..=20 (4 pages)!
         let v1 = open_pdf(

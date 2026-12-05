@@ -254,6 +254,7 @@ impl TextDecoder {
         view.header_items.push(HeaderItem::Button {
             id: "wrap".to_string(),
             icon: Some(IconToken::TextWrap),
+            custom_svg: None,
             label: None,
             tooltip: Some(
                 tr(
@@ -268,11 +269,13 @@ impl TextDecoder {
             active: false,
             primary: false,
             disabled: false,
+            binding: None,
             action: EventTarget::host(HostEffect::ToggleWordWrap),
         });
         view.header_items.push(HeaderItem::Button {
             id: "minimap".to_string(),
             icon: Some(IconToken::Map),
+            custom_svg: None,
             label: None,
             tooltip: Some(
                 tr(
@@ -287,6 +290,7 @@ impl TextDecoder {
             active: false,
             primary: false,
             disabled: false,
+            binding: None,
             action: EventTarget::host(HostEffect::ToggleMinimap),
         });
 

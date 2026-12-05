@@ -224,47 +224,25 @@
       }
     },
     {
-      "id": "dev.glimpse.video",
+      "id": "dev.glimpse.media",
       "repo": "RainVice/glimpse-plugin",
-      "asset_prefix": "dev.glimpse.video-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/video",
+      "asset_prefix": "dev.glimpse.media-",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/media",
       "category": "media",
       "bundled": true,
-      "name": "Video Player",
+      "name": "Media Player",
       "name_i18n": {
-        "zh-CN": "视频播放器",
-        "zh-TW": "影片播放器",
-        "ja": "ビデオプレーヤー",
-        "en": "Video Player"
+        "zh-CN": "全格式音视频播放器",
+        "zh-TW": "全格式影音播放器",
+        "ja": "メディアプレーヤー",
+        "en": "Media Player"
       },
-      "description": "Hardware-accelerated streaming video playback (MP4, MKV, MOV, WebM, AVI, M4V, FLV, TS, OGV, WMV) with speed, loop, mute & codec info",
+      "description": "Unified hardware-accelerated video & audio player powered by bundled libmpv (4K/HEVC/AV1/MKV/FLAC/APE/Opus), multi-track audio & subtitle switching, album art/waveform card, and WebFrame fallback",
       "description_i18n": {
-        "zh-CN": "硬件加速流式视频播放（MP4/MKV/MOV/WebM/AVI/M4V/FLV/TS/OGV/WMV），支持秒拖进度、倍速、循环、静音与编码检测",
-        "zh-TW": "硬體加速串流影片播放（MP4/MKV/MOV/WebM/AVI/M4V/FLV/TS/OGV/WMV），支援快速拖曳、倍速、循環、靜音與編碼檢測",
-        "ja": "MP4・MKV・MOV・WebM・AVI 等のハードウェアストリーミング再生と倍速・ループ・コーデック検査",
-        "en": "Hardware-accelerated streaming video playback (MP4, MKV, MOV, WebM, AVI, M4V, FLV, TS, OGV, WMV) with speed, loop, mute & codec info"
-      }
-    },
-    {
-      "id": "dev.glimpse.audio",
-      "repo": "RainVice/glimpse-plugin",
-      "asset_prefix": "dev.glimpse.audio-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/audio",
-      "category": "media",
-      "bundled": true,
-      "name": "Audio Player",
-      "name_i18n": {
-        "zh-CN": "音频播放器",
-        "zh-TW": "音訊播放器",
-        "ja": "オーディオプレーヤー",
-        "en": "Audio Player"
-      },
-      "description": "Streaming audio player with real-time Web Audio spectrum/waveform visualizer, album art, speed/loop controls, and GPUI card fallback",
-      "description_i18n": {
-        "zh-CN": "流式音频播放器，支持 Web Audio 实时频谱/波形可视化、专辑封面、倍速/循环控制及纯 GPUI 信息卡降级模式",
-        "zh-TW": "串流音訊播放器，支援 Web Audio 即時頻譜/波形視覺化、專輯封面、倍速/循環控制及純 GPUI 資訊卡模式",
-        "ja": "Web Audio リアルタイムスペクトラム／波形表示・ジャケット・倍速・ループ対応オーディオプレーヤー",
-        "en": "Streaming audio player with real-time Web Audio spectrum/waveform visualizer, album art, speed/loop controls, and GPUI card fallback"
+        "zh-CN": "内置 libmpv 的全格式硬件加速音视频播放器（支持 4K/HEVC/AV1/MKV/FLAC/APE/Opus），原生 GPUI 播控栏、多音轨/字幕切换、专辑封面/波形卡片与自动降级兜底",
+        "zh-TW": "內建 libmpv 的全格式硬體加速影音播放器（支援 4K/HEVC/AV1/MKV/FLAC/APE/Opus），原生 GPUI 播控列、多音軌/字幕切換、專輯封面/波形卡片與自動降級兜底",
+        "ja": "libmpv 内蔵のハードウェア加速動画・音声プレーヤー（4K/HEVC/AV1/MKV/FLAC/APE/Opus）、音声・字幕トラック切替、ジャケット・波形表示対応",
+        "en": "Unified hardware-accelerated video & audio player powered by bundled libmpv (4K/HEVC/AV1/MKV/FLAC/APE/Opus), multi-track audio & subtitle switching, album art/waveform card, and WebFrame fallback"
       }
     },
     {

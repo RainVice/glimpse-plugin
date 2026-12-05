@@ -44,16 +44,16 @@ fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
     zw.finish().unwrap();
 }
 
-/// End-to-end native C-ABI v2 smoke test loading ALL 23 compiled official plugin shared libraries
+/// End-to-end native C-ABI v2 smoke test loading ALL 22 compiled official plugin shared libraries
 /// via `glimpse-plugin`'s real `PluginRegistry` + `PluginHost` (`libloading`, ABI v2 `HostVTable`
-/// cross-plugin Capability Bus, `chrome.contribute` & `inspector.extract` aggregation, priority
-/// routing, `Dispatch` state loops, and keyed zero-copy binary sidecar framing).
+/// cross-plugin Capability Bus, `glimpse_surface_v1` hardware canvas symbol verification,
+/// `chrome.contribute` & `inspector.extract` aggregation, priority routing, `Dispatch` state loops,
+/// and keyed zero-copy binary sidecar framing).
 #[test]
-fn loads_and_executes_all_23_v2_native_plugins_with_capability_bus_end_to_end() {
+fn loads_and_executes_all_22_v2_native_plugins_with_capability_bus_end_to_end() {
     let target_dir = target_debug_dir();
     let all_plugins = [
         "archive",
-        "audio",
         "binary",
         "database",
         "design",
@@ -66,6 +66,7 @@ fn loads_and_executes_all_23_v2_native_plugins_with_capability_bus_end_to_end() 
         "image",
         "mail",
         "markdown",
+        "media",
         "mediainfo",
         "model3d",
         "office",
@@ -74,13 +75,22 @@ fn loads_and_executes_all_23_v2_native_plugins_with_capability_bus_end_to_end() 
         "table",
         "text",
         "utility",
-        "video",
     ];
 
     for name in all_plugins {
         if !target_dir.join(plugin_lib_filename(name)).is_file() {
             return;
         }
+    }
+
+    // Verify `dev.glimpse.media` exports the `glimpse_surface_v1` C-ABI symbol cleanly.
+    unsafe {
+        let media_lib = libloading::Library::new(target_dir.join(plugin_lib_filename("media")))
+            .expect("load glimpse_plugin_media cdylib");
+        let abi_sym: libloading::Symbol<'_, unsafe extern "C" fn() -> u32> = media_lib
+            .get(b"glimpse_surface_abi_version\0")
+            .expect("media plugin must export glimpse_surface_abi_version");
+        assert_eq!(abi_sym(), 1);
     }
 
     let tmp = std::env::temp_dir().join(format!("glimpse-plugin-v2-e2e-{}", std::process::id()));
@@ -104,7 +114,7 @@ fn loads_and_executes_all_23_v2_native_plugins_with_capability_bus_end_to_end() 
 
     let mut registry = PluginRegistry::new();
     let count = registry.scan_dir(&staged_plugins).unwrap();
-    assert_eq!(count, 23);
+    assert_eq!(count, 22);
 
     let host = PluginHost::new();
     let core = DecoderRegistry::new();
@@ -375,7 +385,7 @@ fn loads_and_executes_all_23_v2_native_plugins_with_capability_bus_end_to_end() 
         }
     ));
 
-    // 8. Audio plugin + Video plugin (both WebFrame streaming players + mediainfo)
+    // 8. Unified Media plugin (audio + video -> NativeSurface with resolved plugin_path + WebFrame fallback)
     let wav_path = fixtures.join("tone.wav");
     let mut wav = Vec::new();
     wav.extend_from_slice(b"RIFF");
@@ -395,8 +405,26 @@ fn loads_and_executes_all_23_v2_native_plugins_with_capability_bus_end_to_end() 
     let (_, audio_view) = registry
         .open_with_fallback(&host, &core, &wav_path, 4, &en_ctx, &cancel)
         .unwrap();
-    assert_eq!(audio_view.plugin_id, "dev.glimpse.audio");
-    assert!(matches!(audio_view.body, UiNode::WebFrame { .. }));
+    assert_eq!(audio_view.plugin_id, "dev.glimpse.media");
+    assert_eq!(
+        audio_view.body.find_map(&mut |n| match n {
+            UiNode::NativeSurface {
+                id,
+                plugin_path,
+                visible: false,
+                fallback: Some(fb),
+                ..
+            } if id == "media"
+                && plugin_path.as_deref().is_some_and(|p| !p.is_empty())
+                && matches!(fb.as_ref(), UiNode::WebFrame { .. }) =>
+            {
+                Some(true)
+            }
+            _ => None,
+        }),
+        Some(true),
+        "audio view should emit headless NativeSurface with auto-resolved plugin_path and WebFrame fallback"
+    );
 
     let mp4_path = fixtures.join("clip.mp4");
     let mut mp4 = Vec::new();
@@ -406,8 +434,26 @@ fn loads_and_executes_all_23_v2_native_plugins_with_capability_bus_end_to_end() 
     let (_, video_view) = registry
         .open_with_fallback(&host, &core, &mp4_path, 4, &en_ctx, &cancel)
         .unwrap();
-    assert_eq!(video_view.plugin_id, "dev.glimpse.video");
-    assert!(matches!(video_view.body, UiNode::WebFrame { .. }));
+    assert_eq!(video_view.plugin_id, "dev.glimpse.media");
+    assert_eq!(
+        video_view.body.find_map(&mut |n| match n {
+            UiNode::NativeSurface {
+                id,
+                plugin_path,
+                visible: true,
+                fallback: Some(fb),
+                ..
+            } if id == "media"
+                && plugin_path.as_deref().is_some_and(|p| !p.is_empty())
+                && matches!(fb.as_ref(), UiNode::WebFrame { .. }) =>
+            {
+                Some(true)
+            }
+            _ => None,
+        }),
+        Some(true),
+        "video view should emit visible NativeSurface with auto-resolved plugin_path and WebFrame fallback"
+    );
 
     // 9. Office plugin (.docx + .rtf)
     let rtf_path = fixtures.join("memo.rtf");
@@ -417,9 +463,9 @@ fn loads_and_executes_all_23_v2_native_plugins_with_capability_bus_end_to_end() 
         .unwrap();
     assert_eq!(office_view.plugin_id, "dev.glimpse.office");
 
-    // 10. eBook & Comic plugin (.cbz priority 84 > archive 50 -> PageFlow!)
+    // 10. eBook & Comic plugin (.cbz priority 84 > archive 50 -> PageFlow + Dual-Page toggle!)
     let cbz_path = fixtures.join("manga.cbz");
-    write_zip(&cbz_path, &[("01.png", &png_bytes)]);
+    write_zip(&cbz_path, &[("01.png", &png_bytes), ("02.png", &png_bytes)]);
     let (_, comic_view) = registry
         .open_with_fallback(&host, &core, &cbz_path, 4, &en_ctx, &cancel)
         .unwrap();
@@ -428,6 +474,12 @@ fn loads_and_executes_all_23_v2_native_plugins_with_capability_bus_end_to_end() 
         ".cbz must route to ebook (prio 84) over archive (prio 50)"
     );
     assert!(matches!(comic_view.body, UiNode::PageFlow { .. }));
+    assert!(
+        comic_view
+            .header_items
+            .iter()
+            .any(|h| matches!(h, HeaderItem::Button { id, .. } if id == "comic-dual-page"))
+    );
 
     // 11. Database plugin (.sqlite)
     let db_path = fixtures.join("data.sqlite");
@@ -460,7 +512,7 @@ fn loads_and_executes_all_23_v2_native_plugins_with_capability_bus_end_to_end() 
     assert_eq!(mail_view.plugin_id, "dev.glimpse.mail");
     assert_eq!(mail_view.title, "Hi");
 
-    // 13. 3D Model plugin (.stl WebFrame + .dxf SVG)
+    // 13. 3D Model plugin (.stl WebFrame + Save 3D Screenshot button)
     let stl_path = fixtures.join("cube.stl");
     let mut stl = vec![0u8; 84 + 50];
     stl[80..84].copy_from_slice(&1u32.to_le_bytes());
@@ -470,6 +522,12 @@ fn loads_and_executes_all_23_v2_native_plugins_with_capability_bus_end_to_end() 
         .unwrap();
     assert_eq!(m3d_view.plugin_id, "dev.glimpse.model3d");
     assert!(matches!(m3d_view.body, UiNode::WebFrame { .. }));
+    assert!(
+        m3d_view
+            .header_items
+            .iter()
+            .any(|h| matches!(h, HeaderItem::Button { id, .. } if id == "m3d-screenshot"))
+    );
 
     // 14. Package plugin (.msix priority 82 > archive 50!)
     let msix_path = fixtures.join("app.msix");

@@ -928,6 +928,7 @@ fn handle_request(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
                     resp.header_items.push(HeaderItem::Button {
                         id: "format".to_string(),
                         icon: Some(IconToken::Sparkles),
+                        custom_svg: None,
                         label: Some(tr(locale, "格式化", "格式化", "整形", "Format").to_string()),
                         tooltip: Some(
                             tr(
@@ -942,6 +943,7 @@ fn handle_request(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
                         active: false,
                         primary: false,
                         disabled: false,
+                        binding: None,
                         action: action.clone(),
                     });
                     if is_likely_minified(&vt.sample) {

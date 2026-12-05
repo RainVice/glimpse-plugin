@@ -3,7 +3,6 @@ resolver = "2"
 members = [
     "crates/glimpse-plugin-common",
     "plugins/archive",
-    "plugins/audio",
     "plugins/binary",
     "plugins/database",
     "plugins/design",
@@ -16,6 +15,7 @@ members = [
     "plugins/image",
     "plugins/mail",
     "plugins/markdown",
+    "plugins/media",
     "plugins/mediainfo",
     "plugins/model3d",
     "plugins/office",
@@ -24,12 +24,11 @@ members = [
     "plugins/table",
     "plugins/text",
     "plugins/utility",
-    "plugins/video",
     "tests/glimpse-plugin-tests",
 ]
 
 [workspace.package]
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT OR Apache-2.0"
@@ -41,9 +40,9 @@ serde_json = "1.0"
 glimpse-plugin-common = { path = "crates/glimpse-plugin-common" }
 
 # Core SDK & v2 microkernel plugin host pinned to verified RainVice/glimpse commit
-glimpse-core = { git = "https://github.com/RainVice/glimpse", rev = "8cedcf62bc9eed33aca1b766ba521b8fd451500d" }
-glimpse-plugin-sdk = { git = "https://github.com/RainVice/glimpse", rev = "8cedcf62bc9eed33aca1b766ba521b8fd451500d" }
-glimpse-plugin = { git = "https://github.com/RainVice/glimpse", rev = "8cedcf62bc9eed33aca1b766ba521b8fd451500d" }
+glimpse-core = { git = "https://github.com/RainVice/glimpse", rev = "be0280175bf069f966b343733af4e0062ee97031" }
+glimpse-plugin-sdk = { git = "https://github.com/RainVice/glimpse", rev = "be0280175bf069f966b343733af4e0062ee97031" }
+glimpse-plugin = { git = "https://github.com/RainVice/glimpse", rev = "be0280175bf069f966b343733af4e0062ee97031" }
 
 # Pure-Rust format decoding, syntax highlighting (ONLY used by plugins/highlight), formatting & Mermaid SVG rendering
 two-face = { version = "0.5", default-features = false, features = ["syntect-default-fancy"] }

@@ -866,11 +866,13 @@ pub fn open_markdown(
                             } else {
                                 IconToken::Eye
                             }),
+                            custom_svg: None,
                             tooltip: Some(s.mermaid_toggle_tip.to_string()),
                             primary: false,
                             active: false,
                             ghost: true,
                             disabled: false,
+                            binding: None,
                             action: EventTarget::plugin_with("toggle_mermaid", idx.to_string()),
                         });
                     }
@@ -878,11 +880,13 @@ pub fn open_markdown(
                         id: format!("md-copy-code-{idx}"),
                         label: Some(s.copy.to_string()),
                         icon: Some(IconToken::Copy),
+                        custom_svg: None,
                         tooltip: Some(s.copy_code_tip.to_string()),
                         primary: false,
                         active: false,
                         ghost: true,
                         disabled: false,
+                        binding: None,
                         action: EventTarget::host(HostEffect::CopyText {
                             text: code.clone(),
                             toast: Some(s.code_copied.to_string()),
@@ -1126,21 +1130,25 @@ pub fn open_markdown(
         view.header_items.push(HeaderItem::Button {
             id: "wrap".to_string(),
             icon: Some(IconToken::TextWrap),
+            custom_svg: None,
             label: None,
             tooltip: Some(s.wrap_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
+            binding: None,
             action: EventTarget::host(HostEffect::ToggleWordWrap),
         });
         view.header_items.push(HeaderItem::Button {
             id: "minimap".to_string(),
             icon: Some(IconToken::Map),
+            custom_svg: None,
             label: None,
             tooltip: Some(s.minimap_tip.to_string()),
             active: false,
             primary: false,
             disabled: false,
+            binding: None,
             action: EventTarget::host(HostEffect::ToggleMinimap),
         });
     }

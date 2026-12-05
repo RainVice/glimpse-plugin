@@ -573,6 +573,16 @@ mod tests {
             }
             other => panic!("expected PageFlow for CBZ, got {other:?}"),
         }
+        assert!(c_view.header_items.iter().any(|h| matches!(
+            h,
+            glimpse_plugin_sdk::HeaderItem::Button {
+                id,
+                action: EventTarget::Host {
+                    effect: glimpse_plugin_sdk::HostEffect::PageFlowToggleDualPage { flow_id }
+                },
+                ..
+            } if id == "comic-dual-page" && flow_id == "comic-flow"
+        )));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

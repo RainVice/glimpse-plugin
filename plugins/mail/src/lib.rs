@@ -10,8 +10,9 @@ use glimpse_plugin_common::{
 };
 use glimpse_plugin_sdk::{
     Align, CancelToken, DefaultCopy, Direction, EmbeddedTarget, EventTarget, FileProbe, HeaderItem,
-    HostBridge, IconToken, Justify, ListItem, Locale, PluginView, RenderContext, SegmentOption,
-    StatusItem, SurfaceStyle, TextSize, TextWeight, UiNode, UiTone, WebFrameSource, format_bytes,
+    HostBridge, HostEffect, IconToken, Justify, ListItem, Locale, PluginView, RenderContext,
+    SaveSource, SegmentOption, StatusItem, SurfaceStyle, TextSize, TextWeight, UiNode, UiTone,
+    WebFrameSource, format_bytes,
 };
 use parser::{ParsedEmail, parse_email};
 use serde::{Deserialize, Serialize};
@@ -38,13 +39,13 @@ impl Default for MailSession {
 }
 
 fn dispatch_mail(
-    _probe: &FileProbe,
+    probe: &FileProbe,
     session: &mut MailSession,
     event_id: &str,
     payload: Option<&str>,
     _ctx: &RenderContext,
     _host: &HostBridge<'_>,
-    _cancel: &CancelToken,
+    cancel: &CancelToken,
 ) -> Result<DispatchOutcome> {
     match event_id {
         "mode" => {
@@ -60,6 +61,24 @@ fn dispatch_mail(
         "close_attachment" => {
             session.selected_attachment = None;
             Ok(DispatchOutcome::Render)
+        }
+        "save_attachment" => {
+            let idx = payload
+                .and_then(|s| s.parse::<usize>().ok())
+                .ok_or_else(|| anyhow::anyhow!("missing attachment index"))?;
+            let ext = probe.extension.as_deref().unwrap_or("eml");
+            let email = parse_email(&probe.path, ext, cancel)?;
+            let att = email
+                .attachments
+                .get(idx)
+                .ok_or_else(|| anyhow::anyhow!("attachment #{idx} not found"))?;
+            let temp_path = write_preview_temp_file("mail-save", &att.name, &att.bytes)?;
+            Ok(DispatchOutcome::Effects(vec![HostEffect::SaveFile {
+                suggested_name: att.name.clone(),
+                source: SaveSource::Path {
+                    path: temp_path.to_string_lossy().into_owned(),
+                },
+            }]))
         }
         other => bail!("unknown mail event `{other}`"),
     }
@@ -306,12 +325,36 @@ blockquote { border-left: 3px solid var(--border); margin: 8px 0; padding-left: 
                     format_bytes(att.bytes.len() as u64)
                 )),
                 icon: Some(IconToken::File),
+                custom_svg: None,
                 tooltip: Some(att.content_type.clone()),
                 primary: false,
                 active,
                 ghost: false,
                 disabled: false,
+                binding: None,
                 action: EventTarget::plugin_with("open_attachment", idx.to_string()),
+            });
+            att_buttons.push(UiNode::Button {
+                id: format!("mail-att-save-{idx}"),
+                label: None,
+                icon: Some(IconToken::Download),
+                custom_svg: None,
+                tooltip: Some(
+                    tr(
+                        locale,
+                        "保存附件",
+                        "儲存附件",
+                        "添付ファイルを保存",
+                        "Save Attachment",
+                    )
+                    .to_string(),
+                ),
+                primary: false,
+                active: false,
+                ghost: true,
+                disabled: false,
+                binding: None,
+                action: EventTarget::plugin_with("save_attachment", idx.to_string()),
             });
         }
         left_children.push(UiNode::Stack {
@@ -547,6 +590,27 @@ Attachment payload!\r\n\
         )
         .unwrap();
         assert!(matches!(split_view.body, UiNode::Split { .. }));
+
+        // Saving attachment 0 emits HostEffect::SaveFile pointing to extracted temp file
+        let mut save_session = MailSession::default();
+        let save_outcome = dispatch_mail(
+            &probe,
+            &mut save_session,
+            "save_attachment",
+            Some("0"),
+            &RenderContext::default(),
+            &HostBridge::noop(),
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert!(matches!(
+            save_outcome,
+            DispatchOutcome::Effects(ref effs)
+                if matches!(
+                    effs.first(),
+                    Some(HostEffect::SaveFile { suggested_name, .. }) if suggested_name == "notes.txt"
+                )
+        ));
 
         // 2. Synthetic Outlook MSG OLE2 CFB file
         let msg_path = dir.join("outlook.msg");

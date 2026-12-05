@@ -13,9 +13,9 @@ use glimpse_plugin_common::{
     zip_util::{read_zip_index_bounded, zip_entry_name},
 };
 use glimpse_plugin_sdk::{
-    Align, Direction, EventTarget, FileProbe, HostEffect, IconToken, ImageFormatKind, Justify,
-    ListItem, Locale, MediaSource, PageFitMode, PageFlowItem, PluginView, SidebarSlot, StatusItem,
-    SurfaceStyle, TextSize, TextWeight, UiNode, UiTone, format_bytes,
+    Align, Direction, EventTarget, FileProbe, HeaderItem, HostEffect, IconToken, ImageFormatKind,
+    Justify, ListItem, Locale, MediaSource, PageFitMode, PageFlowItem, PluginView, SidebarSlot,
+    StatusItem, SurfaceStyle, TextSize, TextWeight, UiNode, UiTone, format_bytes,
 };
 use zip::ZipArchive;
 
@@ -200,6 +200,32 @@ pub fn open_comic(
                 padding_x: Some(8.0),
                 padding_y: Some(8.0),
                 item_gap: Some(6.0),
+            }),
+        });
+    }
+
+    if total_pages > 1 {
+        view.header_items.push(HeaderItem::Button {
+            id: "comic-dual-page".to_string(),
+            icon: Some(IconToken::Columns2),
+            custom_svg: None,
+            label: None,
+            tooltip: Some(
+                tr(
+                    locale,
+                    "切换单页 / 双页跨页阅读",
+                    "切換單頁 / 雙頁跨頁閱讀",
+                    "単ページ / 見開き表示を切替",
+                    "Toggle Single / Dual-Page Spread",
+                )
+                .to_string(),
+            ),
+            active: false,
+            primary: false,
+            disabled: false,
+            binding: None,
+            action: EventTarget::host(HostEffect::PageFlowToggleDualPage {
+                flow_id: "comic-flow".to_string(),
             }),
         });
     }

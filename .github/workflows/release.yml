@@ -25,6 +25,31 @@ jobs:
       - name: Build all plugins (release)
         run: cargo build --release --workspace --exclude glimpse-plugin-tests
 
+      - name: Fetch prebuilt Windows x64 libmpv-2.dll (non-v3) for dev.glimpse.media
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $headers = @{
+            "Accept" = "application/vnd.github+json"
+            "User-Agent" = "glimpse-plugin-release"
+          }
+          if ($env:GH_TOKEN) { $headers["Authorization"] = "Bearer $($env:GH_TOKEN)" }
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers $headers
+          $asset = $rel.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-[0-9]+-git-.*\.7z$' } | Select-Object -First 1
+          if (-not $asset) { throw "No matching non-v3 Windows x64 libmpv asset found in shinchiro/mpv-winbuild-cmake" }
+          Write-Host "Downloading $($asset.name) ($($asset.size) bytes)..."
+          New-Item -ItemType Directory -Force -Path dist/mpv-win | Out-Null
+          $arc = "dist/mpv-win/$($asset.name)"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $arc
+          7z x $arc -odist/mpv-win/unpacked -y | Out-Null
+          $dll = Get-ChildItem -Path dist/mpv-win/unpacked -Recurse -File | Where-Object { $_.Name -in @("libmpv-2.dll", "mpv-2.dll") } | Select-Object -First 1
+          if (-not $dll) { throw "libmpv-2.dll not found inside $($asset.name)" }
+          if ($dll.Length -lt 10MB) { throw "Unexpectedly small libmpv DLL: $($dll.Length) bytes" }
+          New-Item -ItemType Directory -Force -Path dist/stage/media | Out-Null
+          Copy-Item $dll.FullName "dist/stage/media/libmpv-2.dll" -Force
+          Write-Host "Bundled libmpv-2.dll: $((Get-Item 'dist/stage/media/libmpv-2.dll').Length) bytes"
+
       - name: Package every plugin into standalone .glimpseplugin + SHA256
         shell: pwsh
         run: |
@@ -49,6 +74,10 @@ jobs:
             Move-Item -Force "$pkgPath.zip" $pkgPath
             (Get-FileHash $pkgPath -Algorithm SHA256).Hash.ToLowerInvariant() + "  $pkgName" | Out-File -Encoding ascii "$pkgPath.sha256"
           }
+          $mediaPkg = Get-ChildItem dist/packages -Filter "dev.glimpse.media-*.glimpseplugin" | Select-Object -First 1
+          if (-not $mediaPkg -or $mediaPkg.Length -lt 10MB) {
+            throw "dev.glimpse.media Windows package missing or missing bundled libmpv-2.dll"
+          }
           Get-ChildItem dist/packages
 
       - uses: actions/upload-artifact@v4
@@ -68,6 +97,123 @@ jobs:
       - name: Build all plugins (release)
         run: cargo build --release --workspace --exclude glimpse-plugin-tests
 
+      - name: Fetch, relocate (@loader_path), audit, and sign macOS arm64 libmpv for dev.glimpse.media
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - << 'PY'
+          import json
+          import os
+          import shutil
+          import subprocess
+          import tarfile
+          import urllib.request
+
+          token = os.environ.get("GH_TOKEN", "")
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "glimpse-plugin-release",
+          }
+          if token:
+              headers["Authorization"] = f"Bearer {token}"
+
+          req = urllib.request.Request(
+              "https://api.github.com/repos/178meorg/libmpv-macos-build/releases/latest",
+              headers=headers,
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              rel = json.loads(resp.read().decode("utf-8"))
+
+          asset = next(
+              (a for a in rel.get("assets", []) if a["name"].endswith("-macos-arm64.tar.gz")),
+              None,
+          )
+          if not asset:
+              raise RuntimeError("No macos-arm64 libmpv tarball found in 178meorg/libmpv-macos-build")
+
+          os.makedirs("dist/mpv-mac/unpacked", exist_ok=True)
+          tgz = os.path.join("dist/mpv-mac", asset["name"])
+          print(f"Downloading {asset['name']} ({asset['size']} bytes)...")
+          urllib.request.urlretrieve(asset["browser_download_url"], tgz)
+          with tarfile.open(tgz, "r:gz") as tf:
+              tf.extractall("dist/mpv-mac/unpacked")
+
+          # Locate lib/ containing libmpv.2.dylib
+          src_lib = None
+          for root, _, files in os.walk("dist/mpv-mac/unpacked"):
+              if "libmpv.2.dylib" in files or "libmpv.dylib" in files:
+                  src_lib = root
+                  break
+          if not src_lib:
+              raise RuntimeError("libmpv.2.dylib not found inside tarball")
+
+          out_lib = "dist/stage/media/lib"
+          os.makedirs(out_lib, exist_ok=True)
+
+          def otool_deps(path: str):
+              out = subprocess.check_output(["otool", "-L", path], text=True)
+              deps = []
+              for line in out.splitlines()[1:]:
+                  dep = line.strip().split(" ", 1)[0]
+                  if dep:
+                      deps.append(dep)
+              return deps
+
+          def is_system_dep(dep: str) -> bool:
+              return dep.startswith("/System/") or dep.startswith("/usr/lib/")
+
+          # Dereference closure into real regular files (zero symlinks for Rust zip extractor)
+          # and normalize every non-system dependency to @loader_path/<soname>.
+          entry_name = "libmpv.2.dylib" if os.path.exists(os.path.join(src_lib, "libmpv.2.dylib")) else "libmpv.dylib"
+          queue = [entry_name]
+          copied = set()
+          while queue:
+              soname = queue.pop(0)
+              if soname in copied:
+                  continue
+              src_candidate = os.path.join(src_lib, soname)
+              if not os.path.exists(src_candidate):
+                  raise RuntimeError(f"Missing transitive libmpv dependency: {soname}")
+              real_src = os.path.realpath(src_candidate)
+              dst_file = os.path.join(out_lib, soname)
+              shutil.copy2(real_src, dst_file)
+              os.chmod(dst_file, 0o755)
+              copied.add(soname)
+
+              subprocess.check_call(["install_name_tool", "-id", f"@loader_path/{soname}", dst_file])
+              for dep in otool_deps(dst_file):
+                  if is_system_dep(dep):
+                      continue
+                  dep_base = os.path.basename(dep)
+                  if dep_base == soname:
+                      continue
+                  if dep != f"@loader_path/{dep_base}":
+                      subprocess.check_call(["install_name_tool", "-change", dep, f"@loader_path/{dep_base}", dst_file])
+                  if dep_base not in copied:
+                      queue.append(dep_base)
+
+          # Ad-hoc sign and strictly audit every bundled dylib
+          total_bytes = 0
+          for fname in sorted(copied):
+              fpath = os.path.join(out_lib, fname)
+              total_bytes += os.path.getsize(fpath)
+              subprocess.check_call(["codesign", "--force", "--sign", "-", fpath])
+              for dep in otool_deps(fpath):
+                  if is_system_dep(dep):
+                      continue
+                  if not dep.startswith("@loader_path/"):
+                      raise RuntimeError(f"Audit failed: {fname} still references non-relocatable {dep}")
+                  target = os.path.join(out_lib, dep[len("@loader_path/"):])
+                  if not os.path.isfile(target) or os.path.islink(target):
+                      raise RuntimeError(f"Audit failed: {fname} references missing/symlink {dep}")
+
+          if not os.path.isfile(os.path.join(out_lib, "libmpv.2.dylib")):
+              raise RuntimeError("Bundled libmpv.2.dylib missing after relocation")
+          if total_bytes < 10 * 1024 * 1024:
+              raise RuntimeError(f"Bundled macOS libmpv closure too small: {total_bytes} bytes")
+          print(f"Relocated, audited, and signed {len(copied)} dylibs ({total_bytes} bytes total)")
+          PY
+
       - name: Package every plugin into standalone .glimpseplugin + SHA256
         run: |
           mkdir -p dist/packages
@@ -83,11 +229,18 @@ jobs:
             mkdir -p "$stage"
             cp "$manifest" "$stage/manifest.toml"
             cp "target/release/$entry" "$stage/$entry"
+            codesign --force --sign - "$stage/$entry"
 
             pkg_name="${id}-v${ver}-macos-arm64.glimpseplugin"
             (cd "$stage" && zip -q -r "../../packages/$pkg_name" .)
             (cd dist/packages && shasum -a 256 "$pkg_name" > "${pkg_name}.sha256")
           done
+          media_pkg=$(ls dist/packages/dev.glimpse.media-*.glimpseplugin | head -n1)
+          media_size=$(stat -f%z "$media_pkg")
+          if [ "$media_size" -lt 10485760 ]; then
+            echo "dev.glimpse.media macOS package unexpectedly small: $media_size bytes" >&2
+            exit 1
+          fi
           ls -la dist/packages
 
       - uses: actions/upload-artifact@v4

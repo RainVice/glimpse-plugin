@@ -914,8 +914,8 @@ dependencies = [
 
 [[package]]
 name = "glimpse-core"
-version = "1.0.0-alpha.4"
-source = "git+https://github.com/RainVice/glimpse?rev=8cedcf62bc9eed33aca1b766ba521b8fd451500d#8cedcf62bc9eed33aca1b766ba521b8fd451500d"
+version = "1.0.0-alpha.6"
+source = "git+https://github.com/RainVice/glimpse?rev=be0280175bf069f966b343733af4e0062ee97031#be0280175bf069f966b343733af4e0062ee97031"
 dependencies = [
  "anyhow",
  "infer",
@@ -927,8 +927,8 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin"
-version = "1.0.0-alpha.4"
-source = "git+https://github.com/RainVice/glimpse?rev=8cedcf62bc9eed33aca1b766ba521b8fd451500d#8cedcf62bc9eed33aca1b766ba521b8fd451500d"
+version = "1.0.0-alpha.6"
+source = "git+https://github.com/RainVice/glimpse?rev=be0280175bf069f966b343733af4e0062ee97031#be0280175bf069f966b343733af4e0062ee97031"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -942,7 +942,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-archive"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "bzip2-rs",
@@ -960,18 +960,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "glimpse-plugin-audio"
-version = "1.0.0-alpha.3"
-dependencies = [
- "anyhow",
- "glimpse-plugin-common",
- "glimpse-plugin-sdk",
- "serde",
-]
-
-[[package]]
 name = "glimpse-plugin-binary"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -987,7 +977,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-common"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "chardetng",
@@ -1000,7 +990,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-database"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1012,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-design"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1026,7 +1016,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-ebook"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1043,7 +1033,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-folder"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1054,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-font"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1067,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-formatter"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "glimpse-plugin-common",
  "glimpse-plugin-sdk",
@@ -1080,7 +1070,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-highlight"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -1091,7 +1081,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-html"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1102,7 +1092,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-image"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1117,7 +1107,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-mail"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "cfb 0.16.0",
@@ -1130,7 +1120,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-markdown"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1145,8 +1135,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "glimpse-plugin-media"
+version = "1.0.0-alpha.4"
+dependencies = [
+ "anyhow",
+ "glimpse-plugin-common",
+ "glimpse-plugin-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "glimpse-plugin-mediainfo"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1155,7 +1156,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-model3d"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1168,7 +1169,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-office"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1181,7 +1182,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-package"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "ar",
@@ -1202,7 +1203,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-pdf"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1215,8 +1216,8 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-sdk"
-version = "1.0.0-alpha.4"
-source = "git+https://github.com/RainVice/glimpse?rev=8cedcf62bc9eed33aca1b766ba521b8fd451500d#8cedcf62bc9eed33aca1b766ba521b8fd451500d"
+version = "1.0.0-alpha.6"
+source = "git+https://github.com/RainVice/glimpse?rev=be0280175bf069f966b343733af4e0062ee97031#be0280175bf069f966b343733af4e0062ee97031"
 dependencies = [
  "glimpse-core",
  "serde",
@@ -1225,7 +1226,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-table"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "calamine",
@@ -1238,11 +1239,12 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-tests"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "glimpse-core",
  "glimpse-plugin",
  "image",
+ "libloading",
  "rusqlite",
  "serde_json",
  "zip",
@@ -1250,7 +1252,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-text"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1260,7 +1262,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-utility"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1269,15 +1271,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
-]
-
-[[package]]
-name = "glimpse-plugin-video"
-version = "1.0.0-alpha.3"
-dependencies = [
- "anyhow",
- "glimpse-plugin-common",
- "glimpse-plugin-sdk",
 ]
 
 [[package]]

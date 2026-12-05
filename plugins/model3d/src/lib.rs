@@ -125,10 +125,40 @@ canvas { display: block; width: 100%; height: 100%; }
         meta.format_label
     );
 
+    let screenshot_name = format!(
+        "{}.png",
+        probe
+            .path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("model3d")
+    );
+    let screenshot_name_json =
+        serde_json::to_string(&screenshot_name).unwrap_or_else(|_| "\"model3d.png\"".to_string());
+
     let script_js = format!(
-        "window.__GLIMPSE_DEFER_READY__ = true;\n{}\nwindow.__glimpseInit3d && window.__glimpseInit3d({});",
-        three_viewer_js(),
-        cfg_json
+        r#"window.__GLIMPSE_DEFER_READY__ = true;
+(function(){{
+  const origGetCtx = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function(type, attrs) {{
+    if (type === 'webgl2' || type === 'webgl') {{
+      attrs = Object.assign({{}}, attrs, {{ preserveDrawingBuffer: true }});
+    }}
+    return origGetCtx.call(this, type, attrs);
+  }};
+}})();
+{three_js}
+window.__glimpseInit3d && window.__glimpseInit3d({cfg_json});
+window.__glimpseSaveScreenshot = function() {{
+  const c = document.querySelector('#viewport canvas');
+  if (!c || !window.glimpse || !window.glimpse.emit) return;
+  try {{
+    const dataUrl = c.toDataURL('image/png');
+    window.glimpse.emit('__save_base64__', JSON.stringify({{ name: {screenshot_name_json}, base64: dataUrl }}));
+  }} catch (_) {{}}
+}};"#,
+        three_js = three_viewer_js(),
     );
 
     let html = build_html_shell(
@@ -169,26 +199,31 @@ canvas { display: block; width: 100%; height: 100%; }
     view.header_items.push(HeaderItem::Button {
         id: "m3d-wire".to_string(),
         icon: Some(IconToken::Grid2x2),
+        custom_svg: None,
         label: Some(tr(locale, "线框", "線框", "ワイヤー", "Wireframe").to_string()),
         tooltip: Some("Toggle Wireframe (W)".to_string()),
         active: false,
         primary: false,
         disabled: false,
+        binding: None,
         action: eval("window.__glimpse3d && window.__glimpse3d.toggleWireframe()"),
     });
     view.header_items.push(HeaderItem::Button {
         id: "m3d-grid".to_string(),
         icon: Some(IconToken::LayoutGrid),
+        custom_svg: None,
         label: Some(tr(locale, "网格", "網格", "グリッド", "Grid").to_string()),
         tooltip: Some("Toggle Ground Grid (G)".to_string()),
         active: false,
         primary: false,
         disabled: false,
+        binding: None,
         action: eval("window.__glimpse3d && window.__glimpse3d.toggleGrid()"),
     });
     view.header_items.push(HeaderItem::Button {
         id: "m3d-spin".to_string(),
         icon: Some(IconToken::RotateCw),
+        custom_svg: None,
         label: None,
         tooltip: Some(
             tr(
@@ -203,40 +238,68 @@ canvas { display: block; width: 100%; height: 100%; }
         active: false,
         primary: false,
         disabled: false,
+        binding: None,
         action: eval("window.__glimpse3d && window.__glimpse3d.toggleAutoRotate()"),
     });
     if !meta.animations.is_empty() {
         view.header_items.push(HeaderItem::Button {
             id: "m3d-play".to_string(),
-            icon: Some(IconToken::Eye),
+            icon: Some(IconToken::Play),
+            custom_svg: None,
             label: Some(tr(locale, "动画", "動畫", "再生", "Anim").to_string()),
             tooltip: Some("Play / Pause Animation (Space)".to_string()),
             active: false,
             primary: false,
             disabled: false,
+            binding: None,
             action: eval("window.__glimpse3d && window.__glimpse3d.togglePlay()"),
         });
         if meta.animations.len() > 1 {
             view.header_items.push(HeaderItem::Button {
                 id: "m3d-next".to_string(),
                 icon: Some(IconToken::ChevronRight),
+                custom_svg: None,
                 label: None,
                 tooltip: Some("Next Animation Clip".to_string()),
                 active: false,
                 primary: false,
                 disabled: false,
+                binding: None,
                 action: eval("window.__glimpse3d && window.__glimpse3d.nextClip()"),
             });
         }
     }
     view.header_items.push(HeaderItem::Button {
+        id: "m3d-screenshot".to_string(),
+        icon: Some(IconToken::Camera),
+        custom_svg: None,
+        label: None,
+        tooltip: Some(
+            tr(
+                locale,
+                "保存 3D 截图 (PNG)",
+                "儲存 3D 截圖 (PNG)",
+                "3D スクリーンショットを保存 (PNG)",
+                "Save 3D Screenshot (PNG)",
+            )
+            .to_string(),
+        ),
+        active: false,
+        primary: false,
+        disabled: false,
+        binding: None,
+        action: eval("window.__glimpseSaveScreenshot && window.__glimpseSaveScreenshot()"),
+    });
+    view.header_items.push(HeaderItem::Button {
         id: "m3d-reset".to_string(),
         icon: Some(IconToken::Refresh),
+        custom_svg: None,
         label: None,
         tooltip: Some("Reset Camera (R)".to_string()),
         active: false,
         primary: false,
         disabled: false,
+        binding: None,
         action: eval("window.__glimpse3d && window.__glimpse3d.resetCamera()"),
     });
 
@@ -380,7 +443,19 @@ mod tests {
             &CancelToken::new(),
         )
         .unwrap();
-        assert!(matches!(vrm_view.body, UiNode::WebFrame { .. }));
+        assert!(matches!(
+            &vrm_view.body,
+            UiNode::WebFrame {
+                source: WebFrameSource::Html { html },
+                ..
+            } if html.contains("__save_base64__") && html.contains("preserveDrawingBuffer")
+        ));
+        assert!(
+            vrm_view
+                .header_items
+                .iter()
+                .any(|h| matches!(h, HeaderItem::Button { id, .. } if id == "m3d-screenshot"))
+        );
         assert!(
             vrm_view
                 .subtitle

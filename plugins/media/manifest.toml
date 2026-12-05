@@ -1,0 +1,20 @@
+id = "dev.glimpse.media"
+name = "Media Player"
+version = "1.0.0-alpha.4"
+description = "Unified hardware-accelerated video & audio player powered by dynamic libmpv (glimpse_surface_v1) with multi-track audio/subtitle switching, native GPUI controls, album art/waveform card, and automatic WebFrame fallback"
+repository = "https://github.com/RainVice/glimpse-plugin"
+runtime = "native"
+entry_windows = "glimpse_plugin_media.dll"
+entry_macos = "libglimpse_plugin_media.dylib"
+entry_linux = "libglimpse_plugin_media.so"
+permissions = ["read_target_file"]
+
+[[capabilities]]
+name = "preview.open"
+priority = 85
+target = "file"
+extensions = [
+    "mp4", "m4v", "mkv", "mov", "webm", "avi", "flv", "ts", "m2ts", "ogv", "wmv", "mpg", "mpeg", "3gp", "rmvb", "vob",
+    "mp3", "flac", "wav", "ogg", "opus", "aac", "m4a", "alac", "wma", "ape", "aiff", "aif", "dsf", "dff", "mka", "wv",
+]
+mime_prefixes = ["video/", "audio/"]

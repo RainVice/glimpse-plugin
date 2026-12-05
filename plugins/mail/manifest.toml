@@ -1,6 +1,6 @@
 id = "dev.glimpse.mail"
 name = "Email Viewer"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 description = "Native RFC 5322 EML and Outlook MSG email previewer with header card, safe HTML/Text toggle, and clickable inline attachment split preview"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

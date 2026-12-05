@@ -1,6 +1,6 @@
 id = "dev.glimpse.table"
 name = "Spreadsheet & Table Viewer"
-version = "1.0.0-alpha.3"
+version = "1.0.0-alpha.4"
 description = "Multi-sheet sortable table preview for CSV, TSV, Excel (.xlsx/.xls/.xlsm/.xlsb), and ODS"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"
