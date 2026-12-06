@@ -31,6 +31,11 @@ pub struct OfficeSurface {
     _unsupported: (),
 }
 
+// SAFETY: `glimpse_surface_v1` requires `NativeSurfaceInstance: Send + 'static`, while
+// `NativeSurfaceHost` strictly creates, resizes, polls, and drops every instance on the single
+// viewer UI / STA thread that owns the parent HWND / NSView.
+unsafe impl Send for OfficeSurface {}
+
 impl OfficeSurface {
     pub fn create(
         parent_handle: isize,
