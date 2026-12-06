@@ -1,6 +1,6 @@
 id = "dev.glimpse.pdf"
 name = "PDF Viewer"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 description = "Pure-Rust PDF page rendering with continuous scroll, thumbnails, and outline bookmarks"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

@@ -3,10 +3,9 @@ use std::{fs, io::Cursor};
 use anyhow::{Result, bail};
 use glimpse_plugin_common::{
     CommonKey, common_str, locale_of,
-    media_meta::{is_apng_animated, is_gif_animated, is_webp_animated, probe_media_meta},
+    media_meta::{is_apng_animated, is_gif_animated, is_webp_animated},
     tr,
     ui::{kv_section, notice_card},
-    webview::build_web_image_html,
 };
 use glimpse_plugin_sdk::{
     CancelToken, ContextMenuItem, DefaultCopy, EventTarget, FileProbe, HeaderItem, HostBridge,
@@ -22,6 +21,8 @@ use crate::extras::{
 
 /// Upper bound for loading an image payload into memory for preview (64 MiB).
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
+/// Upper bound on decoded pixel count for pure-Rust AVIF / HEIC decoding (64 MP ≈ 256 MiB RGBA8).
+const MAX_DECODED_PIXELS: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ImageSession {
@@ -34,12 +35,13 @@ pub struct ImageSession {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RawImageInput {
     Native(ImageFormatKind),
+    Avif,
+    Heic,
     Psd,
     Transcode(image::ImageFormat, &'static str),
     CameraRaw(&'static str),
     Aseprite,
     Excalidraw,
-    WebHardware(&'static str),
 }
 
 fn detect_input(probe: &FileProbe) -> Option<RawImageInput> {
@@ -53,8 +55,8 @@ fn detect_input(probe: &FileProbe) -> Option<RawImageInput> {
                     "OpenEXR",
                 ));
             }
-            "avif" => return Some(RawImageInput::WebHardware("AVIF")),
-            "heic" | "heif" => return Some(RawImageInput::WebHardware("HEIC / HEIF")),
+            "avif" => return Some(RawImageInput::Avif),
+            "heic" | "heif" => return Some(RawImageInput::Heic),
             "cr2" => return Some(RawImageInput::CameraRaw("Canon RAW (CR2)")),
             "cr3" => return Some(RawImageInput::CameraRaw("Canon RAW (CR3)")),
             "nef" => return Some(RawImageInput::CameraRaw("Nikon RAW (NEF)")),
@@ -82,8 +84,8 @@ fn detect_input(probe: &FileProbe) -> Option<RawImageInput> {
             }
             "image/svg+xml" => return Some(RawImageInput::Native(ImageFormatKind::Svg)),
             "image/vnd.adobe.photoshop" => return Some(RawImageInput::Psd),
-            "image/avif" => return Some(RawImageInput::WebHardware("AVIF")),
-            "image/heic" | "image/heif" => return Some(RawImageInput::WebHardware("HEIC / HEIF")),
+            "image/avif" => return Some(RawImageInput::Avif),
+            "image/heic" | "image/heif" => return Some(RawImageInput::Heic),
             _ => {}
         }
     }
@@ -132,6 +134,17 @@ fn read_dimensions(format: ImageFormatKind, bytes: &[u8]) -> (Option<u32>, Optio
     }
 }
 
+fn encode_rgba8_fast_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
+    use image::ImageEncoder;
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+
+    let mut out = Vec::with_capacity((width as usize).saturating_mul(height as usize) / 2 + 1024);
+    let encoder =
+        PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::NoFilter);
+    encoder.write_image(rgba, width, height, image::ExtendedColorType::Rgba8)?;
+    Ok(out)
+}
+
 pub fn open_image(
     probe: &FileProbe,
     session: &ImageSession,
@@ -150,60 +163,14 @@ pub fn open_image(
 
     let display_format_label = match input {
         RawImageInput::Native(f) => f.label(),
+        RawImageInput::Avif => "AVIF",
+        RawImageInput::Heic => "HEIC / HEIF",
         RawImageInput::Psd => "PSD",
         RawImageInput::Transcode(_, label) => label,
         RawImageInput::CameraRaw(label) => label,
         RawImageInput::Aseprite => "Aseprite",
         RawImageInput::Excalidraw => "Excalidraw",
-        RawImageInput::WebHardware(label) => label,
     };
-
-    // Hardware-decoded web images (AVIF / HEIC / HEIF): stream directly via glimpse-local://
-    if let RawImageInput::WebHardware(label) = input {
-        let meta = probe_media_meta(&probe.path);
-        let dim_label = match meta.as_ref().and_then(|m| m.width.zip(m.height)) {
-            Some((w, h)) => format!("{w} × {h}"),
-            None => label.to_string(),
-        };
-        let html = build_web_image_html(
-            ctx.dark_mode,
-            session.checkerboard,
-            &probe.file_name,
-            Some(label),
-        );
-        let body = UiNode::WebFrame {
-            id: "web-img".to_string(),
-            source: WebFrameSource::Html { html },
-            checkerboard_bg: session.checkerboard,
-            wait_ipc_ready: true,
-        };
-        let mut view = PluginView::new("dev.glimpse.image", probe.file_name.clone(), body);
-        add_web_image_header(&mut view, "web-img", session.checkerboard, locale);
-        view.title_icon = Some(IconToken::Image);
-        view.subtitle = Some(format!(
-            "{label} · {dim_label} · {}",
-            format_bytes(probe.file_size)
-        ));
-        if let Ok(raw) = fs::read(&probe.path)
-            && let Some(exif_sec) = extract_exif_section(&raw, locale)
-        {
-            view.inspector_sections.push(exif_sec);
-        }
-        view.inspector_sections.push(kv_section(
-            "image-details",
-            tr(locale, "图片", "圖片", "画像", "Image"),
-            20,
-            vec![
-                (common_str(locale, CommonKey::Format), label.to_string()),
-                (common_str(locale, CommonKey::Dimensions), dim_label),
-                (
-                    common_str(locale, CommonKey::FileSize),
-                    format_bytes(probe.file_size),
-                ),
-            ],
-        ));
-        return Ok(view);
-    }
 
     if probe.file_size > MAX_IMAGE_BYTES {
         let lim = format_bytes(MAX_IMAGE_BYTES);
@@ -239,75 +206,12 @@ pub fn open_image(
     let exif_section = extract_exif_section(&raw_bytes, locale);
     let ai_section = extract_ai_prompt_section(&raw_bytes, locale);
 
-    // Multi-frame animated GIF / APNG / WebP -> stream natively via WebFrame (single-frame stays 0-WebView!)
     let is_animated = match input {
         RawImageInput::Native(ImageFormatKind::Gif) => is_gif_animated(&raw_bytes),
         RawImageInput::Native(ImageFormatKind::Png) => is_apng_animated(&raw_bytes),
         RawImageInput::Native(ImageFormatKind::Webp) => is_webp_animated(&raw_bytes),
         _ => false,
     };
-    if is_animated {
-        let (w, h) = match input {
-            RawImageInput::Native(fmt) => read_dimensions(fmt, &raw_bytes),
-            _ => (None, None),
-        };
-        let dim_label = match (w, h) {
-            (Some(w), Some(h)) => format!("{w} × {h}"),
-            _ => tr(locale, "动图", "動圖", "アニメーション", "Animated").to_string(),
-        };
-        let anim_badge = format!(
-            "{display_format_label} · {}",
-            tr(locale, "动图播放", "動圖播放", "アニメーション", "Animated")
-        );
-        let html = build_web_image_html(
-            ctx.dark_mode,
-            session.checkerboard,
-            &probe.file_name,
-            Some(&anim_badge),
-        );
-        let body = UiNode::WebFrame {
-            id: "anim-img".to_string(),
-            source: WebFrameSource::Html { html },
-            checkerboard_bg: session.checkerboard,
-            wait_ipc_ready: true,
-        };
-        let mut view = PluginView::new("dev.glimpse.image", probe.file_name.clone(), body);
-        add_web_image_header(&mut view, "anim-img", session.checkerboard, locale);
-        view.title_icon = Some(IconToken::Image);
-        view.subtitle = Some(format!(
-            "{anim_badge} · {dim_label} · {}",
-            format_bytes(probe.file_size)
-        ));
-        let mut st_fmt = StatusItem::left("img-fmt", anim_badge);
-        st_fmt.priority = 10;
-        let mut st_dim = StatusItem::left("img-dim", dim_label.clone());
-        st_dim.priority = 20;
-        view.status_items.push(st_fmt);
-        view.status_items.push(st_dim);
-        view.inspector_sections.push(kv_section(
-            "image-details",
-            tr(locale, "图片", "圖片", "画像", "Image"),
-            20,
-            vec![
-                (
-                    common_str(locale, CommonKey::Format),
-                    format!("{display_format_label} (Animated)"),
-                ),
-                (common_str(locale, CommonKey::Dimensions), dim_label),
-                (
-                    common_str(locale, CommonKey::FileSize),
-                    format_bytes(probe.file_size),
-                ),
-            ],
-        ));
-        if let Some(sec) = exif_section {
-            view.inspector_sections.push(sec);
-        }
-        if let Some(sec) = ai_section {
-            view.inspector_sections.push(sec);
-        }
-        return Ok(view);
-    }
 
     let (format, mut encoded_bytes, mut width, mut height, source_note, exif_note) = match input {
         RawImageInput::Native(ImageFormatKind::Jpeg) => {
@@ -318,11 +222,11 @@ pub fn open_image(
                 {
                     let oriented = apply_exif_orientation(decoded, orientation.unwrap_or(1));
                     let (w, h) = (oriented.width(), oriented.height());
-                    let mut out = Cursor::new(Vec::new());
-                    if oriented.write_to(&mut out, image::ImageFormat::Png).is_ok() {
+                    let rgba = oriented.to_rgba8();
+                    if let Ok(png) = encode_rgba8_fast_png(w, h, rgba.as_raw()) {
                         (
                             ImageFormatKind::Png,
-                            out.into_inner(),
+                            png,
                             Some(w),
                             Some(h),
                             None,
@@ -345,19 +249,36 @@ pub fn open_image(
             let (w, h) = read_dimensions(fmt, &raw_bytes);
             (fmt, raw_bytes, w, h, None, None)
         }
+        RawImageInput::Avif => {
+            let mut opts = oxideav_avif::DecodeOptions::default();
+            opts.max_pixels = Some(MAX_DECODED_PIXELS);
+            opts.max_bytes = Some(MAX_IMAGE_BYTES);
+            let decoded = oxideav_avif::decode_with(&raw_bytes, &opts)
+                .map_err(|err| anyhow::anyhow!("failed to decode AVIF: {err}"))?;
+            let (w, h) = (decoded.width(), decoded.height());
+            let rgba = decoded.to_rgba8();
+            let png = encode_rgba8_fast_png(w, h, &rgba)?;
+            (ImageFormatKind::Png, png, Some(w), Some(h), None, None)
+        }
+        RawImageInput::Heic => {
+            let opts = heic_rs::DecodeOptions::default()
+                .with_layout(heic_rs::PixelLayout::Rgba8)
+                .with_max_pixels(Some(MAX_DECODED_PIXELS));
+            let decoded = heic_rs::decode(&raw_bytes, &opts)
+                .map_err(|err| anyhow::anyhow!("failed to decode HEIC / HEIF: {err}"))?;
+            let (w, h) = (decoded.width, decoded.height);
+            let png = encode_rgba8_fast_png(w, h, &decoded.data)?;
+            (ImageFormatKind::Png, png, Some(w), Some(h), None, None)
+        }
         RawImageInput::Psd => {
             let psd_doc = psd::Psd::from_bytes(&raw_bytes)
                 .map_err(|err| anyhow::anyhow!("failed to parse PSD: {err}"))?;
             let (w, h) = (psd_doc.width(), psd_doc.height());
             let rgba = psd_doc.rgba();
-            let img_buf = image::RgbaImage::from_raw(w, h, rgba)
-                .ok_or_else(|| anyhow::anyhow!("PSD pixel buffer size mismatch"))?;
-            let dyn_img = image::DynamicImage::ImageRgba8(img_buf);
-            let mut out = Cursor::new(Vec::new());
-            dyn_img.write_to(&mut out, image::ImageFormat::Png)?;
+            let png = encode_rgba8_fast_png(w, h, &rgba)?;
             (
                 ImageFormatKind::Png,
-                out.into_inner(),
+                png,
                 Some(w),
                 Some(h),
                 Some(
@@ -376,11 +297,11 @@ pub fn open_image(
         RawImageInput::Transcode(img_fmt, label) => {
             let decoded = image::load_from_memory_with_format(&raw_bytes, img_fmt)?;
             let (w, h) = (decoded.width(), decoded.height());
-            let mut out = Cursor::new(Vec::new());
-            decoded.write_to(&mut out, image::ImageFormat::Png)?;
+            let rgba = decoded.to_rgba8();
+            let png = encode_rgba8_fast_png(w, h, rgba.as_raw())?;
             (
                 ImageFormatKind::Png,
-                out.into_inner(),
+                png,
                 Some(w),
                 Some(h),
                 Some(format!("{label} preview")),
@@ -436,7 +357,6 @@ pub fn open_image(
                 None,
             )
         }
-        RawImageInput::WebHardware(_) => unreachable!(),
     };
 
     // Apply 90°/180°/270° SVG rotation for browser-rendered WebFrame SVGs (native MediaStage uses
@@ -742,14 +662,23 @@ pub fn open_image(
         v
     };
 
+    let format_badge = if is_animated {
+        format!(
+            "{display_format_label} · {}",
+            tr(locale, "动图", "動圖", "アニメーション", "Animated")
+        )
+    } else {
+        display_format_label.to_string()
+    };
+
     view.title_icon = Some(IconToken::Image);
     view.subtitle = Some(format!(
-        "{display_format_label} · {dim_label} · {}",
+        "{format_badge} · {dim_label} · {}",
         format_bytes(probe.file_size)
     ));
     view.session_state = serde_json::to_string(session).ok();
 
-    let mut fmt_status = StatusItem::left("img-fmt", display_format_label);
+    let mut fmt_status = StatusItem::left("img-fmt", format_badge.clone());
     fmt_status.priority = 10;
     let mut dim_status = StatusItem::left("img-dim", dim_label.clone());
     dim_status.priority = 20;
@@ -762,10 +691,7 @@ pub fn open_image(
     }
 
     let mut fields = vec![
-        (
-            common_str(locale, CommonKey::Format),
-            display_format_label.to_string(),
-        ),
+        (common_str(locale, CommonKey::Format), format_badge),
         (common_str(locale, CommonKey::Dimensions), dim_label),
         (
             common_str(locale, CommonKey::FileSize),
@@ -796,78 +722,6 @@ pub fn open_image(
     }
 
     Ok(view)
-}
-
-fn add_web_image_header(
-    view: &mut PluginView,
-    frame_id: &str,
-    checkerboard: bool,
-    locale: glimpse_plugin_sdk::Locale,
-) {
-    view.header_items.push(HeaderItem::Stepper {
-        id: "web-img-zoom".to_string(),
-        label: tr(locale, "适应", "符合", "全体表示", "Fit").to_string(),
-        tooltip: None,
-        dec_icon: IconToken::ZoomOut,
-        inc_icon: IconToken::ZoomIn,
-        on_dec: EventTarget::host(HostEffect::WebEval {
-            frame_id: frame_id.to_string(),
-            script: "window.__glimpseImage && window.__glimpseImage.zoom(-1);".to_string(),
-        }),
-        on_reset: Some(EventTarget::host(HostEffect::WebEval {
-            frame_id: frame_id.to_string(),
-            script: "window.__glimpseImage && window.__glimpseImage.zoom(0);".to_string(),
-        })),
-        on_inc: EventTarget::host(HostEffect::WebEval {
-            frame_id: frame_id.to_string(),
-            script: "window.__glimpseImage && window.__glimpseImage.zoom(1);".to_string(),
-        }),
-    });
-    view.header_items.push(HeaderItem::Button {
-        id: "rotate".to_string(),
-        icon: Some(IconToken::RotateCw),
-        custom_svg: None,
-        label: None,
-        tooltip: Some(
-            tr(
-                locale,
-                "顺时针旋转 90°",
-                "順時針旋轉 90°",
-                "右に 90° 回転",
-                "Rotate 90° clockwise",
-            )
-            .to_string(),
-        ),
-        active: false,
-        primary: false,
-        disabled: false,
-        binding: None,
-        action: EventTarget::host(HostEffect::WebEval {
-            frame_id: frame_id.to_string(),
-            script: "window.__glimpseImage && window.__glimpseImage.rotateCw();".to_string(),
-        }),
-    });
-    view.header_items.push(HeaderItem::Button {
-        id: "checkerboard".to_string(),
-        icon: Some(IconToken::Grid2x2),
-        custom_svg: None,
-        label: None,
-        tooltip: Some(
-            tr(
-                locale,
-                "切换透明网格背景",
-                "切換透明棋盤格背景",
-                "透過チェッカーボードを切替",
-                "Toggle transparency checkerboard",
-            )
-            .to_string(),
-        ),
-        active: checkerboard,
-        primary: false,
-        disabled: false,
-        binding: None,
-        action: EventTarget::plugin("toggle_checkerboard"),
-    });
 }
 
 fn build_interactive_svg_html(
@@ -1249,7 +1103,7 @@ mod tests {
             } if id == "rotate"
         )));
 
-        // Multi-frame GIF routes to WebFrame
+        // Multi-frame GIF routes natively to MediaStage (zero WebView) with animated badge
         let gif_path = dir.join("anim.gif");
         let mut gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00".to_vec();
         // Frame 1 descriptor + empty LZW
@@ -1265,7 +1119,105 @@ mod tests {
             &CancelToken::new(),
         )
         .unwrap();
-        assert!(matches!(gif_view.body, UiNode::WebFrame { .. }));
+        assert!(matches!(
+            gif_view.body,
+            UiNode::MediaStage {
+                source: MediaSource::Blob {
+                    format: ImageFormatKind::Gif,
+                    ..
+                },
+                ..
+            }
+        ));
+        assert!(gif_view.subtitle.as_deref().unwrap_or("").contains("GIF"));
+
+        // Pure-Rust AVIF decodes via oxideav-avif directly into native MediaStage (zero WebView)
+        let avif_path = dir.join("sample.avif");
+        let mut rgba = Vec::with_capacity(16 * 12 * 4);
+        for y in 0..12u8 {
+            for x in 0..16u8 {
+                rgba.extend_from_slice(&[x * 16, y * 20, 180, 255]);
+            }
+        }
+        let avif_bytes =
+            oxideav_avif::encode_rgba8(16, 12, &rgba, &oxideav_avif::EncodeOptions::default())
+                .expect("encode test AVIF");
+        fs::write(&avif_path, avif_bytes).unwrap();
+        let avif_view = open_image(
+            &FileProbe::from_path(&avif_path).unwrap(),
+            &ImageSession::default(),
+            &ctx,
+            &host,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert!(matches!(
+            avif_view.body,
+            UiNode::MediaStage {
+                source: MediaSource::Blob {
+                    format: ImageFormatKind::Png,
+                    ..
+                },
+                width: Some(16),
+                height: Some(12),
+                ..
+            }
+        ));
+        assert!(avif_view.blobs["image"].starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        // Malformed HEIC returns a clean error without panicking
+        let bad_heic = dir.join("broken.heic");
+        fs::write(&bad_heic, b"not-a-valid-heic-payload").unwrap();
+        let heic_err = open_image(
+            &FileProbe::from_path(&bad_heic).unwrap(),
+            &ImageSession::default(),
+            &ctx,
+            &host,
+            &CancelToken::new(),
+        );
+        assert!(heic_err.is_err());
+
+        // Simple SVG stays native MediaStage; complex SVG (<foreignObject>) uses WebFrame
+        let simple_svg = dir.join("simple.svg");
+        fs::write(
+            &simple_svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="red"/></svg>"#,
+        )
+        .unwrap();
+        let simple_svg_view = open_image(
+            &FileProbe::from_path(&simple_svg).unwrap(),
+            &ImageSession::default(),
+            &ctx,
+            &host,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert!(matches!(
+            simple_svg_view.body,
+            UiNode::MediaStage {
+                source: MediaSource::Blob {
+                    format: ImageFormatKind::Svg,
+                    ..
+                },
+                ..
+            }
+        ));
+
+        let complex_svg = dir.join("complex.svg");
+        fs::write(
+            &complex_svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><foreignObject width="64" height="64"><div xmlns="http://www.w3.org/1999/xhtml">Hi</div></foreignObject></svg>"#,
+        )
+        .unwrap();
+        let complex_svg_view = open_image(
+            &FileProbe::from_path(&complex_svg).unwrap(),
+            &ImageSession::default(),
+            &ctx,
+            &host,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert!(matches!(complex_svg_view.body, UiNode::WebFrame { .. }));
 
         // Excalidraw renders to SVG MediaStage
         let exc_path = dir.join("arch.excalidraw");

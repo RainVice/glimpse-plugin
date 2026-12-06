@@ -1,6 +1,6 @@
 id = "dev.glimpse.binary"
 name = "Binary, Certificate & Crash Dump Inspector"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 description = "Inspect PE/ELF/Mach-O/WebAssembly binaries (sections, imports, exports, security flags), X.509/PEM/DER/mobileprovision certificates with expiry badges, and Windows Minidump crash reports"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

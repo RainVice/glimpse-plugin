@@ -494,6 +494,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "crossbeam-deque"
+version = "0.8.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
+dependencies = [
+ "crossbeam-epoch",
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-epoch"
+version = "0.9.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-utils"
+version = "0.8.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+
+[[package]]
 name = "crunchy"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -914,8 +939,8 @@ dependencies = [
 
 [[package]]
 name = "glimpse-core"
-version = "1.0.0-alpha.7"
-source = "git+https://github.com/RainVice/glimpse?rev=3c9b9f675d35316906b75a665a13e685ed6773e9#3c9b9f675d35316906b75a665a13e685ed6773e9"
+version = "1.0.0-alpha.8"
+source = "git+https://github.com/RainVice/glimpse?rev=16d11cbaba8dde2e590dcf750e21620fb4c361d3#16d11cbaba8dde2e590dcf750e21620fb4c361d3"
 dependencies = [
  "anyhow",
  "infer",
@@ -927,8 +952,8 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin"
-version = "1.0.0-alpha.7"
-source = "git+https://github.com/RainVice/glimpse?rev=3c9b9f675d35316906b75a665a13e685ed6773e9#3c9b9f675d35316906b75a665a13e685ed6773e9"
+version = "1.0.0-alpha.8"
+source = "git+https://github.com/RainVice/glimpse?rev=16d11cbaba8dde2e590dcf750e21620fb4c361d3#16d11cbaba8dde2e590dcf750e21620fb4c361d3"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -942,7 +967,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-archive"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "bzip2-rs",
@@ -961,7 +986,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-binary"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -977,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-common"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "chardetng",
@@ -990,7 +1015,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-database"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1002,7 +1027,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-design"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1016,7 +1041,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-ebook"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1033,7 +1058,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-folder"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1044,7 +1069,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-font"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1057,7 +1082,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-formatter"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "glimpse-plugin-common",
  "glimpse-plugin-sdk",
@@ -1070,7 +1095,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-highlight"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -1081,7 +1106,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-html"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1092,14 +1117,16 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-image"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "flate2",
  "glimpse-plugin-common",
  "glimpse-plugin-sdk",
+ "heic-rs",
  "image",
  "kamadak-exif",
+ "oxideav-avif",
  "psd",
  "serde",
  "serde_json",
@@ -1107,7 +1134,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-mail"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "cfb 0.16.0",
@@ -1120,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-markdown"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1136,7 +1163,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-media"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1147,7 +1174,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-mediainfo"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1156,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-model3d"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1169,7 +1196,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-office"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "calamine",
@@ -1187,7 +1214,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-package"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "ar",
@@ -1208,7 +1235,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-pdf"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1221,8 +1248,8 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-sdk"
-version = "1.0.0-alpha.7"
-source = "git+https://github.com/RainVice/glimpse?rev=3c9b9f675d35316906b75a665a13e685ed6773e9#3c9b9f675d35316906b75a665a13e685ed6773e9"
+version = "1.0.0-alpha.8"
+source = "git+https://github.com/RainVice/glimpse?rev=16d11cbaba8dde2e590dcf750e21620fb4c361d3#16d11cbaba8dde2e590dcf750e21620fb4c361d3"
 dependencies = [
  "glimpse-core",
  "serde",
@@ -1231,7 +1258,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-tests"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "glimpse-core",
  "glimpse-plugin",
@@ -1244,7 +1271,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-text"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1254,7 +1281,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-utility"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1464,6 +1491,15 @@ dependencies = [
  "rustc-hash 2.1.3",
  "smallvec",
  "zune-jpeg",
+]
+
+[[package]]
+name = "heic-rs"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d49b15a89afa2dcb507a217880eb20df21aeadf04af40366a969f9b505a0c648"
+dependencies = [
+ "rayon",
 ]
 
 [[package]]
@@ -1916,6 +1952,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "oxideav-av1"
+version = "0.1.24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "166904a6f5742c4eec359f32ff0fe4c269bbc54f4424291567827f483071b8de"
+dependencies = [
+ "oxideav-core",
+]
+
+[[package]]
+name = "oxideav-avif"
+version = "0.0.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fcaf60ff8283c30fc9e84e462fc9a9e016f5f4e4f1ab1817a15cebf2885b1cee"
+dependencies = [
+ "oxideav-av1",
+ "oxideav-core",
+ "oxideav-heif",
+]
+
+[[package]]
+name = "oxideav-core"
+version = "0.1.43"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce90bfbe978dfc46d0c98d137b7c4566ac8eaae8c9209585eb53a8aedb0ef53c"
+dependencies = [
+ "bytemuck",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oxideav-heif"
+version = "0.0.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71512adf3a5d85ecf09e3af36c3ee5c012178e26753bbfd77a2f2cd9e38bd2c9"
+
+[[package]]
 name = "pem"
 version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2147,6 +2220,26 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+
+[[package]]
+name = "rayon"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
+dependencies = [
+ "either",
+ "rayon-core",
+]
+
+[[package]]
+name = "rayon-core"
+version = "1.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
+dependencies = [
+ "crossbeam-deque",
+ "crossbeam-utils",
+]
 
 [[package]]
 name = "read-fonts"

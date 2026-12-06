@@ -1,6 +1,6 @@
 id = "dev.glimpse.mediainfo"
 name = "MediaInfo Inspector"
-version = "1.0.0-alpha.5"
+version = "1.0.0-alpha.6"
 description = "Pure-Rust media container and stream metadata extractor (codec, resolution, frame rate, bitrate, sample rate, channels) injected into the Inspector panel"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"
