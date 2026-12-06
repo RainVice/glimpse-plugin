@@ -8,7 +8,10 @@
 //! - **Automatic Fallback**: if `libmpv` cannot be loaded or initialized, `create()` returns `Err`
 //!   and `GlimpseViewer` seamlessly falls back to the `WebFrame` HTML5 player subtree.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use glimpse_plugin_common::{media_meta::format_duration, tr};
 use glimpse_plugin_sdk::{Locale, NativeSurfaceInstance, SelectOption, SurfaceStateSnapshot};
@@ -37,6 +40,12 @@ pub struct MediaSurface {
     last_track_count: i64,
     cached_audio_tracks: Vec<SelectOption>,
     cached_sub_tracks: Vec<SelectOption>,
+    /// Playback state remembered at `scrub_start` so dragging pauses audio silently and restores on release.
+    scrub_was_playing: Option<bool>,
+    /// Live target position displayed during an active scrub drag.
+    scrub_preview_pos: Option<f64>,
+    /// Short-lived target position lock after `scrub_end` so async seek never snaps back a frame.
+    pending_seek_pos: Option<(f64, Instant)>,
 }
 
 impl MediaSurface {
@@ -108,6 +117,7 @@ impl MediaSurface {
         self.cached_audio_tracks = audio;
         self.cached_sub_tracks = subs;
     }
+
     pub fn create(
         parent_handle: isize,
         width: u32,
@@ -134,6 +144,7 @@ impl MediaSurface {
         mpv.set_option_string("input-vo-keyboard", "no")?;
         mpv.set_option_string("ytdl", "no")?;
         mpv.set_option_string("keep-open", "yes")?;
+        mpv.set_option_string("pause", "yes")?;
         mpv.set_option_string("sub-auto", "fuzzy")?;
         mpv.set_option_string("volume", "100")?;
 
@@ -194,6 +205,9 @@ impl MediaSurface {
             last_track_count: -1,
             cached_audio_tracks: Vec::new(),
             cached_sub_tracks: Vec::new(),
+            scrub_was_playing: None,
+            scrub_preview_pos: None,
+            pending_seek_pos: None,
         })
     }
 }
@@ -209,33 +223,66 @@ impl NativeSurfaceInstance for MediaSurface {
     }
 
     fn command(&mut self, cmd: &str, payload: Option<&str>) -> Result<(), String> {
+        let parse_sec = |raw: Option<&str>| -> Result<f64, String> {
+            let Some(sec) = raw.and_then(|s| s.parse::<f64>().ok()) else {
+                return Err("invalid seek seconds".to_string());
+            };
+            if !sec.is_finite() {
+                return Err("non-finite seek target".to_string());
+            }
+            Ok(sec.max(0.0))
+        };
+
         let ok = match cmd {
             "toggle_pause" => {
-                let paused = self.mpv.get_property_flag("pause").unwrap_or(false);
+                self.scrub_was_playing = None;
+                self.scrub_preview_pos = None;
+                self.pending_seek_pos = None;
+                let paused = self.mpv.get_property_flag("pause").unwrap_or(true);
                 if paused && self.mpv.get_property_flag("eof-reached").unwrap_or(false) {
-                    let _ = self.mpv.command(&["seek", "0", "absolute"]);
+                    let _ = self.mpv.command_async(&["seek", "0", "absolute+exact"]);
                 }
                 self.mpv.set_property_flag("pause", !paused)
             }
-            "seek" => {
-                let Some(sec) = payload.and_then(|s| s.parse::<f64>().ok()) else {
-                    return Err("invalid seek seconds".to_string());
-                };
-                if !sec.is_finite() {
-                    return Err("non-finite seek target".to_string());
+            "scrub_start" => {
+                if self.scrub_was_playing.is_none() {
+                    let was_playing = !self.mpv.get_property_flag("pause").unwrap_or(true);
+                    self.scrub_was_playing = Some(was_playing);
+                    if was_playing {
+                        self.mpv.set_property_flag("pause", true)
+                    } else {
+                        true
+                    }
+                } else {
+                    true
                 }
-                let formatted = format!("{:.3}", sec.max(0.0));
-                self.mpv.command(&["seek", &formatted, "absolute"])
             }
-            "seek_rel" => {
-                let Some(delta) = payload.and_then(|s| s.parse::<f64>().ok()) else {
-                    return Err("invalid relative seek delta".to_string());
-                };
-                if !delta.is_finite() {
-                    return Err("non-finite seek delta".to_string());
+            "scrub" => {
+                let sec = parse_sec(payload)?;
+                self.scrub_preview_pos = Some(sec);
+                let formatted = format!("{sec:.3}");
+                self.mpv
+                    .command_async(&["seek", &formatted, "absolute+keyframes"])
+            }
+            "scrub_end" => {
+                let sec = parse_sec(payload)?;
+                self.scrub_preview_pos = None;
+                self.pending_seek_pos = Some((sec, Instant::now()));
+                let formatted = format!("{sec:.3}");
+                let seek_ok = self
+                    .mpv
+                    .command_async(&["seek", &formatted, "absolute+exact"]);
+                if self.scrub_was_playing.take() == Some(true) {
+                    let _ = self.mpv.set_property_flag("pause", false);
                 }
-                let formatted = format!("{delta:.2}");
-                self.mpv.command(&["seek", &formatted, "relative"])
+                seek_ok
+            }
+            "seek" => {
+                let sec = parse_sec(payload)?;
+                self.pending_seek_pos = Some((sec, Instant::now()));
+                let formatted = format!("{sec:.3}");
+                self.mpv
+                    .command_async(&["seek", &formatted, "absolute+exact"])
             }
             "set_volume" => {
                 let Some(vol) = payload.and_then(|s| s.parse::<f64>().ok()) else {
@@ -289,17 +336,34 @@ impl NativeSurfaceInstance for MediaSurface {
     fn poll(&mut self) -> Result<SurfaceStateSnapshot, String> {
         self.refresh_tracks();
 
-        let pos = self
+        let raw_pos = self
             .mpv
             .get_property_f64("time-pos")
             .unwrap_or(0.0)
             .max(0.0);
+        let pos = if let Some(scrub_pos) = self.scrub_preview_pos {
+            scrub_pos
+        } else if let Some((target, started_at)) = self.pending_seek_pos {
+            if (raw_pos - target).abs() < 0.35 || started_at.elapsed() > Duration::from_millis(300)
+            {
+                self.pending_seek_pos = None;
+                raw_pos
+            } else {
+                target
+            }
+        } else {
+            raw_pos
+        };
         let dur = self
             .mpv
             .get_property_f64("duration")
             .unwrap_or(0.0)
             .max(0.0);
-        let paused = self.mpv.get_property_flag("pause").unwrap_or(false);
+        let raw_paused = self.mpv.get_property_flag("pause").unwrap_or(true);
+        let displayed_paused = match self.scrub_was_playing {
+            Some(was_playing) => !was_playing,
+            None => raw_paused,
+        };
         let muted = self.mpv.get_property_flag("mute").unwrap_or(false);
         let vol = self
             .mpv
@@ -327,10 +391,10 @@ impl NativeSurfaceInstance for MediaSurface {
         values.insert("position".to_string(), json!(pos));
         values.insert("duration".to_string(), json!(dur.max(1.0)));
         values.insert("time_label".to_string(), json!(time_label));
-        values.insert("paused".to_string(), json!(paused));
+        values.insert("paused".to_string(), json!(displayed_paused));
         values.insert(
             "play_icon".to_string(),
-            json!(if paused { "play" } else { "pause" }),
+            json!(if displayed_paused { "play" } else { "pause" }),
         );
         values.insert("muted".to_string(), json!(muted));
         values.insert(

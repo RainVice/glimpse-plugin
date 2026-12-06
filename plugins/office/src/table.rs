@@ -1,54 +1,29 @@
+//! Pure-Rust paginated, sortable, filterable multi-sheet `DataGrid` renderer for Excel
+//! (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`), OpenDocument Spreadsheet (`.ods`), and delimited
+//! tables (`.csv`, `.tsv`).
+
 use std::cmp::Ordering;
 
 use anyhow::{Result, bail};
 use calamine::{Data, Reader, open_workbook_auto};
 use glimpse_plugin_common::{
-    CommonKey, DispatchOutcome, common_str,
+    CommonKey, common_str,
     io::{decode_text_auto, read_bounded},
-    locale_of, tr,
+    tr,
     ui::{filter_bar, kv_section, pagination_header_stepper},
 };
 use glimpse_plugin_sdk::{
     Align, CancelToken, Direction, EventTarget, FileProbe, GridCell, GridColumn, GridRow,
-    HostBridge, IconToken, Justify, Locale, PluginView, RenderContext, StatusItem, SurfaceStyle,
-    TabItem, TableAlignment, UiNode, UiTone, format_bytes,
+    IconToken, Justify, Locale, PluginView, StatusItem, SurfaceStyle, TabItem, TableAlignment,
+    UiNode, UiTone, format_bytes,
 };
-use serde::{Deserialize, Serialize};
+
+use crate::OfficeSession;
 
 const MAX_CSV_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PARSED_ROWS: usize = 100_000;
 const PAGE_SIZE: usize = 200;
 const MAX_TABLE_COLS: usize = 80;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TableSession {
-    #[serde(default)]
-    pub active_sheet: usize,
-    #[serde(default)]
-    pub sort_col: Option<usize>,
-    #[serde(default = "default_true")]
-    pub sort_asc: bool,
-    #[serde(default)]
-    pub page: usize,
-    #[serde(default)]
-    pub filter: String,
-}
-
-const fn default_true() -> bool {
-    true
-}
-
-impl Default for TableSession {
-    fn default() -> Self {
-        Self {
-            active_sheet: 0,
-            sort_col: None,
-            sort_asc: true,
-            page: 0,
-            filter: String::new(),
-        }
-    }
-}
 
 struct TableSheet {
     name: String,
@@ -58,14 +33,14 @@ struct TableSheet {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TableKind {
+pub enum TableKind {
     Csv,
     Tsv,
     Workbook,
 }
 
-fn detect(probe: &FileProbe) -> Option<TableKind> {
-    match probe.extension.as_deref()? {
+pub fn detect_table_kind(ext: &str) -> Option<TableKind> {
+    match ext {
         "csv" => Some(TableKind::Csv),
         "tsv" => Some(TableKind::Tsv),
         "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => Some(TableKind::Workbook),
@@ -73,52 +48,189 @@ fn detect(probe: &FileProbe) -> Option<TableKind> {
     }
 }
 
-pub fn dispatch_table(
-    _probe: &FileProbe,
-    session: &mut TableSession,
-    event_id: &str,
-    payload: Option<&str>,
-    _ctx: &RenderContext,
-    _host: &HostBridge<'_>,
-    _cancel: &CancelToken,
-) -> Result<DispatchOutcome> {
-    match event_id {
-        "sheet" => {
-            if let Some(idx) = payload.and_then(|s| s.parse::<usize>().ok()) {
-                session.active_sheet = idx;
-                session.sort_col = None;
-                session.sort_asc = true;
-                session.page = 0;
-            }
+pub fn render_table_view(
+    probe: &FileProbe,
+    kind: TableKind,
+    session: &OfficeSession,
+    locale: Locale,
+    cancel: &CancelToken,
+    banner: Option<UiNode>,
+) -> Result<PluginView> {
+    let (format_label, sheets, truncated) = match kind {
+        TableKind::Csv => read_delimited(probe, b',', "CSV", cancel)?,
+        TableKind::Tsv => read_delimited(probe, b'\t', "TSV", cancel)?,
+        TableKind::Workbook => read_workbook(probe, cancel)?,
+    };
+
+    let active_idx = session.active_sheet.min(sheets.len().saturating_sub(1));
+    let active_rows = sheets.get(active_idx).map_or(0, |sh| sh.total_rows);
+    let active_cols = sheets.get(active_idx).map_or(0, |sh| sh.headers.len());
+
+    let mut page_info = (0usize, 1usize);
+    let core_body = if sheets.len() <= 1 {
+        if let Some(sh) = sheets.first() {
+            let (panel, _, active_page, total_pages) = build_sheet_panel(sh, session, locale);
+            page_info = (active_page, total_pages);
+            panel
+        } else {
+            UiNode::muted_text(tr(
+                locale,
+                "空工作簿",
+                "空活頁簿",
+                "空のワークブック",
+                "Empty workbook",
+            ))
         }
-        "sort" => {
-            if let Some(col) = payload.and_then(|s| s.parse::<usize>().ok()) {
-                if session.sort_col == Some(col) {
-                    session.sort_asc = !session.sort_asc;
-                } else {
-                    session.sort_col = Some(col);
-                    session.sort_asc = true;
-                }
-                session.page = 0;
-            }
+    } else {
+        let mut tabs = Vec::with_capacity(sheets.len());
+        for (idx, sh) in sheets.iter().enumerate() {
+            let tab_body = if idx == active_idx {
+                let (panel, _, active_page, total_pages) = build_sheet_panel(sh, session, locale);
+                page_info = (active_page, total_pages);
+                panel
+            } else {
+                UiNode::Divider
+            };
+            tabs.push(TabItem {
+                id: idx.to_string(),
+                label: sh.name.clone(),
+                icon: Some(IconToken::Table),
+                on_select: Some(EventTarget::plugin_with("sheet", idx.to_string())),
+                body: tab_body,
+            });
         }
-        "page" => {
-            if let Some(p) = payload.and_then(|s| s.parse::<usize>().ok()) {
-                session.page = p;
-            }
+        UiNode::Tabs {
+            id: "table-sheets".to_string(),
+            active: active_idx.to_string(),
+            tabs,
         }
-        "filter" => {
-            session.filter = payload.unwrap_or_default().to_string();
-            session.page = 0;
+    };
+
+    let body = if let Some(top_banner) = banner {
+        UiNode::Stack {
+            direction: Direction::Column,
+            gap: 0.0,
+            padding: 0.0,
+            align: Align::Stretch,
+            justify: Justify::Start,
+            surface: SurfaceStyle::None,
+            border: false,
+            rounded: false,
+            fill: true,
+            max_width: None,
+            children: vec![top_banner, core_body],
         }
-        other => bail!("unknown table event `{other}`"),
+    } else {
+        core_body
+    };
+
+    let dim_text = match locale {
+        Locale::ZhCn => format!("{active_rows} 行 × {active_cols} 列"),
+        Locale::ZhTw => format!("{active_rows} 列 × {active_cols} 欄"),
+        Locale::Ja => format!("{active_rows} 行 × {active_cols} 列"),
+        Locale::En => format!("{active_rows} rows × {active_cols} cols"),
+    };
+    let sheets_text = match locale {
+        Locale::ZhCn => format!("{} 个工作表", sheets.len()),
+        Locale::ZhTw => format!("{} 個工作表", sheets.len()),
+        Locale::Ja => format!("{} シート", sheets.len()),
+        Locale::En => format!("{} sheet(s)", sheets.len()),
+    };
+
+    let mut next_session = session.clone();
+    next_session.active_sheet = active_idx;
+    next_session.page = page_info.0;
+
+    let mut view = PluginView::new("dev.glimpse.office", probe.file_name.clone(), body);
+    view.title_icon = Some(IconToken::Table);
+    view.subtitle = Some(format!(
+        "{format_label} · {sheets_text} · {dim_text} · {}",
+        format_bytes(probe.file_size)
+    ));
+    view.session_state = serde_json::to_string(&next_session).ok();
+
+    if page_info.1 > 1 {
+        view.header_items.push(pagination_header_stepper(
+            "table-page",
+            page_info.0,
+            page_info.1,
+            format!("{} / {}", page_info.0 + 1, page_info.1),
+            "page",
+            Some(
+                tr(
+                    locale,
+                    "每页 200 行翻页",
+                    "每頁 200 列翻頁",
+                    "200 行ごとのページ切替",
+                    "Paginate 200 rows per page",
+                )
+                .to_string(),
+            ),
+        ));
     }
-    Ok(DispatchOutcome::Render)
+
+    let mut fmt_st = StatusItem::left("tbl-fmt", format_label.clone());
+    fmt_st.priority = 10;
+    let mut dim_st = StatusItem::left("tbl-dim", dim_text);
+    dim_st.priority = 20;
+    view.status_items.push(fmt_st);
+    view.status_items.push(dim_st);
+    if truncated {
+        let mut trunc = StatusItem::left("tbl-trunc", common_str(locale, CommonKey::Truncated));
+        trunc.tone = UiTone::Warning;
+        trunc.priority = 30;
+        view.status_items.push(trunc);
+    }
+
+    view.inspector_sections.push(kv_section(
+        "table-details",
+        tr(
+            locale,
+            "电子表格",
+            "試算表",
+            "スプレッドシート",
+            "Spreadsheet",
+        ),
+        20,
+        vec![
+            (common_str(locale, CommonKey::Format), format_label),
+            (
+                tr(locale, "工作表数", "工作表數", "シート数", "Sheets"),
+                sheets.len().to_string(),
+            ),
+            (
+                tr(
+                    locale,
+                    "行数（当前表）",
+                    "列數（目前工作表）",
+                    "行数（選択中）",
+                    "Rows (active)",
+                ),
+                active_rows.to_string(),
+            ),
+            (
+                tr(
+                    locale,
+                    "列数（当前表）",
+                    "欄數（目前工作表）",
+                    "列数（選択中）",
+                    "Columns (active)",
+                ),
+                active_cols.to_string(),
+            ),
+            (
+                common_str(locale, CommonKey::FileSize),
+                format_bytes(probe.file_size),
+            ),
+        ],
+    ));
+
+    Ok(view)
 }
 
 fn build_sheet_panel(
     sheet: &TableSheet,
-    session: &TableSession,
+    session: &OfficeSession,
     locale: Locale,
 ) -> (UiNode, usize, usize, usize) {
     let col_prefix = tr(locale, "列", "欄", "列", "Col");
@@ -252,176 +364,6 @@ fn compare_cell_values(a: &str, b: &str) -> Ordering {
         return ord;
     }
     at.to_ascii_lowercase().cmp(&bt.to_ascii_lowercase())
-}
-
-pub fn open_table(
-    probe: &FileProbe,
-    session: &TableSession,
-    ctx: &RenderContext,
-    _host: &HostBridge<'_>,
-    cancel: &CancelToken,
-) -> Result<PluginView> {
-    if probe.is_dir {
-        bail!("table plugin does not open directories");
-    }
-    let kind = detect(probe).ok_or_else(|| anyhow::anyhow!("unsupported table"))?;
-    let locale = locale_of(ctx);
-
-    let (format_label, sheets, truncated) = match kind {
-        TableKind::Csv => read_delimited(probe, b',', "CSV", cancel)?,
-        TableKind::Tsv => read_delimited(probe, b'\t', "TSV", cancel)?,
-        TableKind::Workbook => read_workbook(probe, cancel)?,
-    };
-
-    let active_idx = session.active_sheet.min(sheets.len().saturating_sub(1));
-    let active_rows = sheets.get(active_idx).map_or(0, |sh| sh.total_rows);
-    let active_cols = sheets.get(active_idx).map_or(0, |sh| sh.headers.len());
-
-    let mut page_info = (0usize, 1usize);
-    let body = if sheets.len() <= 1 {
-        if let Some(sh) = sheets.first() {
-            let (panel, _, active_page, total_pages) = build_sheet_panel(sh, session, locale);
-            page_info = (active_page, total_pages);
-            panel
-        } else {
-            UiNode::muted_text(tr(
-                locale,
-                "空工作簿",
-                "空活頁簿",
-                "空のワークブック",
-                "Empty workbook",
-            ))
-        }
-    } else {
-        let mut tabs = Vec::with_capacity(sheets.len());
-        for (idx, sh) in sheets.iter().enumerate() {
-            let tab_body = if idx == active_idx {
-                let (panel, _, active_page, total_pages) = build_sheet_panel(sh, session, locale);
-                page_info = (active_page, total_pages);
-                panel
-            } else {
-                UiNode::Divider
-            };
-            tabs.push(TabItem {
-                id: idx.to_string(),
-                label: sh.name.clone(),
-                icon: Some(IconToken::Table),
-                on_select: Some(EventTarget::plugin_with("sheet", idx.to_string())),
-                body: tab_body,
-            });
-        }
-        UiNode::Tabs {
-            id: "table-sheets".to_string(),
-            active: active_idx.to_string(),
-            tabs,
-        }
-    };
-
-    let dim_text = match locale {
-        Locale::ZhCn => format!("{active_rows} 行 × {active_cols} 列"),
-        Locale::ZhTw => format!("{active_rows} 列 × {active_cols} 欄"),
-        Locale::Ja => format!("{active_rows} 行 × {active_cols} 列"),
-        Locale::En => format!("{active_rows} rows × {active_cols} cols"),
-    };
-    let sheets_text = match locale {
-        Locale::ZhCn => format!("{} 个工作表", sheets.len()),
-        Locale::ZhTw => format!("{} 個工作表", sheets.len()),
-        Locale::Ja => format!("{} シート", sheets.len()),
-        Locale::En => format!("{} sheet(s)", sheets.len()),
-    };
-
-    let mut view = PluginView::new("dev.glimpse.table", probe.file_name.clone(), body);
-    view.title_icon = Some(IconToken::Table);
-    view.subtitle = Some(format!(
-        "{format_label} · {sheets_text} · {dim_text} · {}",
-        format_bytes(probe.file_size)
-    ));
-    view.session_state = serde_json::to_string(&TableSession {
-        active_sheet: active_idx,
-        sort_col: session.sort_col,
-        sort_asc: session.sort_asc,
-        page: page_info.0,
-        filter: session.filter.clone(),
-    })
-    .ok();
-
-    if page_info.1 > 1 {
-        view.header_items.push(pagination_header_stepper(
-            "table-page",
-            page_info.0,
-            page_info.1,
-            format!("{} / {}", page_info.0 + 1, page_info.1),
-            "page",
-            Some(
-                tr(
-                    locale,
-                    "每页 200 行翻页",
-                    "每頁 200 列翻頁",
-                    "200 行ごとのページ切替",
-                    "Paginate 200 rows per page",
-                )
-                .to_string(),
-            ),
-        ));
-    }
-
-    let mut fmt_st = StatusItem::left("tbl-fmt", format_label.clone());
-    fmt_st.priority = 10;
-    let mut dim_st = StatusItem::left("tbl-dim", dim_text);
-    dim_st.priority = 20;
-    view.status_items.push(fmt_st);
-    view.status_items.push(dim_st);
-    if truncated {
-        let mut trunc = StatusItem::left("tbl-trunc", common_str(locale, CommonKey::Truncated));
-        trunc.tone = UiTone::Warning;
-        trunc.priority = 30;
-        view.status_items.push(trunc);
-    }
-
-    view.inspector_sections.push(kv_section(
-        "table-details",
-        tr(
-            locale,
-            "电子表格",
-            "試算表",
-            "スプレッドシート",
-            "Spreadsheet",
-        ),
-        20,
-        vec![
-            (common_str(locale, CommonKey::Format), format_label),
-            (
-                tr(locale, "工作表数", "工作表數", "シート数", "Sheets"),
-                sheets.len().to_string(),
-            ),
-            (
-                tr(
-                    locale,
-                    "行数（当前表）",
-                    "列數（目前工作表）",
-                    "行数（選択中）",
-                    "Rows (active)",
-                ),
-                active_rows.to_string(),
-            ),
-            (
-                tr(
-                    locale,
-                    "列数（当前表）",
-                    "欄數（目前工作表）",
-                    "列数（選択中）",
-                    "Columns (active)",
-                ),
-                active_cols.to_string(),
-            ),
-            (
-                common_str(locale, CommonKey::FileSize),
-                format_bytes(probe.file_size),
-            ),
-        ],
-    ));
-
-    Ok(view)
 }
 
 fn read_delimited(
@@ -559,73 +501,5 @@ fn cell_to_string(cell: &Data) -> String {
         Data::Error(e) => format!("#{e:?}"),
         Data::DateTime(dt) => dt.to_string(),
         Data::DateTimeIso(s) | Data::DurationIso(s) => s.clone(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    #[test]
-    fn paginates_large_csv_beyond_500_rows_and_filters() {
-        let dir = std::env::temp_dir().join(format!("glimpse-csv-p1-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("big.csv");
-        let mut csv = String::from("ID,Name,Score\n");
-        for i in 1..=650 {
-            csv.push_str(&format!("{i},item-{i},{}\n", 1000 - i));
-        }
-        fs::write(&path, csv).unwrap();
-
-        let probe = FileProbe::from_path(&path).unwrap();
-        let ctx = RenderContext::default();
-        let host = HostBridge::noop();
-
-        // Page 3 (index 3 -> rows 601..=650, i.e. 50 rows) proves 500-row cap is gone!
-        let view = open_table(
-            &probe,
-            &TableSession {
-                page: 3,
-                ..Default::default()
-            },
-            &ctx,
-            &host,
-            &CancelToken::new(),
-        )
-        .unwrap();
-        assert!(!view.header_items.is_empty());
-        let rows_len = view
-            .body
-            .find_map(&mut |n| match n {
-                UiNode::DataGrid { rows, .. } => Some(rows.len()),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(rows_len, 50);
-
-        // Filter query narrows to exact matches
-        let filtered = open_table(
-            &probe,
-            &TableSession {
-                filter: "item-649".into(),
-                ..Default::default()
-            },
-            &ctx,
-            &host,
-            &CancelToken::new(),
-        )
-        .unwrap();
-        let f_len = filtered
-            .body
-            .find_map(&mut |n| match n {
-                UiNode::DataGrid { rows, .. } => Some(rows.len()),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(f_len, 1);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

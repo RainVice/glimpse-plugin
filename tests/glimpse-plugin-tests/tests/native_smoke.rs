@@ -44,13 +44,13 @@ fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
     zw.finish().unwrap();
 }
 
-/// End-to-end native C-ABI v2 smoke test loading ALL 22 compiled official plugin shared libraries
+/// End-to-end native C-ABI v2 smoke test loading ALL 21 compiled official plugin shared libraries
 /// via `glimpse-plugin`'s real `PluginRegistry` + `PluginHost` (`libloading`, ABI v2 `HostVTable`
 /// cross-plugin Capability Bus, `glimpse_surface_v1` hardware canvas symbol verification,
 /// `chrome.contribute` & `inspector.extract` aggregation, priority routing, `Dispatch` state loops,
 /// and keyed zero-copy binary sidecar framing).
 #[test]
-fn loads_and_executes_all_22_v2_native_plugins_with_capability_bus_end_to_end() {
+fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() {
     let target_dir = target_debug_dir();
     let all_plugins = [
         "archive",
@@ -72,7 +72,6 @@ fn loads_and_executes_all_22_v2_native_plugins_with_capability_bus_end_to_end() 
         "office",
         "package",
         "pdf",
-        "table",
         "text",
         "utility",
     ];
@@ -83,14 +82,19 @@ fn loads_and_executes_all_22_v2_native_plugins_with_capability_bus_end_to_end() 
         }
     }
 
-    // Verify `dev.glimpse.media` exports the `glimpse_surface_v1` C-ABI symbol cleanly.
-    unsafe {
-        let media_lib = libloading::Library::new(target_dir.join(plugin_lib_filename("media")))
-            .expect("load glimpse_plugin_media cdylib");
-        let abi_sym: libloading::Symbol<'_, unsafe extern "C" fn() -> u32> = media_lib
-            .get(b"glimpse_surface_abi_version\0")
-            .expect("media plugin must export glimpse_surface_abi_version");
-        assert_eq!(abi_sym(), 1);
+    // Verify both `dev.glimpse.media` and `dev.glimpse.office` export `glimpse_surface_v1`.
+    for surface_plugin in ["media", "office"] {
+        unsafe {
+            let lib =
+                libloading::Library::new(target_dir.join(plugin_lib_filename(surface_plugin)))
+                    .unwrap_or_else(|e| panic!("load glimpse_plugin_{surface_plugin} cdylib: {e}"));
+            let abi_sym: libloading::Symbol<'_, unsafe extern "C" fn() -> u32> = lib
+                .get(b"glimpse_surface_abi_version\0")
+                .unwrap_or_else(|e| {
+                    panic!("{surface_plugin} plugin must export glimpse_surface_abi_version: {e}")
+                });
+            assert_eq!(abi_sym(), 1);
+        }
     }
 
     let tmp = std::env::temp_dir().join(format!("glimpse-plugin-v2-e2e-{}", std::process::id()));
@@ -114,7 +118,7 @@ fn loads_and_executes_all_22_v2_native_plugins_with_capability_bus_end_to_end() 
 
     let mut registry = PluginRegistry::new();
     let count = registry.scan_dir(&staged_plugins).unwrap();
-    assert_eq!(count, 22);
+    assert_eq!(count, 21);
 
     let host = PluginHost::new();
     let core = DecoderRegistry::new();
@@ -292,13 +296,13 @@ fn loads_and_executes_all_22_v2_native_plugins_with_capability_bus_end_to_end() 
         DispatchOutcome::View(v) if matches!(v.body, UiNode::WebFrame { source: WebFrameSource::LocalFile { .. }, .. })
     ));
 
-    // 5. Table plugin (CSV)
+    // 5. Unified Office & Spreadsheet plugin (CSV)
     let csv_path = fixtures.join("data.csv");
     fs::write(&csv_path, "name,score\nBeta,50\nAlpha,100\n").unwrap();
     let (_, csv_view) = registry
         .open_with_fallback(&host, &core, &csv_path, 4, &en_ctx, &cancel)
         .unwrap();
-    assert_eq!(csv_view.plugin_id, "dev.glimpse.table");
+    assert_eq!(csv_view.plugin_id, "dev.glimpse.office");
     assert!(
         csv_view
             .body

@@ -1,6 +1,6 @@
 id = "dev.glimpse.utility"
 name = "Utility Formats Pack"
-version = "1.0.0-alpha.4"
+version = "1.0.0-alpha.5"
 description = "5-in-1 utility previewer: BitTorrent (.torrent + magnet link), Subtitles (.srt/.ass/.ssa/.vtt), Calendar & Contacts (.ics/.vcf), PostScript (.eps/.ps + TIFF preview), and HTML Help (.chm)"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

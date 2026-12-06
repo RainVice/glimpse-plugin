@@ -1,6 +1,6 @@
 id = "dev.glimpse.ebook"
 name = "eBook & Comic Reader"
-version = "1.0.0-alpha.4"
+version = "1.0.0-alpha.5"
 description = "Native eBook reader (EPUB, MOBI, AZW3, FB2) with chapter TOC and rich typography, plus Comic Book reader (CBZ, CBR, CB7, CBT) powered by PageFlow"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

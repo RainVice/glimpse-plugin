@@ -1,7 +1,7 @@
 id = "dev.glimpse.office"
-name = "Office Document Viewer"
-version = "1.0.0-alpha.4"
-description = "Pure-Rust native preview for Word documents (DOCX, DOCM, ODT, RTF) with TOC, tables & images, and PowerPoint presentations (PPTX, PPTM, ODP) with slides & speaker notes"
+name = "Office & Spreadsheet Viewer"
+version = "1.0.0-alpha.5"
+description = "Unified dual-engine preview for Word (DOC/DOCX/DOCM/ODT/RTF), PowerPoint (PPT/PPTX/PPTM/ODP), Excel (XLSX/XLS/XLSM/XLSB/ODS), and CSV/TSV with native OS layout rendering and pure-Rust fallback"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"
 entry_windows = "glimpse_plugin_office.dll"
@@ -12,12 +12,36 @@ permissions = ["read_target_file"]
 name = "preview.open"
 priority = 82
 target = "file"
-extensions = ["docx", "docm", "odt", "rtf", "pptx", "pptm", "odp"]
+extensions = [
+    "doc",
+    "docx",
+    "docm",
+    "odt",
+    "rtf",
+    "ppt",
+    "pptx",
+    "pptm",
+    "odp",
+    "xlsx",
+    "xlsm",
+    "xlsb",
+    "xls",
+    "ods",
+    "csv",
+    "tsv",
+]
 mime_prefixes = [
+    "application/msword",
     "application/vnd.openxmlformats-officedocument.wordprocessingml",
+    "application/vnd.ms-powerpoint",
     "application/vnd.openxmlformats-officedocument.presentationml",
+    "application/vnd.ms-excel",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml",
     "application/vnd.oasis.opendocument.text",
     "application/vnd.oasis.opendocument.presentation",
+    "application/vnd.oasis.opendocument.spreadsheet",
     "application/rtf",
     "text/rtf",
+    "text/csv",
+    "text/tab-separated-values",
 ]

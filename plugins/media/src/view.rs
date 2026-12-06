@@ -159,14 +159,6 @@ fn build_playback_control_bar(duration_hint: f64, locale: Locale) -> UiNode {
         "再生 / 一時停止",
         "Play / Pause",
     );
-    let back_tip = tr(locale, "后退 10 秒", "後退 10 秒", "10秒戻る", "Back 10s");
-    let fwd_tip = tr(
-        locale,
-        "快进 10 秒",
-        "快轉 10 秒",
-        "10秒進む",
-        "Forward 10s",
-    );
     let mute_tip = tr(locale, "静音", "靜音", "ミュート", "Mute");
     let loop_tip = tr(locale, "单曲循环", "單曲循環", "ループ再生", "Loop");
 
@@ -201,7 +193,7 @@ fn build_playback_control_bar(duration_hint: f64, locale: Locale) -> UiNode {
             UiNode::Button {
                 id: "media-play".to_string(),
                 label: None,
-                icon: Some(IconToken::Pause),
+                icon: Some(IconToken::Play),
                 custom_svg: None,
                 tooltip: Some(play_tip.to_string()),
                 primary: true,
@@ -210,32 +202,6 @@ fn build_playback_control_bar(duration_hint: f64, locale: Locale) -> UiNode {
                 disabled: false,
                 binding: Some(play_bind),
                 action: surface_cmd("toggle_pause", None),
-            },
-            UiNode::Button {
-                id: "media-back".to_string(),
-                label: None,
-                icon: Some(IconToken::SkipBack),
-                custom_svg: None,
-                tooltip: Some(back_tip.to_string()),
-                primary: false,
-                active: false,
-                ghost: true,
-                disabled: false,
-                binding: None,
-                action: surface_cmd("seek_rel", Some("-10")),
-            },
-            UiNode::Button {
-                id: "media-fwd".to_string(),
-                label: None,
-                icon: Some(IconToken::SkipForward),
-                custom_svg: None,
-                tooltip: Some(fwd_tip.to_string()),
-                primary: false,
-                active: false,
-                ghost: true,
-                disabled: false,
-                binding: None,
-                action: surface_cmd("seek_rel", Some("10")),
             },
             UiNode::DynamicText {
                 fallback: initial_time,
@@ -251,11 +217,13 @@ fn build_playback_control_bar(duration_hint: f64, locale: Locale) -> UiNode {
                 value: 0.0,
                 min: 0.0,
                 max: dur_max,
-                step: Some(0.5),
+                step: None,
                 width: None,
                 disabled: false,
                 binding: Some(seek_bind),
-                on_change: surface_cmd("seek", None),
+                on_change: surface_cmd("scrub", None),
+                on_drag_start: Some(Box::new(surface_cmd("scrub_start", None))),
+                on_commit: Some(Box::new(surface_cmd("scrub_end", None))),
             },
             UiNode::Button {
                 id: "media-mute".to_string(),
@@ -280,6 +248,8 @@ fn build_playback_control_bar(duration_hint: f64, locale: Locale) -> UiNode {
                 disabled: false,
                 binding: Some(bind_key("volume")),
                 on_change: surface_cmd("set_volume", None),
+                on_drag_start: None,
+                on_commit: None,
             },
             UiNode::Select {
                 id: "media-speed".to_string(),
@@ -403,6 +373,8 @@ fn open_video_view(probe: &FileProbe, ctx: &RenderContext) -> Result<PluginView>
                 config_json,
                 visible: true,
                 poll_ms: 100,
+                dark_backdrop: true,
+                on_fail: None,
                 fallback: Some(Box::new(fallback_node)),
             },
             build_playback_control_bar(duration_secs.unwrap_or(0.0), locale),
@@ -624,6 +596,8 @@ fn open_audio_view(
                     config_json,
                     visible: false,
                     poll_ms: 100,
+                    dark_backdrop: false,
+                    on_fail: None,
                     fallback: Some(Box::new(fallback_node)),
                 },
                 album_card,

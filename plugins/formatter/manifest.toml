@@ -1,6 +1,6 @@
 id = "dev.glimpse.formatter"
 name = "Code Formatter"
-version = "1.0.0-alpha.4"
+version = "1.0.0-alpha.5"
 description = "Pretty-print source code formatter for JSON/JSONC/JSONL, XML/SVG/HTML, CSS/SCSS/Less, JS/TS/JSX/TSX, SQL, TOML, and Rust"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

@@ -9,13 +9,13 @@
 
 ## 设计理念
 
-- **主程序零业务耦合**：主程序 `RainVice/glimpse` 仅负责窗口渲染与通用能力底座，全部 22 个格式预览与增强能力均以独立 `.glimpseplugin` 包的形式在此仓库维护与发版。
-- **插件内全自驱引擎**：以统一音视频插件 [`dev.glimpse.media`](plugins/media) 为例，插件自带预编译可重定位 `libmpv` 动态库并通过 `glimpse_surface_v1` C-ABI 将硬件解码画面直接绘制到主程序提供的空白操作系统子画布上，全部播放控制栏（进度条、音量、倍速、音轨/字幕选择、封面与波形）由插件使用主程序通用 GPUI 积木拼装，同时自带 `WebFrame` 自动降级兜底。
+- **主程序零业务耦合**：主程序 `RainVice/glimpse` 仅负责窗口渲染与通用能力底座，全部 21 个格式预览与增强能力均以独立 `.glimpseplugin` 包的形式在此仓库维护与发版。
+- **插件内全自驱引擎**：以统一音视频插件 [`dev.glimpse.media`](plugins/media)（内置可重定位 `libmpv` 硬解 + `WebFrame` 兜底）与统一 Office/表格插件 [`dev.glimpse.office`](plugins/office)（Windows `IPreviewHandler` / macOS `QLPreviewView` 原版排版 + 纯 Rust 速览与虚拟表格双引擎自动切换）为例，全部画布与控制栏均由插件通过 `glimpse_surface_v1` 与主程序通用 GPUI 积木自驱拼装。
 - **跨插件能力总线 (`HostVTable`)**：支持插件之间通过 `text.highlight`、`text.transform`、`inspector.extract`、`chrome.contribute` 零拷贝协同，拒绝重复造轮子。
 
 ---
 
-## 官方插件一览（共 22 个：15 核心推荐 + 7 市场自选）
+## 官方插件一览（共 21 个：14 核心推荐 + 7 市场自选）
 
 | 插件 ID | 目录 | 分组 | 核心能力 | 主要亮点 |
 | :--- | :--- | :---: | :--- | :--- |
@@ -25,11 +25,10 @@
 | `dev.glimpse.formatter` | [`plugins/formatter`](plugins/formatter) | 核心推荐 | `text.transform`, `chrome.contribute` | 自动向顶栏/状态栏注入一键格式化，支持 JSON/JSONC/XML/HTML/CSS/JS/TS/SQL/TOML/Rust |
 | `dev.glimpse.markdown` | [`plugins/markdown`](plugins/markdown) | 核心推荐 | `preview.open` | 出版级 Markdown（GFM）、纯 Rust LaTeX 矢量公式、Mermaid/Draw.io/DOT/PlantUML 图表、`.ipynb`/`.adoc`/`.rst` |
 | `dev.glimpse.pdf` | [`plugins/pdf`](plugins/pdf) | 核心推荐 | `preview.open` | 纯 Rust PDF 渲染（`hayro`）、16 页滑动窗懒加载、单页/双页并排阅读、文本搜索复制、缩略图与书签大纲 |
-| `dev.glimpse.office` | [`plugins/office`](plugins/office) | 核心推荐 | `preview.open` | 纯 Rust 原生解析 Word（DOCX/DOCM/ODT/RTF）富文本/表格/目录与 PowerPoint（PPTX/PPTM/ODP）幻灯片与备注 |
-| `dev.glimpse.table` | [`plugins/table`](plugins/table) | 核心推荐 | `preview.open` | 多工作表排序 Excel（`.xlsx`/`.xls`/`.xlsm`/`.xlsb`）/ODS 与 32 MiB CSV/TSV 分页过滤 `DataGrid` |
+| `dev.glimpse.office` | [`plugins/office`](plugins/office) | 核心推荐 | `preview.open` + `glimpse_surface_v1` | **统一双引擎 Office 与表格**：覆盖 Word/PPT/Excel/ODF/RTF/CSV/TSV；Windows `IPreviewHandler`（含 WPS 接管关联自动救援 MS Office 与受保护视图一键解锁）/ macOS `QLPreviewView` 原版排版 + 纯 Rust 文档/多表 `DataGrid` 兜底与一键切换 |
 | `dev.glimpse.ebook` | [`plugins/ebook`](plugins/ebook) | 核心推荐 | `preview.open` | EPUB/MOBI/AZW3/FB2 电子书阅读器 + CBZ/CBR/CB7/CBT 漫画 `PageFlow`（支持单页/双页跨页阅读） |
 | `dev.glimpse.image` | [`plugins/image`](plugins/image) | 核心推荐 | `preview.open` | GPU 即时旋转/水平垂直翻转/1:1 原大、GIF/APNG/WebP 动图、AVIF/HEIC/EXR/RAW/PSD/SVG/Excalidraw、EXIF 与 AI 提示词 |
-| `dev.glimpse.media` | [`plugins/media`](plugins/media) | 核心推荐 | `preview.open` + `glimpse_surface_v1` | **全新统一音视频引擎**：内置 `libmpv` 硬解（4K/HEVC/AV1/MKV/FLAC/APE/Opus）、多音轨与字幕切换、专辑封面另存/波形卡与 `WebFrame` 降级 |
+| `dev.glimpse.media` | [`plugins/media`](plugins/media) | 核心推荐 | `preview.open` + `glimpse_surface_v1` | **统一音视频引擎**：内置 `libmpv` 硬解（4K/HEVC/AV1/MKV/FLAC/APE/Opus）、默认暂停不自动播放、异步关键帧无声拖动、多音轨/字幕切换与 `WebFrame` 降级 |
 | `dev.glimpse.mediainfo` | [`plugins/mediainfo`](plugins/mediainfo) | 核心推荐 | `inspector.extract` | 零开销媒体容器头探针，自动向音视频/图片属性检查器注入编码、分辨率、帧率、码率与采样率 |
 | `dev.glimpse.archive` | [`plugins/archive`](plugins/archive) | 核心推荐 | `preview.open` | 免解压浏览 ZIP/7Z/TAR/GZ/BZ2/XZ/ZST/RAR/ISO/ASAR 目录树、加密徽章、分栏预览与单文件「另存为」 |
 | `dev.glimpse.html` | [`plugins/html`](plugins/html) | 核心推荐 | `preview.open` | 极速 GPUI 原生结构预览（2 MiB）、按需 `WebFrame` 渲染、源码切换与 `.url`/`.lnk` 快捷方式穿透 |

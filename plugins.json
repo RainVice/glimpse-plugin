@@ -142,41 +142,19 @@
       "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/office",
       "category": "office",
       "bundled": true,
-      "name": "Office Document Viewer",
+      "name": "Office & Spreadsheet Viewer",
       "name_i18n": {
-        "zh-CN": "Office 文档与幻灯片",
-        "zh-TW": "Office 文件與投影片",
-        "ja": "Office ドキュメントビューアー",
-        "en": "Office Document Viewer"
+        "zh-CN": "Office 文档与表格",
+        "zh-TW": "Office 文件與試算表",
+        "ja": "Office・スプレッドシートビューアー",
+        "en": "Office & Spreadsheet Viewer"
       },
-      "description": "Pure-Rust native preview for Word (DOCX/DOCM/ODT/RTF) with TOC, tables & images, and PowerPoint (PPTX/PPTM/ODP) slides & notes",
+      "description": "Unified dual-engine preview for Word (DOC/DOCX/ODT/RTF), PowerPoint (PPT/PPTX/ODP), Excel (XLSX/XLS/XLSM/XLSB/ODS), and CSV/TSV with native OS layout rendering and pure-Rust fallback",
       "description_i18n": {
-        "zh-CN": "纯 Rust 原生预览 Word（DOCX/DOCM/ODT/RTF）富文本/表格/图片与大纲，以及 PowerPoint（PPTX/PPTM/ODP）幻灯片与备注",
-        "zh-TW": "純 Rust 原生預覽 Word（DOCX/DOCM/ODT/RTF）富文字/表格/圖片與大綱，以及 PowerPoint（PPTX/PPTM/ODP）投影片與備註",
-        "ja": "Word（DOCX/ODT/RTF）と PowerPoint（PPTX/ODP）の純 Rust ネイティブ高速プレビュー",
-        "en": "Pure-Rust native preview for Word (DOCX/DOCM/ODT/RTF) with TOC, tables & images, and PowerPoint (PPTX/PPTM/ODP) slides & notes"
-      }
-    },
-    {
-      "id": "dev.glimpse.table",
-      "repo": "RainVice/glimpse-plugin",
-      "asset_prefix": "dev.glimpse.table-",
-      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/table",
-      "category": "office",
-      "bundled": true,
-      "name": "Spreadsheet & Table Viewer",
-      "name_i18n": {
-        "zh-CN": "表格与 Excel 预览",
-        "zh-TW": "試算表與 Excel 預覽",
-        "ja": "スプレッドシート・表ビューアー",
-        "en": "Spreadsheet & Table Viewer"
-      },
-      "description": "Paginated, filterable, multi-sheet sortable table viewer for large CSV/TSV (32 MiB), Excel (.xlsx/.xls/.xlsm/.xlsb), and ODS",
-      "description_i18n": {
-        "zh-CN": "支持大体积 CSV/TSV（32 MiB）、Excel（.xlsx/.xls/.xlsm/.xlsb）与 ODS 的分页、过滤与多工作表排序预览",
-        "zh-TW": "支援大型 CSV/TSV（32 MiB）、Excel（.xlsx/.xls/.xlsm/.xlsb）與 ODS 的分頁、過濾與多工作表排序預覽",
-        "ja": "大容量 CSV/TSV・Excel（.xlsx/.xls/.xlsm/.xlsb）・ODS 対応のページング・フィルタ・ソート表ビューアー",
-        "en": "Paginated, filterable, multi-sheet sortable table viewer for large CSV/TSV (32 MiB), Excel (.xlsx/.xls/.xlsm/.xlsb), and ODS"
+        "zh-CN": "统一双引擎 Office 与表格预览（Word/PPT/Excel/ODF/RTF/CSV/TSV）：自动调用 Windows/macOS 系统原版排版渲染，支持一键切换纯 Rust 速览/虚拟数据表格与自动兜底",
+        "zh-TW": "統一雙引擎 Office 與試算表預覽（Word/PPT/Excel/ODF/RTF/CSV/TSV）：自動呼叫 Windows/macOS 系統原版排版算繪，支援一鍵切換純 Rust 速覽/資料表格與自動備援",
+        "ja": "Word/PowerPoint/Excel/ODF/RTF/CSV/TSV 統合デュアルエンジンプレビュー（OS ネイティブ原版レイアウト＋純 Rust 高速フォールバック切替）",
+        "en": "Unified dual-engine preview for Word (DOC/DOCX/ODT/RTF), PowerPoint (PPT/PPTX/ODP), Excel (XLSX/XLS/XLSM/XLSB/ODS), and CSV/TSV with native OS layout rendering and pure-Rust fallback"
       }
     },
     {

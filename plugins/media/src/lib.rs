@@ -97,6 +97,7 @@ mod tests {
             UiNode::NativeSurface {
                 id,
                 visible: true,
+                dark_backdrop: true,
                 fallback: Some(fb),
                 config_json,
                 ..
@@ -119,12 +120,31 @@ mod tests {
         let has_seek_slider = view.body.find_map(&mut |n| match n {
             UiNode::Slider {
                 id,
+                step: None,
                 binding: Some(b),
+                on_drag_start: Some(_),
+                on_commit: Some(_),
                 ..
             } if id == "media-seek" && b.value_key == "position" => Some(true),
             _ => None,
         });
         assert_eq!(has_seek_slider, Some(true));
+
+        // Default paused on preview -> initial button icon must be Play; skip buttons removed.
+        let play_starts_paused = view.body.find_map(&mut |n| match n {
+            UiNode::Button {
+                id,
+                icon: Some(glimpse_plugin_sdk::IconToken::Play),
+                ..
+            } if id == "media-play" => Some(true),
+            _ => None,
+        });
+        assert_eq!(play_starts_paused, Some(true));
+        let has_skip_btns = view.body.find_map(&mut |n| match n {
+            UiNode::Button { id, .. } if id == "media-back" || id == "media-fwd" => Some(true),
+            _ => None,
+        });
+        assert_eq!(has_skip_btns, None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

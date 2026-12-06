@@ -1,5 +1,6 @@
 use anyhow::{Result, bail};
-use goblin::{Object, mach::Mach};
+use glimpse_plugin_sdk::format_bytes;
+use goblin::{Object, mach::Mach, options::ParseMode, pe::options::ParseOptions};
 
 #[derive(Debug, Default)]
 pub struct ExecSection {
@@ -22,13 +23,23 @@ pub struct ExecInfo {
     pub exports: Vec<String>,
 }
 
-pub fn parse_executable(bytes: &[u8]) -> Result<ExecInfo> {
+pub fn parse_executable(bytes: &[u8], file_size: u64, truncated: bool) -> Result<ExecInfo> {
     if bytes.starts_with(b"\0asm") {
         return parse_wasm(bytes);
     }
+    // Large Windows signed installers (>64 MiB) place their Authenticode certificate table at EOF
+    // past the bounded read prefix; permissive PE parsing skips out-of-range certificates cleanly
+    // while still reporting headers, sections, imports, signature presence, and overlay payload.
+    if bytes.starts_with(b"MZ") {
+        let mut opts = ParseOptions::default().with_parse_mode(ParseMode::Permissive);
+        opts.parse_attribute_certificates = !truncated;
+        let pe = goblin::pe::PE::parse_with_opts(bytes, &opts)
+            .map_err(|e| anyhow::anyhow!("binary parse failed: {e}"))?;
+        return Ok(from_pe(pe, file_size));
+    }
     let obj = Object::parse(bytes).map_err(|e| anyhow::anyhow!("binary parse failed: {e}"))?;
     match obj {
-        Object::PE(pe) => Ok(from_pe(pe)),
+        Object::PE(pe) => Ok(from_pe(pe, file_size)),
         Object::Elf(elf) => Ok(from_elf(elf)),
         Object::Mach(Mach::Binary(macho)) => Ok(from_macho(macho)),
         Object::Mach(Mach::Fat(fat)) => {
@@ -57,7 +68,7 @@ pub fn parse_executable(bytes: &[u8]) -> Result<ExecInfo> {
     }
 }
 
-fn from_pe(pe: goblin::pe::PE<'_>) -> ExecInfo {
+fn from_pe(pe: goblin::pe::PE<'_>, file_size: u64) -> ExecInfo {
     let arch = match pe.header.coff_header.machine {
         0x8664 => "x86_64 (AMD64)",
         0x014c => "x86 (i386)",
@@ -79,6 +90,7 @@ fn from_pe(pe: goblin::pe::PE<'_>) -> ExecInfo {
 
     let mut security_flags = Vec::new();
     let mut details = Vec::new();
+    let mut cert_dir_size = 0u64;
     if let Some(opt) = pe.header.optional_header {
         let dc = opt.windows_fields.dll_characteristics;
         if (dc & 0x0020) != 0 {
@@ -96,6 +108,12 @@ fn from_pe(pe: goblin::pe::PE<'_>) -> ExecInfo {
         if (dc & 0x0080) != 0 {
             security_flags.push("ForceIntegrity".to_string());
         }
+        if let Some(cert_dir) = opt.data_directories.get_certificate_table()
+            && cert_dir.size > 0
+        {
+            security_flags.push("Authenticode Signed".to_string());
+            cert_dir_size = u64::from(cert_dir.size);
+        }
         let subsys = match opt.windows_fields.subsystem {
             1 => "Native Driver",
             2 => "Windows GUI",
@@ -108,6 +126,21 @@ fn from_pe(pe: goblin::pe::PE<'_>) -> ExecInfo {
             "Image Base".to_string(),
             format!("0x{:016x}", opt.windows_fields.image_base),
         ));
+    }
+
+    let sections_end = pe
+        .sections
+        .iter()
+        .map(|s| u64::from(s.pointer_to_raw_data).saturating_add(u64::from(s.size_of_raw_data)))
+        .max()
+        .unwrap_or(0);
+    if sections_end > 0 && file_size > sections_end.saturating_add(cert_dir_size) {
+        let overlay = file_size
+            .saturating_sub(sections_end)
+            .saturating_sub(cert_dir_size);
+        if overlay >= 4096 {
+            details.push(("Overlay Payload".to_string(), format_bytes(overlay)));
+        }
     }
 
     let sections = pe
@@ -450,4 +483,73 @@ fn read_leb128_u32(buf: &[u8], pos: &mut usize) -> Option<u32> {
         shift += 7;
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Crafts a minimal valid PE32+ executable whose Security Directory (Authenticode signature)
+    /// lives at EOF (~209 MiB), mirroring large Windows SFX installers truncated at 64 MiB.
+    #[test]
+    fn parses_truncated_large_signed_pe_with_eof_security_directory() {
+        let mut buf = vec![0u8; 1024];
+        // DOS header: "MZ" + e_lfanew = 0x80
+        buf[0..2].copy_from_slice(b"MZ");
+        buf[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+
+        // PE signature at 0x80
+        let pe = 0x80usize;
+        buf[pe..pe + 4].copy_from_slice(b"PE\0\0");
+
+        // COFF header (20 bytes at 0x84): AMD64, 1 section, OptionalHeader size = 240 (0xF0)
+        let coff = pe + 4;
+        buf[coff..coff + 2].copy_from_slice(&0x8664u16.to_le_bytes()); // Machine = AMD64
+        buf[coff + 2..coff + 4].copy_from_slice(&1u16.to_le_bytes()); // NumberOfSections = 1
+        buf[coff + 16..coff + 18].copy_from_slice(&240u16.to_le_bytes()); // SizeOfOptionalHeader
+        buf[coff + 18..coff + 20].copy_from_slice(&0x0022u16.to_le_bytes()); // Characteristics = EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
+
+        // Optional header PE32+ (240 bytes at 0x98)
+        let opt = coff + 20;
+        buf[opt..opt + 2].copy_from_slice(&0x020bu16.to_le_bytes()); // Magic = PE32+
+        buf[opt + 16..opt + 20].copy_from_slice(&0x1000u32.to_le_bytes()); // AddressOfEntryPoint
+        buf[opt + 24..opt + 32].copy_from_slice(&0x1_4000_0000u64.to_le_bytes()); // ImageBase
+        buf[opt + 32..opt + 36].copy_from_slice(&0x1000u32.to_le_bytes()); // SectionAlignment
+        buf[opt + 36..opt + 40].copy_from_slice(&0x200u32.to_le_bytes()); // FileAlignment
+        buf[opt + 56..opt + 60].copy_from_slice(&0x2000u32.to_le_bytes()); // SizeOfImage
+        buf[opt + 60..opt + 64].copy_from_slice(&0x200u32.to_le_bytes()); // SizeOfHeaders
+        buf[opt + 68..opt + 70].copy_from_slice(&2u16.to_le_bytes()); // Subsystem = Windows GUI
+        buf[opt + 70..opt + 72].copy_from_slice(&0x8160u16.to_le_bytes()); // ASLR + DEP + HighEntropyVA
+        buf[opt + 108..opt + 112].copy_from_slice(&16u32.to_le_bytes()); // NumberOfRvaAndSizes
+
+        // DataDirectory[4] = Certificate Table (offset opt + 112 + 4 * 8 = opt + 144)
+        let cert_dd = opt + 112 + 4 * 8;
+        let fake_eof_cert_offset: u32 = 209 * 1024 * 1024;
+        let fake_cert_size: u32 = 12_288;
+        buf[cert_dd..cert_dd + 4].copy_from_slice(&fake_eof_cert_offset.to_le_bytes());
+        buf[cert_dd + 4..cert_dd + 8].copy_from_slice(&fake_cert_size.to_le_bytes());
+
+        // Section header #0 (40 bytes at opt + 240)
+        let sec = opt + 240;
+        buf[sec..sec + 5].copy_from_slice(b".text");
+        buf[sec + 8..sec + 12].copy_from_slice(&0x200u32.to_le_bytes()); // VirtualSize
+        buf[sec + 12..sec + 16].copy_from_slice(&0x1000u32.to_le_bytes()); // VirtualAddress
+        buf[sec + 16..sec + 20].copy_from_slice(&0x200u32.to_le_bytes()); // SizeOfRawData
+        buf[sec + 20..sec + 24].copy_from_slice(&0x200u32.to_le_bytes()); // PointerToRawData
+        buf[sec + 36..sec + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes()); // R | X | CODE
+
+        let total_size = u64::from(fake_eof_cert_offset) + u64::from(fake_cert_size);
+        let info =
+            parse_executable(&buf, total_size, true).expect("truncated signed PE must parse");
+        assert!(info.format.contains("PE Executable"));
+        assert!(info.arch.contains("x86_64"));
+        assert!(
+            info.security_flags
+                .iter()
+                .any(|f| f == "Authenticode Signed")
+        );
+        assert!(info.details.iter().any(|(k, _)| k == "Overlay Payload"));
+        assert_eq!(info.sections.len(), 1);
+        assert_eq!(info.sections[0].name, ".text");
+    }
 }

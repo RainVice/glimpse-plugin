@@ -1,6 +1,6 @@
 id = "dev.glimpse.media"
 name = "Media Player"
-version = "1.0.0-alpha.4"
+version = "1.0.0-alpha.5"
 description = "Unified hardware-accelerated video & audio player powered by dynamic libmpv (glimpse_surface_v1) with multi-track audio/subtitle switching, native GPUI controls, album art/waveform card, and automatic WebFrame fallback"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

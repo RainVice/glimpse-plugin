@@ -56,6 +56,11 @@ type FnMpvSetOption = unsafe extern "C" fn(
 ) -> c_int;
 type FnMpvInitialize = unsafe extern "C" fn(ctx: *mut c_void) -> c_int;
 type FnMpvCommand = unsafe extern "C" fn(ctx: *mut c_void, args: *const *const c_char) -> c_int;
+type FnMpvCommandAsync = unsafe extern "C" fn(
+    ctx: *mut c_void,
+    reply_userdata: u64,
+    args: *const *const c_char,
+) -> c_int;
 type FnMpvSetPropertyString =
     unsafe extern "C" fn(ctx: *mut c_void, name: *const c_char, data: *const c_char) -> c_int;
 type FnMpvSetProperty = unsafe extern "C" fn(
@@ -100,6 +105,7 @@ pub struct MpvLib {
     set_option: FnMpvSetOption,
     initialize: FnMpvInitialize,
     command: FnMpvCommand,
+    command_async: Option<FnMpvCommandAsync>,
     set_property_string: FnMpvSetPropertyString,
     set_property: FnMpvSetProperty,
     get_property: FnMpvGetProperty,
@@ -152,6 +158,8 @@ impl MpvLib {
                         "mpv_initialize",
                     )?),
                     command: std::mem::transmute::<*mut c_void, FnMpvCommand>(sym("mpv_command")?),
+                    command_async: os_dl::symbol(handle, "mpv_command_async")
+                        .map(|p| std::mem::transmute::<*mut c_void, FnMpvCommandAsync>(p)),
                     set_property_string: std::mem::transmute::<*mut c_void, FnMpvSetPropertyString>(
                         sym("mpv_set_property_string")?,
                     ),
@@ -281,6 +289,25 @@ impl MpvPlayer {
         let mut ptrs: Vec<*const c_char> = c_args.iter().map(|s| s.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         let rc = unsafe { (self.lib.command)(self.handle, ptrs.as_ptr()) };
+        rc >= 0
+    }
+
+    /// Dispatches a command asynchronously via `mpv_command_async` so seek/scrub calls never
+    /// stall the viewer UI thread during decoding.
+    pub fn command_async(&self, args: &[&str]) -> bool {
+        let Some(async_fn) = self.lib.command_async else {
+            return self.command(args);
+        };
+        let Ok(c_args) = args
+            .iter()
+            .map(|s| CString::new(*s))
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            return false;
+        };
+        let mut ptrs: Vec<*const c_char> = c_args.iter().map(|s| s.as_ptr()).collect();
+        ptrs.push(std::ptr::null());
+        let rc = unsafe { async_fn(self.handle, 0, ptrs.as_ptr()) };
         rc >= 0
     }
 

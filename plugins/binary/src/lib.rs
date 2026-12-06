@@ -81,7 +81,7 @@ pub fn open_binary(
 
     let locale = locale_of(ctx);
     let ext = probe.extension.as_deref().unwrap_or("");
-    let (bytes, _) = read_bounded(&probe.path, MAX_BINARY_READ, cancel)?;
+    let (bytes, truncated) = read_bounded(&probe.path, MAX_BINARY_READ, cancel)?;
 
     if matches!(
         ext,
@@ -92,16 +92,17 @@ pub fn open_binary(
     if matches!(ext, "dmp" | "mdmp") {
         return render_dump_view(probe, session, &bytes, locale);
     }
-    render_exec_view(probe, session, &bytes, locale)
+    render_exec_view(probe, session, &bytes, truncated, locale)
 }
 
 fn render_exec_view(
     probe: &FileProbe,
     session: &BinarySession,
     bytes: &[u8],
+    truncated: bool,
     locale: Locale,
 ) -> Result<PluginView> {
-    let info = match exec::parse_executable(bytes) {
+    let info = match exec::parse_executable(bytes, probe.file_size, truncated) {
         Ok(i) => i,
         Err(err) => {
             let body = notice_card(

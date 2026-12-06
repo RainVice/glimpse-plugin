@@ -4,16 +4,31 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Glimpse native pure-Rust preview plugin for Word (DOCX/DOCM/ODT/RTF) and PowerPoint (PPTX/PPTM/ODP) documents."
+description = "Unified dual-engine Office & Spreadsheet preview plugin (Windows IPreviewHandler / macOS QLPreviewView + pure-Rust fallback)."
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow.workspace = true
+calamine.workspace = true
+cfb.workspace = true
+csv.workspace = true
 glimpse-plugin-common = { workspace = true, features = ["charset", "zip"] }
 glimpse-plugin-sdk.workspace = true
 quick-xml.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 zip.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.61"
