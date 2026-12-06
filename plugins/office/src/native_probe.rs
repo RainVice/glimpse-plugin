@@ -132,8 +132,7 @@ mod win {
             )
         };
         if rc_len != ERROR_SUCCESS
-            || byte_len < 2
-            || byte_len > 1024
+            || !(2..=1024).contains(&byte_len)
             || (reg_type != REG_SZ && reg_type != REG_EXPAND_SZ)
         {
             let _ = unsafe { RegCloseKey(hkey) };
