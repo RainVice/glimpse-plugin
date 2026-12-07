@@ -462,7 +462,10 @@ fn build_waterfall_body(props: WaterfallProps<'_>) -> UiNode {
     }
 
     let font_fam = embedded_family.map(ToString::to_string);
-    let header_card = UiNode::card(16.0, 10.0, vec![
+    let header_card = UiNode::card(
+        16.0,
+        10.0,
+        vec![
             UiNode::Text {
                 text: full_name.to_string(),
                 size: TextSize::H1,
@@ -488,7 +491,8 @@ fn build_waterfall_body(props: WaterfallProps<'_>) -> UiNode {
                 on_change: None,
                 on_submit: Some(EventTarget::plugin("sample")),
             },
-        ]);
+        ],
+    );
 
     let waterfall_sizes: &[(&str, TextSize)] = &[
         ("12px", TextSize::Xs),

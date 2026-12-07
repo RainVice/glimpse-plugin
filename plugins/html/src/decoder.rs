@@ -166,7 +166,6 @@ pub struct HtmlSession {
     pub mode: Option<String>,
 }
 
-
 pub fn open_html(
     probe: &FileProbe,
     session: &HtmlSession,
@@ -188,7 +187,6 @@ pub fn open_html(
         _ => decode_html_file(probe, session, ctx, host, cancel),
     }
 }
-
 
 fn decode_mhtml(
     probe: &FileProbe,
@@ -214,7 +212,6 @@ fn decode_mhtml(
         cancel,
     )
 }
-
 
 fn decode_html_file(
     probe: &FileProbe,
@@ -736,7 +733,6 @@ fn build_html_view(
 
     Ok(view)
 }
-
 
 #[cfg(test)]
 mod tests {

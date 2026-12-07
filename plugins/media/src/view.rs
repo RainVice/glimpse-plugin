@@ -851,7 +851,9 @@ fn build_audio_card(
         }
     };
 
-    let mut card_children = vec![UiNode::row(18.0, vec![
+    let mut card_children = vec![UiNode::row(
+        18.0,
+        vec![
             artwork_node,
             UiNode::Stack {
                 direction: Direction::Column,
@@ -866,7 +868,8 @@ fn build_audio_card(
                 max_width: None,
                 children: text_col,
             },
-        ])];
+        ],
+    )];
 
     if !tags.waveform.is_empty() {
         let count = tags.waveform.len() as f32;

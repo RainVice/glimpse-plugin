@@ -108,7 +108,6 @@ pub(crate) fn merge_adjacent_blockquotes(blocks: Vec<MarkdownBlock>) -> Vec<Mark
     merged
 }
 
-
 fn push_block(blocks: &mut Vec<MarkdownBlock>, block: MarkdownBlock, hit_limit: &mut bool) {
     if blocks.len() < MAX_BLOCKS {
         blocks.push(block);
@@ -787,7 +786,10 @@ fn render_inline_math(tex: &str) -> InlineSpan {
     }
 }
 
-pub(crate) fn render_math_svg_safe(source: &str, dark_mode: bool) -> (Option<String>, Option<String>) {
+pub(crate) fn render_math_svg_safe(
+    source: &str,
+    dark_mode: bool,
+) -> (Option<String>, Option<String>) {
     let trimmed = source.trim();
     if trimmed.is_empty() {
         return (None, None);
@@ -833,4 +835,3 @@ const fn heading_to_u8(level: HeadingLevel) -> u8 {
         HeadingLevel::H6 => 6,
     }
 }
-

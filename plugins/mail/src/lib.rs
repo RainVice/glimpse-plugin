@@ -171,7 +171,9 @@ fn build_mail_view(
         if val.trim().is_empty() {
             return;
         }
-        header_rows.push(UiNode::row(8.0, vec![
+        header_rows.push(UiNode::row(
+            8.0,
+            vec![
                 UiNode::Text {
                     text: format!("{label}:"),
                     size: TextSize::Xs,
@@ -192,7 +194,8 @@ fn build_mail_view(
                     selectable: true,
                     truncate: true,
                 },
-            ]));
+            ],
+        ));
     };
     add_hdr(
         tr(locale, "发件人", "寄件者", "差出人", "From"),

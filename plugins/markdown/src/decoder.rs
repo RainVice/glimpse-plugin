@@ -173,7 +173,6 @@ impl Default for MarkdownSession {
     }
 }
 
-
 pub fn open_markdown(
     probe: &FileProbe,
     session: &MarkdownSession,
@@ -853,7 +852,6 @@ pub fn open_markdown(
 
     Ok(view)
 }
-
 
 #[cfg(test)]
 mod tests {

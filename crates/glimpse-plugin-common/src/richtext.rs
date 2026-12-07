@@ -78,9 +78,24 @@ mod tests {
     #[test]
     fn coalesces_and_trims_inline_spans() {
         let mut spans = Vec::new();
-        push_inline_span(&mut spans, InlineSpan::Plain { text: "  hi ".into() });
-        push_inline_span(&mut spans, InlineSpan::Plain { text: "there".into() });
-        push_inline_span(&mut spans, InlineSpan::Plain { text: String::new() });
+        push_inline_span(
+            &mut spans,
+            InlineSpan::Plain {
+                text: "  hi ".into(),
+            },
+        );
+        push_inline_span(
+            &mut spans,
+            InlineSpan::Plain {
+                text: "there".into(),
+            },
+        );
+        push_inline_span(
+            &mut spans,
+            InlineSpan::Plain {
+                text: String::new(),
+            },
+        );
         push_inline_span(&mut spans, InlineSpan::Bold { text: "!".into() });
         push_inline_span(&mut spans, InlineSpan::Plain { text: "   ".into() });
 

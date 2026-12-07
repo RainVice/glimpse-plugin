@@ -2,7 +2,9 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 use glimpse_plugin_common::{
-    html_util::{decode_entities as decode_html_entities, extract_html_attr_decoded as extract_attr},
+    html_util::{
+        decode_entities as decode_html_entities, extract_html_attr_decoded as extract_attr,
+    },
     richtext::{has_non_empty_spans, push_inline_span, trim_inline_spans},
 };
 use glimpse_plugin_sdk::{CancelToken, InlineSpan, TableAlignment, resolve_local_asset_path};
@@ -585,4 +587,3 @@ fn collapse_inline_ws(s: &str) -> String {
         out
     }
 }
-

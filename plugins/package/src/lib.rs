@@ -391,7 +391,10 @@ fn build_package_view(
         }];
 
         if let Some(desc) = &info.description {
-            cards.push(UiNode::card(14.0, 6.0, vec![UiNode::Text {
+            cards.push(UiNode::card(
+                14.0,
+                6.0,
+                vec![UiNode::Text {
                     text: desc.clone(),
                     size: TextSize::Md,
                     weight: TextWeight::Normal,
@@ -400,7 +403,8 @@ fn build_package_view(
                     font_family: None,
                     selectable: true,
                     truncate: false,
-                }]));
+                }],
+            ));
         }
 
         if !info.permissions.is_empty() {

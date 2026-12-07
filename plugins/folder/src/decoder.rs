@@ -575,8 +575,13 @@ impl TreeRowBuilder<'_> {
 
             if is_expanded
                 && depth < MAX_TREE_DEPTH
-                && let Ok(sub) =
-                    scan_directory(&entry.full_path, self.sort_col, self.sort_asc, "", self.cancel)
+                && let Ok(sub) = scan_directory(
+                    &entry.full_path,
+                    self.sort_col,
+                    self.sort_asc,
+                    "",
+                    self.cancel,
+                )
             {
                 if sub.truncated {
                     self.truncated = true;

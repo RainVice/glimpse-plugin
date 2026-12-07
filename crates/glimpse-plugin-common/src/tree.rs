@@ -136,7 +136,9 @@ fn flatten_recursive(
         let is_open = opts.expand_all || opts.expanded.contains(key.as_str());
         let child_count = child.dirs.len() + child.files.len();
 
-        let name_node = UiNode::row(6.0, vec![
+        let name_node = UiNode::row(
+            6.0,
+            vec![
                 UiNode::Icon {
                     icon: if is_open {
                         IconToken::ChevronDown
@@ -165,7 +167,8 @@ fn flatten_recursive(
                     selectable: false,
                     truncate: true,
                 },
-            ]);
+            ],
+        );
 
         let count_label = match opts.locale {
             Locale::ZhCn => format!("{child_count} 项"),
@@ -206,7 +209,9 @@ fn flatten_recursive(
     files.sort_by(|a, b| crate::io::natural_cmp(&a.0, &b.0));
     for (leaf, entry) in files {
         let is_selected = opts.selected_path == Some(entry.path.as_str());
-        let name_node = UiNode::row(6.0, vec![
+        let name_node = UiNode::row(
+            6.0,
+            vec![
                 UiNode::Icon {
                     icon: icon_for_filename(&leaf),
                     size: 13.0,
@@ -222,7 +227,8 @@ fn flatten_recursive(
                     selectable: false,
                     truncate: true,
                 },
-            ]);
+            ],
+        );
 
         let mut file_cells = vec![
             GridCell::Node {
