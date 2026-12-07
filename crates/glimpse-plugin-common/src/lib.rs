@@ -8,6 +8,7 @@ pub mod i18n;
 pub mod io;
 #[cfg(feature = "media-meta")]
 pub mod media_meta;
+pub mod tree;
 pub mod ui;
 pub mod webview;
 #[cfg(feature = "zip")]
@@ -20,11 +21,64 @@ use std::path::Path;
 
 use anyhow::Result;
 use glimpse_plugin_sdk::{
-    CancelToken, FileProbe, HostBridge, HostEffect, InspectorExtractRequest,
-    InspectorExtractResponse, InspectorSection, PluginRequest, PluginResponse, PluginView,
-    RenderContext, cap,
+    CancelToken, FileProbe, HighlightRequest, HighlightResponse, HostBridge, HostEffect,
+    InspectorExtractRequest, InspectorExtractResponse, InspectorSection, PluginRequest,
+    PluginResponse, PluginView, RenderContext, cap,
 };
 use serde::{Serialize, de::DeserializeOwned};
+
+/// Maximum number of leading lines eagerly syntax-highlighted on initial view open.
+/// Deeper lines are highlighted lazily per visible viewport slice by the host viewer.
+pub const INITIAL_HIGHLIGHT_LINES: usize = 150;
+
+/// Returns a zero-copy prefix slice covering at most `max_lines` lines of `content`.
+/// Slicing before constructing [`HighlightRequest`] keeps IPC JSON payloads tiny (< 15 KB)
+/// even for multi-megabyte HTML, JSON, or log files.
+pub fn slice_first_lines(content: &str, max_lines: usize) -> &str {
+    if max_lines == 0 || content.is_empty() {
+        return "";
+    }
+    let bytes = content.as_bytes();
+    let mut lines = 0usize;
+    for (idx, &b) in bytes.iter().enumerate() {
+        if b == b'\n' {
+            lines += 1;
+            if lines >= max_lines {
+                return &content[..=idx];
+            }
+        }
+    }
+    content
+}
+
+/// Requests initial syntax highlighting for at most [`INITIAL_HIGHLIGHT_LINES`] lines
+/// via `cap::TEXT_HIGHLIGHT`, pre-slicing the text before serialization so switching to
+/// Source view or opening large files never stalls.
+pub fn highlight_initial_lines(
+    host: &HostBridge<'_>,
+    content: &str,
+    language_hint: Option<&str>,
+    file_name: &str,
+    dark_mode: bool,
+) -> Option<HighlightResponse> {
+    if content.is_empty() {
+        return None;
+    }
+    let head = slice_first_lines(content, INITIAL_HIGHLIGHT_LINES);
+    host.call_capability::<HighlightRequest, HighlightResponse>(
+        cap::TEXT_HIGHLIGHT,
+        &HighlightRequest {
+            content: head.to_string(),
+            language_hint: language_hint.map(ToString::to_string),
+            file_name: file_name.to_string(),
+            left_context: None,
+            max_lines: Some(INITIAL_HIGHLIGHT_LINES),
+            dark_mode,
+        },
+    )
+    .ok()
+    .flatten()
+}
 
 /// Return value from a stateful plugin's `Dispatch` handler.
 pub enum DispatchOutcome {
@@ -431,5 +485,17 @@ mod tests {
             other => panic!("expected View, got {other:?}"),
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn slice_first_lines_caps_payload_without_breaking_utf8() {
+        assert_eq!(slice_first_lines("", 150), "");
+        assert_eq!(slice_first_lines("a\nb\nc", 0), "");
+        assert_eq!(
+            slice_first_lines("你好\n世界\n第三行\n第四行", 2),
+            "你好\n世界\n"
+        );
+        assert_eq!(slice_first_lines("one\ntwo", 10), "one\ntwo");
+        assert_eq!(slice_first_lines("r1\r\nr2\r\nr3", 2), "r1\r\nr2\r\n");
     }
 }

@@ -2,15 +2,15 @@ use std::{fs::File, io::Read};
 
 use anyhow::{Result, bail};
 use glimpse_plugin_common::{
-    CommonKey, common_str,
+    CommonKey, common_str, highlight_initial_lines,
     io::{decode_text_auto, trim_incomplete_utf8_tail},
     locale_of, tr,
     ui::kv_section,
 };
 use glimpse_plugin_sdk::{
-    CancelToken, DefaultCopy, EventTarget, FileProbe, HeaderItem, HighlightRequest,
-    HighlightResponse, HostBridge, HostEffect, IconToken, Locale, PluginView, RenderContext,
-    StatusItem, StyledSpan, UiNode, UiTone, cap, format_bytes,
+    CancelToken, DefaultCopy, EventTarget, FileProbe, HeaderItem, HostBridge, HostEffect,
+    IconToken, Locale, PluginView, RenderContext, StatusItem, StyledSpan, UiNode, UiTone, cap,
+    format_bytes,
 };
 use memmap2::Mmap;
 
@@ -190,23 +190,13 @@ impl TextDecoder {
                 Some(highlight_diff_lines(&content, ctx.dark_mode)),
             )
         } else {
-            let hl_resp: Option<HighlightResponse> = if !content.is_empty() {
-                host.call_capability(
-                    cap::TEXT_HIGHLIGHT,
-                    &HighlightRequest {
-                        content: content.clone(),
-                        language_hint: probe.extension.clone(),
-                        file_name: probe.file_name.clone(),
-                        left_context: None,
-                        max_lines: None,
-                        dark_mode: ctx.dark_mode,
-                    },
-                )
-                .ok()
-                .flatten()
-            } else {
-                None
-            };
+            let hl_resp = highlight_initial_lines(
+                host,
+                &content,
+                probe.extension.as_deref(),
+                &probe.file_name,
+                ctx.dark_mode,
+            );
             let lang = hl_resp
                 .as_ref()
                 .and_then(|r| r.detected_language.clone())

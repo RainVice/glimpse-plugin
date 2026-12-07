@@ -2,15 +2,16 @@ use std::{fs, io::Cursor};
 
 use anyhow::{Result, bail};
 use glimpse_plugin_common::{
-    CommonKey, common_str, locale_of,
+    CommonKey, common_str, highlight_initial_lines, locale_of,
     media_meta::{is_apng_animated, is_gif_animated, is_webp_animated},
     tr,
     ui::{kv_section, notice_card},
 };
 use glimpse_plugin_sdk::{
     CancelToken, ContextMenuItem, DefaultCopy, EventTarget, FileProbe, HeaderItem, HostBridge,
-    HostEffect, IconToken, ImageFormatKind, MediaSource, PluginView, RenderContext, StatusItem,
-    UiNode, UiTone, WebFrameSource, format_bytes, parse_svg_dimensions, parse_svg_viewbox,
+    HostEffect, IconToken, ImageFormatKind, MediaSource, PluginView, RenderContext, SegmentOption,
+    StatusItem, UiNode, UiTone, WebFrameSource, cap, format_bytes, parse_svg_dimensions,
+    parse_svg_viewbox,
 };
 use serde::{Deserialize, Serialize};
 
@@ -29,7 +30,9 @@ pub struct ImageSession {
     #[serde(default)]
     pub quarters: u8,
     #[serde(default)]
-    pub checkerboard: bool,
+    pub checkerboard: Option<bool>,
+    #[serde(default)]
+    pub view_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,7 +152,7 @@ pub fn open_image(
     probe: &FileProbe,
     session: &ImageSession,
     ctx: &RenderContext,
-    _host: &HostBridge<'_>,
+    host: &HostBridge<'_>,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
     if probe.is_dir {
@@ -359,11 +362,21 @@ pub fn open_image(
         }
     };
 
+    let is_svg = format == ImageFormatKind::Svg;
+    let raw_svg_source = is_svg.then(|| String::from_utf8_lossy(&encoded_bytes).into_owned());
+    let svg_source_mode = is_svg && session.view_mode.as_deref() == Some("source");
+    let effective_checkerboard = session.checkerboard.unwrap_or_else(|| {
+        ctx.plugin_prefs
+            .get("checkerboard")
+            .is_some_and(|v| v == "true")
+    });
+
     // Apply 90°/180°/270° SVG rotation for browser-rendered WebFrame SVGs (native MediaStage uses
     // instant in-memory GPU D4 transforms via HostEffect::{MediaRotateCw, MediaFlipH, MediaFlipV}).
     let q = session.quarters % 4;
     if q != 0
-        && format == ImageFormatKind::Svg
+        && is_svg
+        && !svg_source_mode
         && let Some((rotated, rw, rh)) = rotate_svg_bytes(&encoded_bytes, q)
     {
         encoded_bytes = rotated;
@@ -384,7 +397,7 @@ pub fn open_image(
     };
 
     let use_browser_svg =
-        format == ImageFormatKind::Svg && svg_requires_browser_renderer(&encoded_bytes);
+        is_svg && !svg_source_mode && svg_requires_browser_renderer(&encoded_bytes);
 
     let fit_lbl = tr(locale, "适应", "符合", "全体表示", "Fit");
     let rotate_tip = tr(
@@ -401,22 +414,132 @@ pub fn open_image(
         "透過チェッカーボードを切替",
         "Toggle transparency checkerboard",
     );
+    let svg_mode_item = |selected: &str| HeaderItem::Segmented {
+        id: "svg-mode".to_string(),
+        selected: selected.to_string(),
+        options: vec![
+            SegmentOption {
+                value: "preview".to_string(),
+                icon: Some(IconToken::Eye),
+                label: tr(locale, "预览", "預覽", "プレビュー", "Preview").to_string(),
+                tooltip: Some(
+                    tr(
+                        locale,
+                        "查看 SVG 矢量预览",
+                        "檢視 SVG 向量預覽",
+                        "SVG プレビューを表示",
+                        "View rendered SVG preview",
+                    )
+                    .to_string(),
+                ),
+                action: EventTarget::plugin_with("view_mode", "preview"),
+            },
+            SegmentOption {
+                value: "source".to_string(),
+                icon: Some(IconToken::Code),
+                label: tr(locale, "源码", "原始碼", "ソース", "Source").to_string(),
+                tooltip: Some(
+                    tr(
+                        locale,
+                        "查看 SVG XML 源码",
+                        "檢視 SVG XML 原始碼",
+                        "SVG XML ソースを表示",
+                        "View SVG XML source",
+                    )
+                    .to_string(),
+                ),
+                action: EventTarget::plugin_with("view_mode", "source"),
+            },
+        ],
+    };
 
-    let mut view = if use_browser_svg {
+    let mut view = if svg_source_mode {
+        let svg_src = raw_svg_source.unwrap_or_default();
+        let hl_lines =
+            highlight_initial_lines(host, &svg_src, Some("xml"), &probe.file_name, ctx.dark_mode)
+                .and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
+        let body = UiNode::VirtualText {
+            id: "svg-source".to_string(),
+            content: svg_src.clone(),
+            language: Some("XML / SVG".to_string()),
+            file_name: probe.file_name.clone(),
+            highlighted_lines: hl_lines,
+            show_line_numbers: true,
+            allow_word_wrap: true,
+            allow_minimap: true,
+            highlight_capability: Some(cap::TEXT_HIGHLIGHT.to_string()),
+        };
+        let mut v = PluginView::new("dev.glimpse.image", probe.file_name.clone(), body);
+        v.default_copy = Some(DefaultCopy::Text {
+            text: svg_src,
+            toast: None,
+        });
+        v.header_items.push(svg_mode_item("source"));
+        v.header_items.push(HeaderItem::Button {
+            id: "wrap".to_string(),
+            icon: Some(IconToken::TextWrap),
+            custom_svg: None,
+            label: None,
+            tooltip: Some(
+                tr(
+                    locale,
+                    "切换自动换行",
+                    "切換自動換行",
+                    "折り返し切替",
+                    "Toggle Word Wrap",
+                )
+                .to_string(),
+            ),
+            active: false,
+            primary: false,
+            disabled: false,
+            binding: None,
+            action: EventTarget::host(HostEffect::ToggleWordWrap),
+        });
+        v.header_items.push(HeaderItem::Button {
+            id: "minimap".to_string(),
+            icon: Some(IconToken::Map),
+            custom_svg: None,
+            label: None,
+            tooltip: Some(
+                tr(
+                    locale,
+                    "切换迷你地图",
+                    "切換迷你地圖",
+                    "ミニマップ切替",
+                    "Toggle Minimap",
+                )
+                .to_string(),
+            ),
+            active: false,
+            primary: false,
+            disabled: false,
+            binding: None,
+            action: EventTarget::host(HostEffect::ToggleMinimap),
+        });
+        v
+    } else if use_browser_svg {
         let html = build_interactive_svg_html(
             &encoded_bytes,
             width,
             height,
-            session.checkerboard,
+            effective_checkerboard,
             ctx.dark_mode,
         );
         let body = UiNode::WebFrame {
             id: "svg-stage".to_string(),
             source: WebFrameSource::Html { html },
-            checkerboard_bg: session.checkerboard,
+            checkerboard_bg: effective_checkerboard,
             wait_ipc_ready: true,
         };
         let mut v = PluginView::new("dev.glimpse.image", probe.file_name.clone(), body);
+        if let Some(cb) = session.checkerboard {
+            v.set_persisted_pref(
+                "checkerboard",
+                Some(if cb { "true" } else { "false" }.to_string()),
+            );
+        }
+        v.header_items.push(svg_mode_item("preview"));
         v.header_items.push(HeaderItem::Stepper {
             id: "svg-zoom".to_string(),
             label: fit_lbl.to_string(),
@@ -463,7 +586,7 @@ pub fn open_image(
             custom_svg: None,
             label: None,
             tooltip: Some(checker_tip.to_string()),
-            active: session.checkerboard,
+            active: effective_checkerboard,
             primary: false,
             disabled: false,
             binding: None,
@@ -520,6 +643,9 @@ pub fn open_image(
             "Toggle 1:1 Actual Size / Fit",
         );
 
+        if is_svg {
+            v.header_items.push(svg_mode_item("preview"));
+        }
         v.header_items.push(HeaderItem::Stepper {
             id: "img-zoom".to_string(),
             label: fit_lbl.to_string(),
@@ -601,7 +727,7 @@ pub fn open_image(
             custom_svg: None,
             label: None,
             tooltip: Some(checker_tip.to_string()),
-            active: false,
+            active: effective_checkerboard,
             primary: false,
             disabled: false,
             binding: None,
@@ -1254,5 +1380,83 @@ mod tests {
         let (r90, w90, h90) = rotate_svg_bytes(svg, 1).expect("90-deg SVG rotation");
         assert_eq!((w90, h90), (120, 240));
         assert!(String::from_utf8(r90).unwrap().contains("rotate(90)"));
+    }
+
+    #[test]
+    fn supports_svg_source_mode_and_persists_checkerboard_pref() {
+        let dir = std::env::temp_dir().join(format!("glimpse-svg-src-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let host = HostBridge::noop();
+
+        let svg_path = dir.join("complex.svg");
+        let svg_xml = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60"><foreignObject width="100" height="60"><div>Hi</div></foreignObject></svg>"#;
+        fs::write(&svg_path, svg_xml).unwrap();
+        let probe = FileProbe::from_path(&svg_path).unwrap();
+
+        // Reads persisted checkerboard=true from host plugin_prefs without re-emitting persist_prefs.
+        let mut prefs = std::collections::BTreeMap::new();
+        prefs.insert("checkerboard".to_string(), "true".to_string());
+        let ctx = RenderContext::default().with_plugin_prefs(prefs);
+        let preview = open_image(
+            &probe,
+            &ImageSession::default(),
+            &ctx,
+            &host,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert!(matches!(
+            preview.body,
+            UiNode::WebFrame {
+                checkerboard_bg: true,
+                ..
+            }
+        ));
+        assert!(preview.persist_prefs.is_empty());
+        assert!(
+            preview
+                .header_items
+                .iter()
+                .any(|item| matches!(item, HeaderItem::Segmented { id, .. } if id == "svg-mode"))
+        );
+
+        // Explicit checkerboard toggle emits persist_prefs.
+        let toggled = open_image(
+            &probe,
+            &ImageSession {
+                quarters: 0,
+                checkerboard: Some(false),
+                view_mode: None,
+            },
+            &ctx,
+            &host,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            toggled.persist_prefs.get("checkerboard"),
+            Some(&Some("false".to_string()))
+        );
+
+        // Switching to source mode renders VirtualText with exact XML source.
+        let src_view = open_image(
+            &probe,
+            &ImageSession {
+                quarters: 0,
+                checkerboard: None,
+                view_mode: Some("source".to_string()),
+            },
+            &ctx,
+            &host,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        match src_view.body {
+            UiNode::VirtualText { content, .. } => assert_eq!(content, svg_xml),
+            other => panic!("expected VirtualText for SVG source mode, got {other:?}"),
+        }
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

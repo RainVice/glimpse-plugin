@@ -1,7 +1,8 @@
+use glimpse_plugin_common::highlight_initial_lines;
 use glimpse_plugin_sdk::{
     ChromeContributeRequest, ChromeContributeResponse, ContributorActionRequest,
-    ContributorActionResponse, EventTarget, HeaderItem, HighlightRequest, HighlightResponse,
-    HostBridge, IconToken, PluginRequest, PluginResponse, StatusAlign, StatusItem, UiTone, cap,
+    ContributorActionResponse, EventTarget, HeaderItem, HostBridge, IconToken, PluginRequest,
+    PluginResponse, StatusAlign, StatusItem, UiTone, cap,
 };
 
 const MAX_FORMAT_INPUT_BYTES: usize = 16 * 1024 * 1024;
@@ -998,21 +999,14 @@ fn handle_request(req: PluginRequest, host: &HostBridge<'_>) -> PluginResponse {
                 };
                 match format_source(&vt.content, vt.language_hint.as_deref(), &vt.file_name) {
                     Ok(formatted) => {
-                        let hl_lines = host
-                            .call_capability::<HighlightRequest, HighlightResponse>(
-                                cap::TEXT_HIGHLIGHT,
-                                &HighlightRequest {
-                                    content: formatted.clone(),
-                                    language_hint: vt.language_hint.clone(),
-                                    file_name: vt.file_name.clone(),
-                                    left_context: None,
-                                    max_lines: None,
-                                    dark_mode: context.dark_mode,
-                                },
-                            )
-                            .ok()
-                            .flatten()
-                            .and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
+                        let hl_lines = highlight_initial_lines(
+                            host,
+                            &formatted,
+                            vt.language_hint.as_deref(),
+                            &vt.file_name,
+                            context.dark_mode,
+                        )
+                        .and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
 
                         let resp = ContributorActionResponse::ReplaceVirtualText {
                             node_id: vt.node_id,

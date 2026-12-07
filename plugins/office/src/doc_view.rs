@@ -184,7 +184,7 @@ pub fn build_doc_view(
                     selected: false,
                     searchable_text: search,
                     on_click: None,
-                    content: render_table(rows),
+                    content: build_office_rich_table(format!("office-tbl-{local_idx}"), rows),
                 });
             }
             DocBlock::Image { blob_id, alt } => {
@@ -288,8 +288,8 @@ pub fn build_doc_view(
             )
             .to_string(),
         ),
-        max_content_width: Some(if doc.is_presentation { 860.0 } else { 780.0 }),
-        padding_x: Some(36.0),
+        max_content_width: None,
+        padding_x: Some(28.0),
         padding_y: Some(24.0),
         item_gap: Some(if doc.is_presentation { 18.0 } else { 6.0 }),
     };
@@ -445,75 +445,29 @@ pub fn build_doc_view(
     Ok(view)
 }
 
-fn render_table(rows: &[Vec<String>]) -> UiNode {
-    let cols = rows.iter().map(Vec::len).max().unwrap_or(1).clamp(1, 20);
-    let mut children = Vec::with_capacity(rows.len() * 2);
-    for (r_idx, row) in rows.iter().take(200).enumerate() {
-        if r_idx > 0 {
-            children.push(UiNode::Divider);
-        }
-        let is_header = r_idx == 0;
-        let cells: Vec<UiNode> = (0..cols)
-            .map(|c| {
-                let text = row.get(c).cloned().unwrap_or_default();
-                UiNode::Stack {
-                    direction: Direction::Row,
-                    gap: 0.0,
-                    padding: 8.0,
-                    align: Align::Center,
-                    justify: Justify::Start,
-                    surface: SurfaceStyle::None,
-                    border: false,
-                    rounded: false,
-                    fill: true,
-                    max_width: None,
-                    children: vec![UiNode::Text {
-                        text,
-                        size: TextSize::Sm,
-                        weight: if is_header {
-                            TextWeight::Semibold
-                        } else {
-                            TextWeight::Normal
-                        },
-                        tone: UiTone::Default,
-                        monospace: false,
-                        font_family: None,
-                        selectable: true,
-                        truncate: false,
-                    }],
-                }
-            })
-            .collect();
-        children.push(UiNode::Stack {
-            direction: Direction::Row,
-            gap: 4.0,
-            padding: 2.0,
-            align: Align::Center,
-            justify: Justify::Start,
-            surface: if is_header {
-                SurfaceStyle::Secondary
-            } else {
-                SurfaceStyle::None
-            },
-            border: false,
-            rounded: false,
-            fill: false,
-            max_width: None,
-            children: cells,
-        });
-    }
-    UiNode::Stack {
-        direction: Direction::Column,
-        gap: 0.0,
-        padding: 0.0,
-        align: Align::Stretch,
-        justify: Justify::Start,
-        surface: SurfaceStyle::Card,
-        border: true,
-        rounded: true,
-        fill: false,
-        max_width: None,
-        children,
+fn build_office_rich_table(id: String, rows: &[Vec<String>]) -> UiNode {
+    let mut iter = rows.iter().take(200);
+    let headers: Vec<Vec<InlineSpan>> = iter
+        .next()
+        .map(|row| {
+            row.iter()
+                .map(|c| vec![InlineSpan::Plain { text: c.clone() }])
+                .collect()
+        })
+        .unwrap_or_default();
+    let body_rows: Vec<Vec<Vec<InlineSpan>>> = iter
+        .map(|row| {
+            row.iter()
+                .map(|c| vec![InlineSpan::Plain { text: c.clone() }])
+                .collect()
+        })
+        .collect();
+    UiNode::RichTable {
+        id,
+        headers,
+        rows: body_rows,
+        alignments: Vec::new(),
+        expandable: true,
     }
 }
 
@@ -576,8 +530,11 @@ fn render_slide_card(
             bottom_divider: false,
         });
     }
-    for tbl in tables {
-        content_nodes.push(render_table(tbl));
+    for (tbl_idx, tbl) in tables.iter().enumerate() {
+        content_nodes.push(build_office_rich_table(
+            format!("slide-{number}-tbl-{tbl_idx}"),
+            tbl,
+        ));
     }
     for (img_idx, blob_id) in images.iter().enumerate() {
         if let Some((_, fmt)) = blobs.get(blob_id) {

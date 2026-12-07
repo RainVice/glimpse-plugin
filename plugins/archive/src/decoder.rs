@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::HashSet,
     fs::File,
     io::{BufReader, Cursor, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -10,12 +10,16 @@ use anyhow::{Context, Result, bail};
 use bzip2_rs::DecoderReader as Bz2Decoder;
 use flate2::read::GzDecoder;
 use glimpse_core::configure_no_window;
-use glimpse_plugin_common::{CommonKey, common_str, locale_of, tr, ui::filter_bar};
+use glimpse_plugin_common::{
+    CommonKey, common_str, locale_of, tr,
+    tree::{DirTreeEntry, FlattenTreeOptions, build_dir_tree, flatten_dir_tree},
+    ui::filter_bar,
+};
 use glimpse_plugin_sdk::{
-    Align, CancelToken, Direction, EmbeddedTarget, EventTarget, FileProbe, GridCell, GridColumn,
-    GridRow, HeaderItem, HostBridge, HostEffect, IconToken, InspectorField, InspectorSection,
-    Justify, PluginView, RenderContext, SaveSource, StatusItem, SurfaceStyle, TableAlignment,
-    TextSize, TextWeight, UiNode, UiTone, format_bytes,
+    Align, CancelToken, Direction, EmbeddedTarget, EventTarget, FileProbe, GridColumn, HeaderItem,
+    HostBridge, HostEffect, IconToken, InspectorField, InspectorSection, Justify, PluginView,
+    RenderContext, SaveSource, StatusItem, SurfaceStyle, TableAlignment, TextSize, TextWeight,
+    UiNode, UiTone, format_bytes,
 };
 use ruzstd::decoding::StreamingDecoder as ZstdDecoder;
 use serde::{Deserialize, Serialize};
@@ -133,236 +137,6 @@ impl ArchiveDecoder {
             "asar" => Some(ArchiveKind::Asar),
             _ => None,
         }
-    }
-}
-
-#[derive(Default)]
-struct TreeNode {
-    dirs: BTreeMap<String, TreeNode>,
-    files: Vec<(String, ArchiveEntry)>,
-}
-
-fn build_archive_tree(entries: &[ArchiveEntry]) -> TreeNode {
-    let mut root = TreeNode::default();
-    for entry in entries {
-        let normalized = entry
-            .path
-            .replace('\\', "/")
-            .trim_start_matches("./")
-            .trim_matches('/')
-            .to_string();
-        if normalized.is_empty() {
-            continue;
-        }
-        let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
-        if parts.is_empty() {
-            continue;
-        }
-        let mut cursor = &mut root;
-        if entry.is_dir {
-            for part in parts {
-                cursor = cursor.dirs.entry(part.to_string()).or_default();
-            }
-        } else {
-            for part in &parts[..parts.len() - 1] {
-                cursor = cursor.dirs.entry((*part).to_string()).or_default();
-            }
-            let leaf = parts[parts.len() - 1].to_string();
-            cursor.files.push((leaf, entry.clone()));
-        }
-    }
-    root
-}
-
-#[allow(clippy::too_many_arguments)]
-fn flatten_tree(
-    node: &TreeNode,
-    prefix: &str,
-    depth: u8,
-    expand_all: bool,
-    expanded: &HashSet<&str>,
-    selected_entry: Option<&str>,
-    compact_split: bool,
-    locale: glimpse_plugin_sdk::Locale,
-    rows: &mut Vec<GridRow>,
-) {
-    use glimpse_plugin_sdk::Locale;
-    for (dir_name, child) in &node.dirs {
-        let key = if prefix.is_empty() {
-            dir_name.clone()
-        } else {
-            format!("{prefix}/{dir_name}")
-        };
-        let is_open = expand_all || expanded.contains(key.as_str());
-        let child_count = child.dirs.len() + child.files.len();
-
-        let name_node = UiNode::Stack {
-            direction: Direction::Row,
-            gap: 6.0,
-            padding: 0.0,
-            align: Align::Center,
-            justify: Justify::Start,
-            surface: SurfaceStyle::None,
-            border: false,
-            rounded: false,
-            fill: false,
-            max_width: None,
-            children: vec![
-                UiNode::Icon {
-                    icon: if is_open {
-                        IconToken::ChevronDown
-                    } else {
-                        IconToken::ChevronRight
-                    },
-                    size: 12.0,
-                    tone: UiTone::Muted,
-                },
-                UiNode::Icon {
-                    icon: if is_open {
-                        IconToken::FolderOpen
-                    } else {
-                        IconToken::Folder
-                    },
-                    size: 14.0,
-                    tone: UiTone::Accent,
-                },
-                UiNode::Text {
-                    text: dir_name.clone(),
-                    size: TextSize::Xs,
-                    weight: TextWeight::Medium,
-                    tone: UiTone::Default,
-                    monospace: false,
-                    font_family: None,
-                    selectable: false,
-                    truncate: true,
-                },
-            ],
-        };
-
-        let count_label = match locale {
-            Locale::ZhCn => format!("{child_count} 项"),
-            Locale::ZhTw => format!("{child_count} 項"),
-            Locale::Ja => format!("{child_count} 件"),
-            Locale::En => format!(
-                "{child_count} {}",
-                if child_count == 1 { "item" } else { "items" }
-            ),
-        };
-        let dir_cells = if compact_split {
-            vec![
-                GridCell::Node {
-                    node: Box::new(name_node),
-                },
-                GridCell::Text { text: count_label },
-            ]
-        } else {
-            vec![
-                GridCell::Node {
-                    node: Box::new(name_node),
-                },
-                GridCell::Text { text: count_label },
-                GridCell::Text {
-                    text: "—".to_string(),
-                },
-            ]
-        };
-
-        rows.push(GridRow {
-            id: format!("dir:{key}"),
-            depth,
-            selected: false,
-            searchable_text: key.clone(),
-            cells: dir_cells,
-            on_click: Some(EventTarget::plugin_with("toggle_dir", key.clone())),
-        });
-
-        if is_open {
-            flatten_tree(
-                child,
-                &key,
-                depth.saturating_add(1),
-                expand_all,
-                expanded,
-                selected_entry,
-                compact_split,
-                locale,
-                rows,
-            );
-        }
-    }
-
-    let mut files = node.files.clone();
-    files.sort_by_key(|a| a.0.to_ascii_lowercase());
-    for (leaf, entry) in files {
-        let is_selected = selected_entry == Some(entry.path.as_str());
-        let name_node = UiNode::Stack {
-            direction: Direction::Row,
-            gap: 6.0,
-            padding: 0.0,
-            align: Align::Center,
-            justify: Justify::Start,
-            surface: SurfaceStyle::None,
-            border: false,
-            rounded: false,
-            fill: false,
-            max_width: None,
-            children: vec![
-                UiNode::Icon {
-                    icon: IconToken::File,
-                    size: 13.0,
-                    tone: UiTone::Muted,
-                },
-                UiNode::Text {
-                    text: leaf.clone(),
-                    size: TextSize::Xs,
-                    weight: TextWeight::Normal,
-                    tone: UiTone::Default,
-                    monospace: false,
-                    font_family: None,
-                    selectable: false,
-                    truncate: true,
-                },
-            ],
-        };
-
-        let file_cells = if compact_split {
-            vec![
-                GridCell::Node {
-                    node: Box::new(name_node),
-                },
-                GridCell::Text {
-                    text: format_bytes(entry.uncompressed_size),
-                },
-            ]
-        } else {
-            vec![
-                GridCell::Node {
-                    node: Box::new(name_node),
-                },
-                GridCell::Text {
-                    text: format_bytes(entry.uncompressed_size),
-                },
-                GridCell::Text {
-                    text: if entry.compressed_size > 0 {
-                        format_bytes(entry.compressed_size)
-                    } else {
-                        "—".to_string()
-                    },
-                },
-            ]
-        };
-
-        rows.push(GridRow {
-            id: format!("file:{}", entry.path),
-            depth,
-            selected: is_selected,
-            searchable_text: entry.path.clone(),
-            cells: file_cells,
-            on_click: Some(EventTarget::plugin_with(
-                "preview_entry",
-                entry.path.clone(),
-            )),
-        });
     }
 }
 
@@ -540,19 +314,29 @@ pub fn open_archive(
     };
 
     let compact_split = session.selected_entry.is_some() && session.extracted_temp.is_some();
-    let tree = build_archive_tree(&visible_entries);
+    let tree_entries: Vec<DirTreeEntry> = visible_entries
+        .iter()
+        .map(|e| DirTreeEntry {
+            path: e.path.clone(),
+            size: e.uncompressed_size,
+            compressed_size: (e.compressed_size > 0).then_some(e.compressed_size),
+            is_dir: e.is_dir,
+            clickable: !e.is_dir,
+        })
+        .collect();
+    let tree = build_dir_tree(&tree_entries);
     let expanded_set: HashSet<&str> = session.expanded_dirs.iter().map(String::as_str).collect();
-    let mut rows = Vec::new();
-    flatten_tree(
+    let rows = flatten_dir_tree(
         &tree,
-        "",
-        0,
-        session.expand_all || !filter_q.is_empty(),
-        &expanded_set,
-        session.selected_entry.as_deref(),
-        compact_split,
-        locale,
-        &mut rows,
+        &FlattenTreeOptions {
+            expand_all: session.expand_all || !filter_q.is_empty(),
+            expanded: &expanded_set,
+            selected_path: session.selected_entry.as_deref(),
+            compact_two_cols: compact_split,
+            locale,
+            dir_event_id: "toggle_dir",
+            file_event_id: "preview_entry",
+        },
     );
 
     let columns = if compact_split {

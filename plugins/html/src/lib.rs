@@ -15,7 +15,12 @@ fn dispatch_html(
 ) -> Result<DispatchOutcome> {
     if event_id == "mode" {
         if let Some(m) = payload {
-            session.mode = m.to_string();
+            let normalized = match m {
+                "webview" => "webview",
+                "source" => "source",
+                _ => "fast",
+            };
+            session.mode = Some(normalized.to_string());
         }
         return Ok(DispatchOutcome::Render);
     }

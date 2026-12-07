@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
+use glimpse_plugin_common::{highlight_initial_lines, slice_first_lines};
 use glimpse_plugin_sdk::{
     Align, CancelToken, DefaultCopy, Direction, EventTarget, FileProbe, HeaderItem,
     HighlightRequest, HighlightResponse, HostBridge, HostEffect, IconToken, InlineSpan,
@@ -162,17 +163,10 @@ fn html_strings(locale: Locale) -> HtmlStrings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct HtmlSession {
-    pub mode: String,
-}
-
-impl Default for HtmlSession {
-    fn default() -> Self {
-        Self {
-            mode: "fast".to_string(),
-        }
-    }
+    #[serde(default)]
+    pub mode: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -642,131 +636,22 @@ fn styled_lines_to_inline_spans(lines: &[Vec<StyledSpan>]) -> Vec<InlineSpan> {
     out
 }
 
-fn render_html_table_node(
-    headers: &[Vec<InlineSpan>],
-    rows: &[Vec<Vec<InlineSpan>>],
-    alignments: &[TableAlignment],
-) -> UiNode {
-    let col_count = headers
-        .len()
-        .max(rows.iter().map(Vec::len).max().unwrap_or(0))
-        .max(1);
-    let mut table_rows = Vec::with_capacity(rows.len() * 2 + 2);
-    if !headers.is_empty() {
-        let cells: Vec<UiNode> = (0..col_count)
-            .map(|c| {
-                let justify = match alignments.get(c).copied().unwrap_or(TableAlignment::None) {
-                    TableAlignment::Right => Justify::End,
-                    TableAlignment::Center => Justify::Center,
-                    _ => Justify::Start,
-                };
-                UiNode::Stack {
-                    direction: Direction::Row,
-                    gap: 0.0,
-                    padding: 8.0,
-                    align: Align::Center,
-                    justify,
-                    surface: SurfaceStyle::None,
-                    border: false,
-                    rounded: false,
-                    fill: true,
-                    max_width: None,
-                    children: vec![UiNode::RichText {
-                        spans: headers.get(c).cloned().unwrap_or_default(),
-                        size: TextSize::Sm,
-                        quote_bar: false,
-                        indent_level: 0,
-                        prefix: None,
-                        checked: None,
-                        monospace: false,
-                        margin_top: 0.0,
-                        margin_bottom: 0.0,
-                        line_height: Some(1.45),
-                        bottom_divider: false,
-                    }],
-                }
-            })
-            .collect();
-        table_rows.push(UiNode::Stack {
-            direction: Direction::Row,
-            gap: 8.0,
-            padding: 2.0,
-            align: Align::Center,
-            justify: Justify::Start,
-            surface: SurfaceStyle::Secondary,
-            border: false,
-            rounded: false,
-            fill: false,
-            max_width: None,
-            children: cells,
-        });
-        table_rows.push(UiNode::Divider);
+/// Fast `<title>` scanner used in `webview` and `source` modes to avoid parsing the full HTML
+/// document tree when no block reader DOM is needed.
+fn extract_html_title_fast(html: &str) -> Option<String> {
+    let limit = html.len().min(32 * 1024);
+    let mut end = limit;
+    while end > 0 && !html.is_char_boundary(end) {
+        end -= 1;
     }
-    for (r_idx, row) in rows.iter().enumerate() {
-        if r_idx > 0 {
-            table_rows.push(UiNode::Divider);
-        }
-        let cells: Vec<UiNode> = (0..col_count)
-            .map(|c| {
-                let justify = match alignments.get(c).copied().unwrap_or(TableAlignment::None) {
-                    TableAlignment::Right => Justify::End,
-                    TableAlignment::Center => Justify::Center,
-                    _ => Justify::Start,
-                };
-                UiNode::Stack {
-                    direction: Direction::Row,
-                    gap: 0.0,
-                    padding: 8.0,
-                    align: Align::Center,
-                    justify,
-                    surface: SurfaceStyle::None,
-                    border: false,
-                    rounded: false,
-                    fill: true,
-                    max_width: None,
-                    children: vec![UiNode::RichText {
-                        spans: row.get(c).cloned().unwrap_or_default(),
-                        size: TextSize::Sm,
-                        quote_bar: false,
-                        indent_level: 0,
-                        prefix: None,
-                        checked: None,
-                        monospace: false,
-                        margin_top: 0.0,
-                        margin_bottom: 0.0,
-                        line_height: Some(1.5),
-                        bottom_divider: false,
-                    }],
-                }
-            })
-            .collect();
-        table_rows.push(UiNode::Stack {
-            direction: Direction::Row,
-            gap: 8.0,
-            padding: 2.0,
-            align: Align::Center,
-            justify: Justify::Start,
-            surface: SurfaceStyle::None,
-            border: false,
-            rounded: false,
-            fill: false,
-            max_width: None,
-            children: cells,
-        });
-    }
-    UiNode::Stack {
-        direction: Direction::Column,
-        gap: 0.0,
-        padding: 0.0,
-        align: Align::Stretch,
-        justify: Justify::Start,
-        surface: SurfaceStyle::Card,
-        border: true,
-        rounded: true,
-        fill: false,
-        max_width: None,
-        children: table_rows,
-    }
+    let slice = &html[..end];
+    let lower = slice.to_ascii_lowercase();
+    let open = lower.find("<title")?;
+    let after_open = lower[open..].find('>')? + open + 1;
+    let close = lower[after_open..].find("</title>")? + after_open;
+    let raw = decode_html_entities(&slice[after_open..close]);
+    let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!collapsed.is_empty()).then_some(collapsed)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -783,18 +668,24 @@ fn build_html_view(
 ) -> Result<PluginView> {
     let locale = Locale::from_tag(&ctx.locale).unwrap_or(Locale::En);
     let s = html_strings(locale);
-    let (page_title, blocks, hit_block_limit) =
-        parse_html_to_blocks(html, probe.path.parent(), cancel)?;
-    let truncated = file_truncated || hit_block_limit;
 
-    let mode = match session.mode.as_str() {
-        "webview" => "webview",
-        "source" => "source",
+    let mode = match session
+        .mode
+        .as_deref()
+        .or_else(|| ctx.plugin_prefs.get("mode").map(String::as_str))
+    {
+        Some("webview") => "webview",
+        Some("source") => "source",
         _ => "fast",
     };
 
+    let mut truncated = file_truncated;
+    let mut block_count: Option<usize> = None;
+    let page_title: Option<String>;
+
     let (body, left_sidebar) = match mode {
         "webview" => {
+            page_title = extract_html_title_fast(html);
             let source = if is_mhtml {
                 WebFrameSource::Html {
                     html: html.to_string(),
@@ -815,21 +706,10 @@ fn build_html_view(
             )
         }
         "source" => {
-            let hl_lines = host
-                .call_capability::<HighlightRequest, HighlightResponse>(
-                    cap::TEXT_HIGHLIGHT,
-                    &HighlightRequest {
-                        content: html.to_string(),
-                        language_hint: Some("html".to_string()),
-                        file_name: probe.file_name.clone(),
-                        left_context: None,
-                        max_lines: None,
-                        dark_mode: ctx.dark_mode,
-                    },
-                )
-                .ok()
-                .flatten()
-                .and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
+            page_title = extract_html_title_fast(html);
+            let hl_lines =
+                highlight_initial_lines(host, html, Some("html"), &probe.file_name, ctx.dark_mode)
+                    .and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
             (
                 UiNode::VirtualText {
                     id: "html-source".to_string(),
@@ -846,6 +726,12 @@ fn build_html_view(
             )
         }
         _ => {
+            let (parsed_title, blocks, hit_block_limit) =
+                parse_html_to_blocks(html, probe.path.parent(), cancel)?;
+            page_title = parsed_title;
+            truncated = file_truncated || hit_block_limit;
+            block_count = Some(blocks.len());
+
             let mut list_items = Vec::with_capacity(blocks.len());
             let mut toc_items = Vec::new();
             for (idx, block) in blocks.iter().enumerate() {
@@ -995,17 +881,30 @@ fn build_html_view(
                         rows,
                         alignments,
                     } => {
+                        let mut search_buf = String::new();
+                        for h in headers {
+                            search_buf.push_str(&spans_plain_text(h));
+                            search_buf.push(' ');
+                        }
+                        for r in rows {
+                            for c in r {
+                                search_buf.push_str(&spans_plain_text(c));
+                                search_buf.push(' ');
+                            }
+                        }
                         list_items.push(ListItem {
                             id: format!("hblk-{idx}"),
                             depth: 0,
                             selected: false,
-                            searchable_text: headers
-                                .iter()
-                                .map(|h| spans_plain_text(h))
-                                .collect::<Vec<_>>()
-                                .join(" "),
+                            searchable_text: search_buf,
                             on_click: None,
-                            content: render_html_table_node(headers, rows, alignments),
+                            content: UiNode::RichTable {
+                                id: format!("html-tbl-{idx}"),
+                                headers: headers.clone(),
+                                rows: rows.clone(),
+                                alignments: alignments.clone(),
+                                expandable: true,
+                            },
                         });
                     }
                     HtmlBlock::Image {
@@ -1051,7 +950,7 @@ fn build_html_view(
                             .call_capability::<HighlightRequest, HighlightResponse>(
                                 cap::TEXT_HIGHLIGHT,
                                 &HighlightRequest {
-                                    content: code.clone(),
+                                    content: slice_first_lines(code, 400).to_string(),
                                     language_hint: None,
                                     file_name: String::new(),
                                     left_context: None,
@@ -1142,8 +1041,8 @@ fn build_html_view(
                     items: list_items,
                     fixed_item_height: None,
                     empty_message: Some(s.empty_doc.to_string()),
-                    max_content_width: Some(780.0),
-                    padding_x: Some(36.0),
+                    max_content_width: None,
+                    padding_x: Some(28.0),
                     padding_y: Some(24.0),
                     item_gap: Some(6.0),
                 },
@@ -1153,20 +1052,30 @@ fn build_html_view(
     };
 
     let sz = format_bytes(probe.file_size);
-    let subtitle = match locale {
-        Locale::ZhCn => format!("{format_label} · {sz} · {} 个内容块", blocks.len()),
-        Locale::ZhTw => format!("{format_label} · {sz} · {} 個區塊", blocks.len()),
-        Locale::Ja => format!("{format_label} · {sz} · {} ブロック", blocks.len()),
-        Locale::En => format!("{format_label} · {sz} · {} blocks", blocks.len()),
+    let subtitle = if let Some(blocks_len) = block_count {
+        match locale {
+            Locale::ZhCn => format!("{format_label} · {sz} · {blocks_len} 个内容块"),
+            Locale::ZhTw => format!("{format_label} · {sz} · {blocks_len} 個區塊"),
+            Locale::Ja => format!("{format_label} · {sz} · {blocks_len} ブロック"),
+            Locale::En => format!("{format_label} · {sz} · {blocks_len} blocks"),
+        }
+    } else {
+        let lines = html.lines().count();
+        match locale {
+            Locale::ZhCn | Locale::ZhTw | Locale::Ja => {
+                format!("{format_label} · {sz} · {lines} 行")
+            }
+            Locale::En => format!("{format_label} · {sz} · {lines} lines"),
+        }
     };
 
     let mut view = PluginView::new("dev.glimpse.html", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::Globe);
     view.subtitle = Some(subtitle);
-    view.session_state = serde_json::to_string(&HtmlSession {
-        mode: mode.to_string(),
-    })
-    .ok();
+    view.session_state = serde_json::to_string(session).ok();
+    if session.mode.is_some() {
+        view.set_persisted_pref("mode", Some(mode.to_string()));
+    }
     view.left_sidebar = left_sidebar;
     view.default_copy = Some(DefaultCopy::Text {
         text: html.to_string(),
@@ -1240,8 +1149,10 @@ fn build_html_view(
     let mut fields = vec![
         InspectorField::kv(s.prop_type, format_label),
         InspectorField::kv(s.prop_size, sz),
-        InspectorField::kv(s.prop_blocks, blocks.len().to_string()),
     ];
+    if let Some(blocks_len) = block_count {
+        fields.push(InspectorField::kv(s.prop_blocks, blocks_len.to_string()));
+    }
     if let Some(t) = page_title {
         fields.insert(0, InspectorField::kv(s.prop_title, t));
     }
@@ -2004,7 +1915,7 @@ mod tests {
         let view = open_html(
             &probe,
             &HtmlSession {
-                mode: "source".to_string(),
+                mode: Some("source".to_string()),
             },
             &RenderContext::default(),
             &HostBridge::noop(),
@@ -2017,7 +1928,68 @@ mod tests {
             }
             other => panic!("expected VirtualText source body, got {other:?}"),
         }
+        assert_eq!(
+            view.persist_prefs.get("mode"),
+            Some(&Some("source".to_string()))
+        );
         assert!(view.status_items.iter().any(|s| s.id == "html-trunc"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn honors_plugin_prefs_and_emits_rich_table_in_fast_mode() {
+        let dir = std::env::temp_dir().join(format!("glimpse-html-pref-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("doc.html");
+        fs::write(
+            &path,
+            "<html><head><title>Spec &amp; Notes</title></head><body><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table></body></html>",
+        )
+        .unwrap();
+
+        let probe = FileProbe::from_path(&path).unwrap();
+        let mut prefs = std::collections::BTreeMap::new();
+        prefs.insert("mode".to_string(), "webview".to_string());
+        let ctx = RenderContext::default().with_plugin_prefs(prefs);
+
+        // Initial open reads persisted webview preference without re-writing persist_prefs.
+        let wv_view = open_html(
+            &probe,
+            &HtmlSession::default(),
+            &ctx,
+            &HostBridge::noop(),
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert!(matches!(wv_view.body, UiNode::WebFrame { .. }));
+        assert!(wv_view.persist_prefs.is_empty());
+
+        // Fast mode emits native UiNode::RichTable.
+        let fast_view = open_html(
+            &probe,
+            &HtmlSession {
+                mode: Some("fast".to_string()),
+            },
+            &ctx,
+            &HostBridge::noop(),
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            fast_view.persist_prefs.get("mode"),
+            Some(&Some("fast".to_string()))
+        );
+        match fast_view.body {
+            UiNode::VirtualList { items, .. } => {
+                assert!(
+                    items
+                        .iter()
+                        .any(|i| matches!(i.content, UiNode::RichTable { .. }))
+                );
+            }
+            other => panic!("expected VirtualList fast reader body, got {other:?}"),
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

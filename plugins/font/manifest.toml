@@ -1,6 +1,6 @@
 id = "dev.glimpse.font"
 name = "Font Viewer"
-version = "1.0.0-alpha.6"
+version = "1.0.0-alpha.7"
 description = "TrueType/OpenType/TTC/WOFF/WOFF2 font inspector with live waterfall rendering, TTC face switcher, and Unicode Glyph Map"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

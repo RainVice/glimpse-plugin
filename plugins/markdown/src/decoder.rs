@@ -2,8 +2,10 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 use glimpse_plugin_common::{
+    highlight_initial_lines,
     i18n::locale_of,
     io::{decode_text_auto, read_bounded},
+    slice_first_lines,
 };
 use glimpse_plugin_sdk::{
     Align, CancelToken, DefaultCopy, Direction, EventTarget, FileProbe, HeaderItem,
@@ -333,149 +335,6 @@ fn styled_lines_to_inline_spans(lines: &[Vec<StyledSpan>]) -> Vec<InlineSpan> {
     out
 }
 
-fn boldify_header_spans(spans: Vec<InlineSpan>) -> Vec<InlineSpan> {
-    spans
-        .into_iter()
-        .map(|sp| match sp {
-            InlineSpan::Plain { text } => InlineSpan::Bold { text },
-            InlineSpan::Italic { text } => InlineSpan::BoldItalic { text },
-            other => other,
-        })
-        .collect()
-}
-
-fn render_markdown_table_node(
-    headers: &[Vec<InlineSpan>],
-    rows: &[Vec<Vec<InlineSpan>>],
-    alignments: &[TableAlignment],
-) -> UiNode {
-    let col_count = headers
-        .len()
-        .max(rows.iter().map(Vec::len).max().unwrap_or(0))
-        .max(1);
-
-    let mut table_rows = Vec::with_capacity(rows.len() * 2 + 2);
-    if !headers.is_empty() {
-        let header_cells: Vec<UiNode> = (0..col_count)
-            .map(|c| {
-                let spans = boldify_header_spans(headers.get(c).cloned().unwrap_or_default());
-                let justify = match alignments.get(c).copied().unwrap_or(TableAlignment::None) {
-                    TableAlignment::Right => Justify::End,
-                    TableAlignment::Center => Justify::Center,
-                    _ => Justify::Start,
-                };
-                UiNode::Stack {
-                    direction: Direction::Row,
-                    gap: 0.0,
-                    padding: 8.0,
-                    align: Align::Center,
-                    justify,
-                    surface: SurfaceStyle::None,
-                    border: false,
-                    rounded: false,
-                    fill: true,
-                    max_width: None,
-                    children: vec![UiNode::RichText {
-                        spans,
-                        size: TextSize::Sm,
-                        quote_bar: false,
-                        indent_level: 0,
-                        prefix: None,
-                        checked: None,
-                        monospace: false,
-                        margin_top: 0.0,
-                        margin_bottom: 0.0,
-                        line_height: Some(1.45),
-                        bottom_divider: false,
-                    }],
-                }
-            })
-            .collect();
-        table_rows.push(UiNode::Stack {
-            direction: Direction::Row,
-            gap: 8.0,
-            padding: 2.0,
-            align: Align::Center,
-            justify: Justify::Start,
-            surface: SurfaceStyle::Secondary,
-            border: false,
-            rounded: false,
-            fill: false,
-            max_width: None,
-            children: header_cells,
-        });
-        table_rows.push(UiNode::Divider);
-    }
-
-    for (r_idx, row) in rows.iter().enumerate() {
-        if r_idx > 0 {
-            table_rows.push(UiNode::Divider);
-        }
-        let cells: Vec<UiNode> = (0..col_count)
-            .map(|c| {
-                let spans = row.get(c).cloned().unwrap_or_default();
-                let justify = match alignments.get(c).copied().unwrap_or(TableAlignment::None) {
-                    TableAlignment::Right => Justify::End,
-                    TableAlignment::Center => Justify::Center,
-                    _ => Justify::Start,
-                };
-                UiNode::Stack {
-                    direction: Direction::Row,
-                    gap: 0.0,
-                    padding: 8.0,
-                    align: Align::Center,
-                    justify,
-                    surface: SurfaceStyle::None,
-                    border: false,
-                    rounded: false,
-                    fill: true,
-                    max_width: None,
-                    children: vec![UiNode::RichText {
-                        spans,
-                        size: TextSize::Sm,
-                        quote_bar: false,
-                        indent_level: 0,
-                        prefix: None,
-                        checked: None,
-                        monospace: false,
-                        margin_top: 0.0,
-                        margin_bottom: 0.0,
-                        line_height: Some(1.5),
-                        bottom_divider: false,
-                    }],
-                }
-            })
-            .collect();
-        table_rows.push(UiNode::Stack {
-            direction: Direction::Row,
-            gap: 8.0,
-            padding: 2.0,
-            align: Align::Center,
-            justify: Justify::Start,
-            surface: SurfaceStyle::None,
-            border: false,
-            rounded: false,
-            fill: false,
-            max_width: None,
-            children: cells,
-        });
-    }
-
-    UiNode::Stack {
-        direction: Direction::Column,
-        gap: 0.0,
-        padding: 0.0,
-        align: Align::Stretch,
-        justify: Justify::Start,
-        surface: SurfaceStyle::Card,
-        border: true,
-        rounded: true,
-        fill: false,
-        max_width: None,
-        children: table_rows,
-    }
-}
-
 /// Merges adjacent `BlockQuote` blocks so multi-line / multi-paragraph quotes render as one
 /// cohesive editorial callout with a single continuous left rule.
 fn merge_adjacent_blockquotes(blocks: Vec<MarkdownBlock>) -> Vec<MarkdownBlock> {
@@ -518,35 +377,21 @@ pub fn open_markdown(
     let (raw_source, _encoding) = decode_text_auto(&raw_bytes);
     let ext = probe.extension.as_deref().unwrap_or("");
     let converted = convert_to_markdown(ext, &raw_source);
-
-    let base_dir = probe.path.parent();
-    let (parsed_blocks, hit_block_limit) =
-        parse_markdown_blocks(&converted.markdown, base_dir, ctx.dark_mode, cancel)?;
-    let blocks = merge_adjacent_blockquotes(parsed_blocks);
-    let truncated = file_truncated || hit_block_limit;
-    let heading_count = blocks
-        .iter()
-        .filter(|b| matches!(b, MarkdownBlock::Heading { .. }))
-        .count();
-
     let is_source = session.mode == "source";
 
+    let mut truncated = file_truncated;
+    let mut heading_count = 0usize;
+    let mut block_count = 0usize;
+
     let (body, left_sidebar) = if is_source {
-        let hl_lines = host
-            .call_capability::<HighlightRequest, HighlightResponse>(
-                cap::TEXT_HIGHLIGHT,
-                &HighlightRequest {
-                    content: raw_source.clone(),
-                    language_hint: Some(converted.source_language.to_string()),
-                    file_name: probe.file_name.clone(),
-                    left_context: None,
-                    max_lines: None,
-                    dark_mode: ctx.dark_mode,
-                },
-            )
-            .ok()
-            .flatten()
-            .and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
+        let hl_lines = highlight_initial_lines(
+            host,
+            &raw_source,
+            Some(converted.source_language),
+            &probe.file_name,
+            ctx.dark_mode,
+        )
+        .and_then(|r| (!r.lines.is_empty()).then_some(r.lines));
 
         (
             UiNode::VirtualText {
@@ -563,6 +408,17 @@ pub fn open_markdown(
             None,
         )
     } else {
+        let base_dir = probe.path.parent();
+        let (parsed_blocks, hit_block_limit) =
+            parse_markdown_blocks(&converted.markdown, base_dir, ctx.dark_mode, cancel)?;
+        let blocks = merge_adjacent_blockquotes(parsed_blocks);
+        truncated = file_truncated || hit_block_limit;
+        heading_count = blocks
+            .iter()
+            .filter(|b| matches!(b, MarkdownBlock::Heading { .. }))
+            .count();
+        block_count = blocks.len();
+
         let mut list_items = Vec::with_capacity(blocks.len());
         let mut toc_items = Vec::new();
 
@@ -764,7 +620,13 @@ pub fn open_markdown(
                         selected: false,
                         searchable_text: search_buf,
                         on_click: None,
-                        content: render_markdown_table_node(headers, rows, alignments),
+                        content: UiNode::RichTable {
+                            id: format!("md-tbl-{idx}"),
+                            headers: headers.clone(),
+                            rows: rows.clone(),
+                            alignments: alignments.clone(),
+                            expandable: true,
+                        },
                     });
                 }
                 MarkdownBlock::Image {
@@ -833,7 +695,7 @@ pub fn open_markdown(
                         host.call_capability::<HighlightRequest, HighlightResponse>(
                             cap::TEXT_HIGHLIGHT,
                             &HighlightRequest {
-                                content: code.clone(),
+                                content: slice_first_lines(code, 600).to_string(),
                                 language_hint: language.clone(),
                                 file_name: String::new(),
                                 left_context: None,
@@ -1079,23 +941,29 @@ pub fn open_markdown(
                 items: list_items,
                 fixed_item_height: None,
                 empty_message: Some(s.empty_doc.to_string()),
-                max_content_width: Some(780.0),
-                padding_x: Some(40.0),
-                padding_y: Some(28.0),
+                max_content_width: None,
+                padding_x: Some(28.0),
+                padding_y: Some(24.0),
                 item_gap: Some(6.0),
             },
             sidebar,
         )
     };
 
+    let line_count = raw_source.lines().count();
     let mut view = PluginView::new("dev.glimpse.markdown", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::File);
-    view.subtitle = Some(format_md_subtitle(
-        locale,
-        converted.format_label,
-        probe.file_size,
-        blocks.len(),
-    ));
+    view.subtitle = Some(if is_source {
+        let sz = format_bytes(probe.file_size);
+        match locale {
+            Locale::ZhCn | Locale::ZhTw | Locale::Ja => {
+                format!("{} · {sz} · {line_count} 行", converted.format_label)
+            }
+            Locale::En => format!("{} · {sz} · {line_count} lines", converted.format_label),
+        }
+    } else {
+        format_md_subtitle(locale, converted.format_label, probe.file_size, block_count)
+    });
     view.session_state = serde_json::to_string(session).ok();
     view.left_sidebar = left_sidebar;
     view.default_copy = Some(DefaultCopy::Text {
@@ -1157,7 +1025,14 @@ pub fn open_markdown(
     st_type.priority = 10;
     let mut st_blocks = StatusItem::left(
         "md-blocks",
-        format_md_counts(locale, heading_count, blocks.len()),
+        if is_source {
+            match locale {
+                Locale::ZhCn | Locale::ZhTw | Locale::Ja => format!("{line_count} 行"),
+                Locale::En => format!("{line_count} lines"),
+            }
+        } else {
+            format_md_counts(locale, heading_count, block_count)
+        },
     );
     st_blocks.priority = 20;
     view.status_items.push(st_type);
@@ -1172,9 +1047,14 @@ pub fn open_markdown(
     let mut fields = vec![
         InspectorField::kv(s.prop_type, converted.format_label),
         InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
-        InspectorField::kv(s.prop_headings, heading_count.to_string()),
-        InspectorField::kv(s.prop_blocks, blocks.len().to_string()),
     ];
+    if !is_source {
+        fields.push(InspectorField::kv(
+            s.prop_headings,
+            heading_count.to_string(),
+        ));
+        fields.push(InspectorField::kv(s.prop_blocks, block_count.to_string()));
+    }
     for (k, v) in converted.extra_inspector {
         fields.push(InspectorField::kv(k, v));
     }

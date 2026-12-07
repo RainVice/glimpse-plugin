@@ -1,6 +1,6 @@
 id = "dev.glimpse.highlight"
 name = "Syntax Highlighter"
-version = "1.0.0-alpha.6"
+version = "1.0.0-alpha.7"
 description = "Shared syntax highlighting and 3-tier automatic language detection for 200+ languages via two-face"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

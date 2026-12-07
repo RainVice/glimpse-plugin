@@ -1,7 +1,7 @@
 mod axml;
 mod formats;
 
-use std::fs::File;
+use std::{collections::HashSet, fs::File};
 
 use anyhow::{Result, bail};
 use formats::{PackageInfo, parse_package};
@@ -9,14 +9,17 @@ use glimpse_plugin_common::{
     CommonKey, DispatchOutcome, common_str, export_stateful_plugin,
     io::write_preview_temp_file,
     locale_of, tr,
+    tree::{
+        DirTreeEntry, FlattenTreeOptions, build_dir_tree, default_expanded_dirs, flatten_dir_tree,
+    },
     ui::{filter_bar, kv_section, notice_card},
     zip_util::read_zip_entry_bounded,
 };
 use glimpse_plugin_sdk::{
-    Align, CancelToken, DefaultCopy, Direction, EmbeddedTarget, EventTarget, FileProbe, GridCell,
-    GridColumn, GridRow, HeaderItem, HostBridge, IconToken, Justify, Locale, MediaSource,
-    PluginView, RenderContext, SegmentOption, StatusItem, SurfaceStyle, TableAlignment, TextSize,
-    TextWeight, UiNode, UiTone, format_bytes,
+    Align, CancelToken, DefaultCopy, Direction, EmbeddedTarget, EventTarget, FileProbe, GridColumn,
+    HeaderItem, HostBridge, IconToken, Justify, Locale, MediaSource, PluginView, RenderContext,
+    SegmentOption, StatusItem, SurfaceStyle, TableAlignment, TextSize, TextWeight, UiNode, UiTone,
+    format_bytes,
 };
 use serde::{Deserialize, Serialize};
 use zip::ZipArchive;
@@ -29,6 +32,12 @@ pub struct PackageSession {
     pub filter: String,
     #[serde(default)]
     pub selected_file: Option<String>,
+    #[serde(default)]
+    pub expanded_dirs: Vec<String>,
+    #[serde(default)]
+    pub expand_all: bool,
+    #[serde(default)]
+    pub tree_customized: bool,
 }
 
 fn default_tab() -> String {
@@ -41,6 +50,9 @@ impl Default for PackageSession {
             tab: default_tab(),
             filter: String::new(),
             selected_file: None,
+            expanded_dirs: Vec::new(),
+            expand_all: false,
+            tree_customized: false,
         }
     }
 }
@@ -63,6 +75,30 @@ fn dispatch_package(
         }
         "filter" => {
             session.filter = payload.unwrap_or("").to_string();
+            Ok(DispatchOutcome::Render)
+        }
+        "toggle_dir" => {
+            if let Some(dir_key) = payload {
+                session.tree_customized = true;
+                session.expand_all = false;
+                if let Some(pos) = session.expanded_dirs.iter().position(|d| d == dir_key) {
+                    session.expanded_dirs.remove(pos);
+                } else {
+                    session.expanded_dirs.push(dir_key.to_string());
+                }
+            }
+            Ok(DispatchOutcome::Render)
+        }
+        "expand_all" => {
+            session.tree_customized = true;
+            session.expand_all = true;
+            session.expanded_dirs.clear();
+            Ok(DispatchOutcome::Render)
+        }
+        "collapse_all" => {
+            session.tree_customized = true;
+            session.expand_all = false;
+            session.expanded_dirs.clear();
             Ok(DispatchOutcome::Render)
         }
         "open_file" => {
@@ -135,6 +171,7 @@ fn build_package_view(
         .unwrap_or_else(|| probe.file_name.clone());
 
     let is_files_tab = session.tab == "files" && !info.files.is_empty();
+    let mut effective_session = session.clone();
     let mut blobs = std::collections::HashMap::new();
     let icon_fmt = info.icon.as_ref().map(|(_, f)| *f);
     if let Some((bytes, _)) = info.icon {
@@ -149,12 +186,53 @@ fn build_package_view(
             .filter(|(name, _)| needle.is_empty() || name.to_ascii_lowercase().contains(&needle))
             .collect();
 
+        let tree_entries: Vec<DirTreeEntry> = filtered
+            .iter()
+            .map(|(name, sz)| {
+                let is_dir = name.ends_with('/') || name.ends_with('\\');
+                DirTreeEntry {
+                    path: name.clone(),
+                    size: *sz,
+                    compressed_size: None,
+                    is_dir,
+                    clickable: !is_dir && info.is_zip_extractable,
+                }
+            })
+            .collect();
+        let tree = build_dir_tree(&tree_entries);
+        if !effective_session.tree_customized
+            && !effective_session.expand_all
+            && effective_session.expanded_dirs.is_empty()
+        {
+            let mut auto: Vec<String> = default_expanded_dirs(&tree).into_iter().collect();
+            auto.sort();
+            effective_session.expanded_dirs = auto;
+            effective_session.tree_customized = true;
+        }
+        let expanded_set: HashSet<&str> = effective_session
+            .expanded_dirs
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let rows = flatten_dir_tree(
+            &tree,
+            &FlattenTreeOptions {
+                expand_all: effective_session.expand_all || !needle.is_empty(),
+                expanded: &expanded_set,
+                selected_path: session.selected_file.as_deref(),
+                compact_two_cols: true,
+                locale,
+                dir_event_id: "toggle_dir",
+                file_event_id: "open_file",
+            },
+        );
+
         let columns = vec![
             GridColumn {
                 id: "path".into(),
-                label: tr(locale, "路径", "路徑", "パス", "Path").into(),
+                label: tr(locale, "文件", "檔案", "ファイル", "File").into(),
                 width_weight: 3.5,
-                min_width: 240.0,
+                min_width: 180.0,
                 max_width: None,
                 align: TableAlignment::Left,
                 sortable: false,
@@ -162,36 +240,13 @@ fn build_package_view(
             GridColumn {
                 id: "size".into(),
                 label: common_str(locale, CommonKey::FileSize).into(),
-                width_weight: 1.0,
-                min_width: 96.0,
-                max_width: Some(140.0),
+                width_weight: 0.0,
+                min_width: 88.0,
+                max_width: Some(124.0),
                 align: TableAlignment::Right,
                 sortable: false,
             },
         ];
-        let rows: Vec<GridRow> = filtered
-            .iter()
-            .enumerate()
-            .map(|(i, (name, sz))| GridRow {
-                id: format!("pkg-f-{i}"),
-                depth: 0,
-                searchable_text: name.clone(),
-                selected: session.selected_file.as_deref() == Some(name.as_str()),
-                on_click: info
-                    .is_zip_extractable
-                    .then(|| EventTarget::plugin_with("open_file", name.clone())),
-                cells: vec![
-                    GridCell::Text { text: name.clone() },
-                    GridCell::Text {
-                        text: if *sz > 0 {
-                            format_bytes(*sz)
-                        } else {
-                            "—".to_string()
-                        },
-                    },
-                ],
-            })
-            .collect();
 
         let grid_pane = UiNode::Stack {
             direction: Direction::Column,
@@ -218,7 +273,7 @@ fn build_package_view(
                     rows,
                     sort_col: None,
                     sort_asc: true,
-                    striped: true,
+                    striped: false,
                     compact: false,
                     show_header: true,
                     on_sort: None,
@@ -233,9 +288,9 @@ fn build_package_view(
         {
             UiNode::Split {
                 id: "pkg-split".to_string(),
-                left_width: 420.0,
-                min_left_width: 240.0,
-                max_left_width: 720.0,
+                left_width: 340.0,
+                min_left_width: 220.0,
+                max_left_width: 640.0,
                 left: Box::new(grid_pane),
                 right: Box::new(UiNode::EmbeddedPreview {
                     slot_id: "pkg-file-preview".to_string(),
@@ -489,6 +544,49 @@ fn build_package_view(
             ],
         });
     }
+    if is_files_tab {
+        let label = if effective_session.expand_all {
+            tr(
+                locale,
+                "全部折叠",
+                "全部摺疊",
+                "すべて折りたたむ",
+                "Collapse All",
+            )
+        } else {
+            tr(locale, "全部展开", "全部展開", "すべて展開", "Expand All")
+        };
+        view.header_items.push(HeaderItem::Button {
+            id: "pkg-tree-toggle".to_string(),
+            icon: Some(if effective_session.expand_all {
+                IconToken::ChevronsDownUp
+            } else {
+                IconToken::FolderOpen
+            }),
+            custom_svg: None,
+            label: Some(label.to_string()),
+            tooltip: Some(
+                tr(
+                    locale,
+                    "展开或折叠安装包目录树",
+                    "展開或摺疊安裝包目錄樹",
+                    "パッケージのフォルダツリーを切替",
+                    "Expand or collapse package folder tree",
+                )
+                .to_string(),
+            ),
+            active: false,
+            primary: false,
+            disabled: false,
+            binding: None,
+            action: EventTarget::plugin(if effective_session.expand_all {
+                "collapse_all"
+            } else {
+                "expand_all"
+            }),
+        });
+    }
+    view.session_state = serde_json::to_string(&effective_session).ok();
 
     let mut st_fmt = StatusItem::left("pkg-fmt", info.platform_label);
     st_fmt.priority = 10;
@@ -694,6 +792,53 @@ mod tests {
                 .as_deref()
                 .unwrap_or("")
                 .contains("UDIF v4")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renders_package_files_tab_as_collapsible_folder_tree() {
+        let dir = std::env::temp_dir().join(format!("glimpse-pkg-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ipa_path = dir.join("demo.ipa");
+        write_zip(
+            &ipa_path,
+            &[
+                ("Payload/Demo.app/Info.plist", b"<plist/>"),
+                ("Payload/Demo.app/Assets/logo.png", b"PNG"),
+                ("Payload/Demo.app/Frameworks/Core.dylib", b"BIN"),
+            ],
+        );
+        let probe = FileProbe::from_path(&ipa_path).unwrap();
+
+        // Files tab auto-expands single-wrapper chain Payload/Demo.app/ and builds hierarchical rows.
+        let view = open_package(
+            &probe,
+            &PackageSession {
+                tab: "files".to_string(),
+                ..Default::default()
+            },
+            &RenderContext::default(),
+            &HostBridge::noop(),
+            &CancelToken::new(),
+        )
+        .unwrap();
+        let UiNode::Stack { children, .. } = view.body else {
+            panic!("expected Stack body on files tab");
+        };
+        let Some(UiNode::DataGrid { rows, .. }) = children.get(1) else {
+            panic!("expected DataGrid child");
+        };
+        assert!(rows.iter().any(|r| r.id == "dir:Payload" && r.depth == 0));
+        assert!(
+            rows.iter()
+                .any(|r| r.id == "dir:Payload/Demo.app" && r.depth == 1)
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.id == "file:Payload/Demo.app/Info.plist" && r.depth == 2)
         );
 
         let _ = std::fs::remove_dir_all(&dir);
