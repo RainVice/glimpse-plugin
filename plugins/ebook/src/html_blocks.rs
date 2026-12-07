@@ -65,17 +65,10 @@ pub fn get_attr(e: &quick_xml::events::BytesStart<'_>, name: &str) -> Option<Str
 }
 
 pub fn unescape_html(raw: &str) -> String {
-    quick_xml::escape::unescape(raw)
+    let xml_decoded = quick_xml::escape::unescape(raw)
         .map(|c| c.into_owned())
-        .unwrap_or_else(|_| raw.to_string())
-        .replace("&nbsp;", " ")
-        .replace("&mdash;", "—")
-        .replace("&ndash;", "–")
-        .replace("&ldquo;", "“")
-        .replace("&rdquo;", "”")
-        .replace("&lsquo;", "‘")
-        .replace("&rsquo;", "’")
-        .replace("&hellip;", "…")
+        .unwrap_or_else(|_| raw.to_string());
+    glimpse_plugin_common::html_util::decode_entities(&xml_decoded)
 }
 
 /// Parses chapter XHTML/HTML into clean native GPUI [`BookBlock`]s, resolving `<img src>` via `resolve_img`.

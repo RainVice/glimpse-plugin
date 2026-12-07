@@ -1,6 +1,6 @@
 id = "dev.glimpse.database"
 name = "Database & Parquet Viewer"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 description = "Read-only SQLite browser (SQLite, DB, GPKG, MBTiles) with table sidebar, paginated/filterable DataGrid & schema DDL, plus zero-bloat pure-Rust Parquet schema inspector"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

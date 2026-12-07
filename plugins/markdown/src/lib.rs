@@ -1,5 +1,6 @@
 mod converters;
 mod decoder;
+mod parser;
 
 use anyhow::{Result, bail};
 use decoder::{MarkdownSession, open_markdown};

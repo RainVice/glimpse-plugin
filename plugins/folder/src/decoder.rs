@@ -444,205 +444,177 @@ fn format_subdir_summary(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn append_tree_rows(
-    entries: &[ScannedEntry],
-    depth: u8,
-    expanded: &HashSet<&str>,
-    selected_file: Option<&str>,
+struct TreeRowBuilder<'a> {
+    expanded: &'a HashSet<&'a str>,
+    selected_file: Option<&'a str>,
     compact_split: bool,
     sort_col: usize,
     sort_asc: bool,
     locale: Locale,
-    rows: &mut Vec<GridRow>,
-    truncated: &mut bool,
-    cancel: &CancelToken,
-) {
-    let empty_folder_lbl = tr(
-        locale,
-        "空文件夹",
-        "空資料夾",
-        "空のフォルダ",
-        "Empty folder",
-    );
-    for entry in entries {
-        if rows.len() >= MAX_TOTAL_VISIBLE_ROWS {
-            *truncated = true;
-            return;
-        }
-        let full_str = entry.full_path.to_string_lossy().into_owned();
-        let is_expanded = entry.is_dir && expanded.contains(full_str.as_str());
-        let is_selected = !entry.is_dir && selected_file == Some(full_str.as_str());
+    rows: Vec<GridRow>,
+    truncated: bool,
+    cancel: &'a CancelToken,
+}
 
-        let name_node = if entry.is_dir {
-            UiNode::Stack {
-                direction: Direction::Row,
-                gap: 6.0,
-                padding: 0.0,
-                align: Align::Center,
-                justify: Justify::Start,
-                surface: SurfaceStyle::None,
-                border: false,
-                rounded: false,
-                fill: false,
-                max_width: None,
-                children: vec![
-                    UiNode::Icon {
-                        icon: if is_expanded {
-                            IconToken::ChevronDown
-                        } else {
-                            IconToken::ChevronRight
-                        },
-                        size: 12.0,
-                        tone: UiTone::Muted,
-                    },
-                    UiNode::Icon {
-                        icon: if is_expanded {
-                            IconToken::FolderOpen
-                        } else {
-                            IconToken::Folder
-                        },
-                        size: 14.0,
-                        tone: UiTone::Accent,
-                    },
-                    UiNode::Text {
-                        text: entry.name.clone(),
-                        size: TextSize::Xs,
-                        weight: TextWeight::Medium,
-                        tone: UiTone::Default,
-                        monospace: false,
-                        font_family: None,
-                        selectable: false,
-                        truncate: true,
-                    },
-                ],
+impl TreeRowBuilder<'_> {
+    fn append(&mut self, entries: &[ScannedEntry], depth: u8) {
+        let empty_folder_lbl = tr(
+            self.locale,
+            "空文件夹",
+            "空資料夾",
+            "空のフォルダ",
+            "Empty folder",
+        );
+        for entry in entries {
+            if self.rows.len() >= MAX_TOTAL_VISIBLE_ROWS {
+                self.truncated = true;
+                return;
             }
-        } else {
-            UiNode::Stack {
-                direction: Direction::Row,
-                gap: 6.0,
-                padding: 0.0,
-                align: Align::Center,
-                justify: Justify::Start,
-                surface: SurfaceStyle::None,
-                border: false,
-                rounded: false,
-                fill: false,
-                max_width: None,
-                children: vec![
-                    UiNode::Icon {
-                        icon: IconToken::File,
-                        size: 13.0,
-                        tone: UiTone::Muted,
-                    },
-                    UiNode::Text {
-                        text: entry.name.clone(),
-                        size: TextSize::Xs,
-                        weight: TextWeight::Normal,
-                        tone: UiTone::Default,
-                        monospace: false,
-                        font_family: None,
-                        selectable: false,
-                        truncate: true,
-                    },
-                ],
-            }
-        };
+            let full_str = entry.full_path.to_string_lossy().into_owned();
+            let is_expanded = entry.is_dir && self.expanded.contains(full_str.as_str());
+            let is_selected = !entry.is_dir && self.selected_file == Some(full_str.as_str());
 
-        let size_text = if entry.is_dir {
-            format_subdir_summary(locale, entry.child_dirs, entry.child_files)
-        } else {
-            format_bytes(entry.size)
-        };
-
-        let cells = if compact_split {
-            vec![
-                GridCell::Node {
-                    node: Box::new(name_node),
-                },
-                GridCell::Text { text: size_text },
-            ]
-        } else {
-            let mod_text = entry
-                .modified_epoch
-                .map(format_epoch_utc)
-                .unwrap_or_else(|| "—".to_string());
-            vec![
-                GridCell::Node {
-                    node: Box::new(name_node),
-                },
-                GridCell::Text { text: mod_text },
-                GridCell::Text { text: size_text },
-            ]
-        };
-
-        let on_click = if entry.is_dir {
-            EventTarget::plugin_with("toggle_dir", full_str.clone())
-        } else {
-            EventTarget::plugin_with("select_file", full_str.clone())
-        };
-
-        rows.push(GridRow {
-            id: full_str.clone(),
-            depth,
-            selected: is_selected,
-            searchable_text: entry.name.clone(),
-            cells,
-            on_click: Some(on_click),
-        });
-
-        if is_expanded
-            && depth < MAX_TREE_DEPTH
-            && let Ok(sub) = scan_directory(&entry.full_path, sort_col, sort_asc, "", cancel)
-        {
-            if sub.truncated {
-                *truncated = true;
-            }
-            if sub.entries.is_empty() && rows.len() < MAX_TOTAL_VISIBLE_ROWS {
-                let empty_cells = if compact_split {
+            let name_node = if entry.is_dir {
+                UiNode::row(
+                    6.0,
                     vec![
-                        GridCell::Node {
-                            node: Box::new(UiNode::muted_text(empty_folder_lbl)),
+                        UiNode::Icon {
+                            icon: if is_expanded {
+                                IconToken::ChevronDown
+                            } else {
+                                IconToken::ChevronRight
+                            },
+                            size: 12.0,
+                            tone: UiTone::Muted,
                         },
-                        GridCell::Text {
-                            text: String::new(),
+                        UiNode::Icon {
+                            icon: if is_expanded {
+                                IconToken::FolderOpen
+                            } else {
+                                IconToken::Folder
+                            },
+                            size: 14.0,
+                            tone: UiTone::Accent,
                         },
-                    ]
-                } else {
-                    vec![
-                        GridCell::Node {
-                            node: Box::new(UiNode::muted_text(empty_folder_lbl)),
+                        UiNode::Text {
+                            text: entry.name.clone(),
+                            size: TextSize::Xs,
+                            weight: TextWeight::Medium,
+                            tone: UiTone::Default,
+                            monospace: false,
+                            font_family: None,
+                            selectable: false,
+                            truncate: true,
                         },
-                        GridCell::Text {
-                            text: String::new(),
-                        },
-                        GridCell::Text {
-                            text: String::new(),
-                        },
-                    ]
-                };
-                rows.push(GridRow {
-                    id: format!("{full_str}::__empty__"),
-                    depth: depth + 1,
-                    selected: false,
-                    searchable_text: String::new(),
-                    cells: empty_cells,
-                    on_click: None,
-                });
+                    ],
+                )
             } else {
-                append_tree_rows(
-                    &sub.entries,
-                    depth + 1,
-                    expanded,
-                    selected_file,
-                    compact_split,
-                    sort_col,
-                    sort_asc,
-                    locale,
-                    rows,
-                    truncated,
-                    cancel,
-                );
+                UiNode::row(
+                    6.0,
+                    vec![
+                        UiNode::Icon {
+                            icon: IconToken::File,
+                            size: 13.0,
+                            tone: UiTone::Muted,
+                        },
+                        UiNode::Text {
+                            text: entry.name.clone(),
+                            size: TextSize::Xs,
+                            weight: TextWeight::Normal,
+                            tone: UiTone::Default,
+                            monospace: false,
+                            font_family: None,
+                            selectable: false,
+                            truncate: true,
+                        },
+                    ],
+                )
+            };
+
+            let size_text = if entry.is_dir {
+                format_subdir_summary(self.locale, entry.child_dirs, entry.child_files)
+            } else {
+                format_bytes(entry.size)
+            };
+
+            let cells = if self.compact_split {
+                vec![
+                    GridCell::Node {
+                        node: Box::new(name_node),
+                    },
+                    GridCell::Text { text: size_text },
+                ]
+            } else {
+                let mod_text = entry
+                    .modified_epoch
+                    .map(format_epoch_utc)
+                    .unwrap_or_else(|| "—".to_string());
+                vec![
+                    GridCell::Node {
+                        node: Box::new(name_node),
+                    },
+                    GridCell::Text { text: mod_text },
+                    GridCell::Text { text: size_text },
+                ]
+            };
+
+            let on_click = if entry.is_dir {
+                EventTarget::plugin_with("toggle_dir", full_str.clone())
+            } else {
+                EventTarget::plugin_with("select_file", full_str.clone())
+            };
+
+            self.rows.push(GridRow {
+                id: full_str.clone(),
+                depth,
+                selected: is_selected,
+                searchable_text: entry.name.clone(),
+                cells,
+                on_click: Some(on_click),
+            });
+
+            if is_expanded
+                && depth < MAX_TREE_DEPTH
+                && let Ok(sub) =
+                    scan_directory(&entry.full_path, self.sort_col, self.sort_asc, "", self.cancel)
+            {
+                if sub.truncated {
+                    self.truncated = true;
+                }
+                if sub.entries.is_empty() && self.rows.len() < MAX_TOTAL_VISIBLE_ROWS {
+                    let empty_cells = if self.compact_split {
+                        vec![
+                            GridCell::Node {
+                                node: Box::new(UiNode::muted_text(empty_folder_lbl)),
+                            },
+                            GridCell::Text {
+                                text: String::new(),
+                            },
+                        ]
+                    } else {
+                        vec![
+                            GridCell::Node {
+                                node: Box::new(UiNode::muted_text(empty_folder_lbl)),
+                            },
+                            GridCell::Text {
+                                text: String::new(),
+                            },
+                            GridCell::Text {
+                                text: String::new(),
+                            },
+                        ]
+                    };
+                    self.rows.push(GridRow {
+                        id: format!("{full_str}::__empty__"),
+                        depth: depth + 1,
+                        selected: false,
+                        searchable_text: String::new(),
+                        cells: empty_cells,
+                        on_click: None,
+                    });
+                } else {
+                    self.append(&sub.entries, depth + 1);
+                }
             }
         }
     }
@@ -671,22 +643,19 @@ pub fn open_folder(
 
     let expanded_set: HashSet<&str> = session.expanded_dirs.iter().map(String::as_str).collect();
     let compact_split = session.selected_file.is_some();
-    let mut rows = Vec::with_capacity(root_scan.entries.len());
-    let mut truncated = root_scan.truncated;
-
-    append_tree_rows(
-        &root_scan.entries,
-        0,
-        &expanded_set,
-        session.selected_file.as_deref(),
+    let mut tree = TreeRowBuilder {
+        expanded: &expanded_set,
+        selected_file: session.selected_file.as_deref(),
         compact_split,
-        session.sort_col,
-        session.sort_asc,
+        sort_col: session.sort_col,
+        sort_asc: session.sort_asc,
         locale,
-        &mut rows,
-        &mut truncated,
+        rows: Vec::with_capacity(root_scan.entries.len()),
+        truncated: root_scan.truncated,
         cancel,
-    );
+    };
+    tree.append(&root_scan.entries, 0);
+    let (rows, truncated) = (tree.rows, tree.truncated);
 
     let col_name = tr(locale, "名称", "名稱", "名前", "Name");
     let col_mod = tr(locale, "修改时间", "修改時間", "更新日時", "Modified");
@@ -803,7 +772,6 @@ pub fn open_folder(
             id: "folder-tree-sort".to_string(),
             label: None,
             icon: Some(IconToken::ArrowUpDown),
-            custom_svg: None,
             tooltip: Some(format_sort_cycle_tip(
                 locale,
                 session.sort_col,
@@ -821,7 +789,6 @@ pub fn open_folder(
                 id: "folder-tree-collapse".to_string(),
                 label: None,
                 icon: Some(IconToken::ChevronsDownUp),
-                custom_svg: None,
                 tooltip: Some(collapse_tip.to_string()),
                 primary: false,
                 active: false,
@@ -961,7 +928,6 @@ pub fn open_folder(
         view.header_items.push(HeaderItem::Button {
             id: "collapse-all".to_string(),
             icon: Some(IconToken::ChevronsDownUp),
-            custom_svg: None,
             label: Some(
                 tr(
                     locale,
@@ -980,27 +946,19 @@ pub fn open_folder(
             action: EventTarget::plugin("collapse_all"),
         });
     }
-    view.header_items.push(HeaderItem::Button {
-        id: "refresh".to_string(),
-        icon: Some(IconToken::Refresh),
-        custom_svg: None,
-        label: None,
-        tooltip: Some(
-            tr(
-                locale,
-                "刷新文件夹列表",
-                "重新整理資料夾清單",
-                "フォルダ一覧を更新",
-                "Refresh folder listing",
-            )
-            .to_string(),
+    view.header_items.push(HeaderItem::icon_btn(
+        "refresh",
+        IconToken::Refresh,
+        tr(
+            locale,
+            "刷新文件夹列表",
+            "重新整理資料夾清單",
+            "フォルダ一覧を更新",
+            "Refresh folder listing",
         ),
-        active: false,
-        primary: false,
-        disabled: false,
-        binding: None,
-        action: EventTarget::plugin("refresh"),
-    });
+        false,
+        EventTarget::plugin("refresh"),
+    ));
 
     let mut counts = StatusItem::left("folder-counts", counts_label);
     counts.priority = 10;

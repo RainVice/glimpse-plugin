@@ -205,29 +205,21 @@ pub fn open_comic(
     }
 
     if total_pages > 1 {
-        view.header_items.push(HeaderItem::Button {
-            id: "comic-dual-page".to_string(),
-            icon: Some(IconToken::Columns2),
-            custom_svg: None,
-            label: None,
-            tooltip: Some(
-                tr(
-                    locale,
-                    "切换单页 / 双页跨页阅读",
-                    "切換單頁 / 雙頁跨頁閱讀",
-                    "単ページ / 見開き表示を切替",
-                    "Toggle Single / Dual-Page Spread",
-                )
-                .to_string(),
+        view.header_items.push(HeaderItem::icon_btn(
+            "comic-dual-page",
+            IconToken::Columns2,
+            tr(
+                locale,
+                "切换单页 / 双页跨页阅读",
+                "切換單頁 / 雙頁跨頁閱讀",
+                "単ページ / 見開き表示を切替",
+                "Toggle Single / Dual-Page Spread",
             ),
-            active: false,
-            primary: false,
-            disabled: false,
-            binding: None,
-            action: EventTarget::host(HostEffect::PageFlowToggleDualPage {
+            false,
+            EventTarget::host(HostEffect::PageFlowToggleDualPage {
                 flow_id: "comic-flow".to_string(),
             }),
-        });
+        ));
     }
 
     if window_count > 1 {

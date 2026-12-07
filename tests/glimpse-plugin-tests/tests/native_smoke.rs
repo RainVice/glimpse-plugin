@@ -5,11 +5,11 @@ use std::{
 };
 
 use glimpse_core::{
-    CancelToken, ContributorActionRequest, ContributorActionResponse, DecoderRegistry,
-    EmbeddedTarget, GridCell, HeaderItem, HighlightRequest, HighlightResponse, ImageFormatKind,
-    MediaSource, RenderContext, UiNode, VirtualTextSnapshot, WebFrameSource, cap,
+    CancelToken, ContributorActionRequest, ContributorActionResponse, EmbeddedTarget, GridCell,
+    HeaderItem, HighlightRequest, HighlightResponse, ImageFormatKind, MediaSource, RenderContext,
+    UiNode, VirtualTextSnapshot, WebFrameSource, cap,
 };
-use glimpse_plugin::{DispatchOutcome, PluginHost, PluginRegistry};
+use glimpse_plugin::{DispatchArgs, DispatchOutcome, PluginHost, PluginRegistry};
 
 fn plugin_lib_filename(name: &str) -> String {
     if cfg!(target_os = "windows") {
@@ -121,7 +121,6 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     assert_eq!(count, 21);
 
     let host = PluginHost::new();
-    let core = DecoderRegistry::new();
     let cancel = CancelToken::new();
     let en_ctx = RenderContext::default();
     let zh_dark_ctx = RenderContext::new("zh-CN", true);
@@ -130,7 +129,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     let rs_path = fixtures.join("hello.rs");
     fs::write(&rs_path, "fn main(){let x=1+2;println!(\"{x}\");}\n").unwrap();
     let (_, folder_view) = registry
-        .open_with_fallback(&host, &core, &fixtures, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &fixtures, 4, &en_ctx, &cancel)
         .expect("folder plugin should open directory");
     assert_eq!(folder_view.plugin_id, "dev.glimpse.folder");
     let has_rows = folder_view
@@ -149,7 +148,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     assert_eq!(has_rows.2, "hello.rs");
 
     let (_, folder_zh) = registry
-        .open_with_fallback(&host, &core, &fixtures, 4, &zh_dark_ctx, &cancel)
+        .open_with_fallback(&host, &fixtures, 4, &zh_dark_ctx, &cancel)
         .unwrap();
     let first_col_zh = folder_zh
         .body
@@ -167,12 +166,14 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     let split_outcome = registry
         .dispatch(
             &host,
-            "dev.glimpse.folder",
-            &fixtures,
-            folder_view.session_state.clone(),
-            "select_file",
-            Some(rs_path.to_string_lossy().into_owned()),
-            &en_ctx,
+            DispatchArgs {
+                plugin_id: "dev.glimpse.folder",
+                path: &fixtures,
+                session_state: folder_view.session_state.clone(),
+                event_id: "select_file",
+                payload: Some(rs_path.to_string_lossy().into_owned()),
+                ctx: &en_ctx,
+            },
             &cancel,
         )
         .unwrap();
@@ -186,7 +187,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
 
     // 2. Text + Highlight + Formatter Capability Bus
     let (_, text_view) = registry
-        .open_with_fallback(&host, &core, &rs_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &rs_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(text_view.plugin_id, "dev.glimpse.text");
     assert!(
@@ -251,7 +252,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     let md_path = fixtures.join("doc.md");
     fs::write(&md_path, "# Title\n\n$$\ne^{i\\pi} + 1 = 0\n$$\n").unwrap();
     let (_, md_view) = registry
-        .open_with_fallback(&host, &core, &md_path, 4, &zh_dark_ctx, &cancel)
+        .open_with_fallback(&host, &md_path, 4, &zh_dark_ctx, &cancel)
         .unwrap();
     assert_eq!(md_view.plugin_id, "dev.glimpse.markdown");
     assert_eq!(
@@ -265,7 +266,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     let mmd_path = fixtures.join("flow.mmd");
     fs::write(&mmd_path, "flowchart LR\n  A[In] --> B[Out]\n").unwrap();
     let (_, mmd_view) = registry
-        .open_with_fallback(&host, &core, &mmd_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &mmd_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(
         mmd_view.plugin_id, "dev.glimpse.markdown",
@@ -276,18 +277,20 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     let html_path = fixtures.join("page.html");
     fs::write(&html_path, "<html><body><h1>Hi</h1></body></html>").unwrap();
     let (_, html_view) = registry
-        .open_with_fallback(&host, &core, &html_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &html_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(html_view.plugin_id, "dev.glimpse.html");
     let html_web = registry
         .dispatch(
             &host,
-            "dev.glimpse.html",
-            &html_path,
-            html_view.session_state.clone(),
-            "mode",
-            Some("webview".into()),
-            &en_ctx,
+            DispatchArgs {
+                plugin_id: "dev.glimpse.html",
+                path: &html_path,
+                session_state: html_view.session_state.clone(),
+                event_id: "mode",
+                payload: Some("webview".into()),
+                ctx: &en_ctx,
+            },
             &cancel,
         )
         .unwrap();
@@ -300,7 +303,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     let csv_path = fixtures.join("data.csv");
     fs::write(&csv_path, "name,score\nBeta,50\nAlpha,100\n").unwrap();
     let (_, csv_view) = registry
-        .open_with_fallback(&host, &core, &csv_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &csv_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(csv_view.plugin_id, "dev.glimpse.office");
     assert!(
@@ -314,18 +317,20 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     let zip_path = fixtures.join("sample.zip");
     write_zip(&zip_path, &[("inner/hello.txt", b"extracted via ABI v2!")]);
     let (_, zip_view) = registry
-        .open_with_fallback(&host, &core, &zip_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &zip_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(zip_view.plugin_id, "dev.glimpse.archive");
     let zip_preview = registry
         .dispatch(
             &host,
-            "dev.glimpse.archive",
-            &zip_path,
-            zip_view.session_state.clone(),
-            "preview_entry",
-            Some("inner/hello.txt".into()),
-            &en_ctx,
+            DispatchArgs {
+                plugin_id: "dev.glimpse.archive",
+                path: &zip_path,
+                session_state: zip_view.session_state.clone(),
+                event_id: "preview_entry",
+                payload: Some("inner/hello.txt".into()),
+                ctx: &en_ctx,
+            },
             &cancel,
         )
         .unwrap();
@@ -358,7 +363,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
         .unwrap();
     fs::write(&png_path, &png_bytes).unwrap();
     let (_, png_view) = registry
-        .open_with_fallback(&host, &core, &png_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &png_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(png_view.plugin_id, "dev.glimpse.image");
     assert!(
@@ -376,7 +381,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     )
     .unwrap();
     let (_, svg_view) = registry
-        .open_with_fallback(&host, &core, &simple_svg, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &simple_svg, 4, &en_ctx, &cancel)
         .unwrap();
     assert!(matches!(
         svg_view.body,
@@ -407,7 +412,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     wav.extend_from_slice(&[0u8; 4]);
     fs::write(&wav_path, wav).unwrap();
     let (_, audio_view) = registry
-        .open_with_fallback(&host, &core, &wav_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &wav_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(audio_view.plugin_id, "dev.glimpse.media");
     assert_eq!(
@@ -436,7 +441,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     mp4.extend_from_slice(b"ftypisom\0\0\x02\0isom");
     fs::write(&mp4_path, mp4).unwrap();
     let (_, video_view) = registry
-        .open_with_fallback(&host, &core, &mp4_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &mp4_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(video_view.plugin_id, "dev.glimpse.media");
     assert_eq!(
@@ -463,7 +468,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     let rtf_path = fixtures.join("memo.rtf");
     fs::write(&rtf_path, r"{\rtf1\ansi Hello Office}").unwrap();
     let (_, office_view) = registry
-        .open_with_fallback(&host, &core, &rtf_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &rtf_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(office_view.plugin_id, "dev.glimpse.office");
 
@@ -471,7 +476,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     let cbz_path = fixtures.join("manga.cbz");
     write_zip(&cbz_path, &[("01.png", &png_bytes), ("02.png", &png_bytes)]);
     let (_, comic_view) = registry
-        .open_with_fallback(&host, &core, &cbz_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &cbz_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(
         comic_view.plugin_id, "dev.glimpse.ebook",
@@ -498,7 +503,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
             .unwrap();
     }
     let (_, db_view) = registry
-        .open_with_fallback(&host, &core, &db_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &db_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(db_view.plugin_id, "dev.glimpse.database");
     assert!(db_view.left_sidebar.is_some());
@@ -511,7 +516,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     )
     .unwrap();
     let (_, mail_view) = registry
-        .open_with_fallback(&host, &core, &eml_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &eml_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(mail_view.plugin_id, "dev.glimpse.mail");
     assert_eq!(mail_view.title, "Hi");
@@ -522,7 +527,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     stl[80..84].copy_from_slice(&1u32.to_le_bytes());
     fs::write(&stl_path, stl).unwrap();
     let (_, m3d_view) = registry
-        .open_with_fallback(&host, &core, &stl_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &stl_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(m3d_view.plugin_id, "dev.glimpse.model3d");
     assert!(matches!(m3d_view.body, UiNode::WebFrame { .. }));
@@ -543,7 +548,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
         )],
     );
     let (_, pkg_view) = registry
-        .open_with_fallback(&host, &core, &msix_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &msix_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(
         pkg_view.plugin_id, "dev.glimpse.package",
@@ -555,7 +560,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     let wasm_path = fixtures.join("mod.wasm");
     fs::write(&wasm_path, [0x00, b'a', b's', b'm', 1, 0, 0, 0]).unwrap();
     let (_, bin_view) = registry
-        .open_with_fallback(&host, &core, &wasm_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &wasm_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(bin_view.plugin_id, "dev.glimpse.binary");
 
@@ -563,7 +568,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     let srt_path = fixtures.join("subs.srt");
     fs::write(&srt_path, "1\n00:00:01,000 --> 00:00:02,000\nHello\n").unwrap();
     let (_, util_view) = registry
-        .open_with_fallback(&host, &core, &srt_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &srt_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(util_view.plugin_id, "dev.glimpse.utility");
 
@@ -575,20 +580,20 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     )
     .unwrap();
     let (_, des_view) = registry
-        .open_with_fallback(&host, &core, &lottie_path, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &lottie_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(des_view.plugin_id, "dev.glimpse.design");
 
     let bad_pdf = fixtures.join("broken.pdf");
     fs::write(&bad_pdf, b"%PDF-1.4\n/Encrypt\ncorrupted").unwrap();
     let (_, pdf_view) = registry
-        .open_with_fallback(&host, &core, &bad_pdf, 4, &en_ctx, &cancel)
+        .open_with_fallback(&host, &bad_pdf, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(pdf_view.plugin_id, "dev.glimpse.pdf");
 
     let bad_font = fixtures.join("broken.woff2");
     fs::write(&bad_font, b"wOF2corrupted").unwrap();
-    let _ = registry.open_with_fallback(&host, &core, &bad_font, 4, &en_ctx, &cancel);
+    let _ = registry.open_with_fallback(&host, &bad_font, 4, &en_ctx, &cancel);
 
     let _ = fs::remove_dir_all(&tmp);
 }

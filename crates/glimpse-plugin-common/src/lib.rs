@@ -4,10 +4,12 @@
 //! automatic text decoding, Zip-Bomb-safe ZIP reading, common GPUI widgets,
 //! unified WebView HTML/MediaPlayer shells, and pure-Rust media container probing.
 
+pub mod html_util;
 pub mod i18n;
 pub mod io;
 #[cfg(feature = "media-meta")]
 pub mod media_meta;
+pub mod richtext;
 pub mod tree;
 pub mod ui;
 pub mod webview;

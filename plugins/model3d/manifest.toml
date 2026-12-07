@@ -1,6 +1,6 @@
 id = "dev.glimpse.model3d"
 name = "3D Model Viewer"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 description = "Offline Three.js PBR & skeletal animation 3D previewer (GLB, GLTF, VRM, OBJ, STL, PLY, 3MF, FBX, DAE) plus pure-Rust DXF CAD projection and geometry Inspector"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

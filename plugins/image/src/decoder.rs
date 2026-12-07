@@ -475,48 +475,8 @@ pub fn open_image(
             toast: None,
         });
         v.header_items.push(svg_mode_item("source"));
-        v.header_items.push(HeaderItem::Button {
-            id: "wrap".to_string(),
-            icon: Some(IconToken::TextWrap),
-            custom_svg: None,
-            label: None,
-            tooltip: Some(
-                tr(
-                    locale,
-                    "切换自动换行",
-                    "切換自動換行",
-                    "折り返し切替",
-                    "Toggle Word Wrap",
-                )
-                .to_string(),
-            ),
-            active: false,
-            primary: false,
-            disabled: false,
-            binding: None,
-            action: EventTarget::host(HostEffect::ToggleWordWrap),
-        });
-        v.header_items.push(HeaderItem::Button {
-            id: "minimap".to_string(),
-            icon: Some(IconToken::Map),
-            custom_svg: None,
-            label: None,
-            tooltip: Some(
-                tr(
-                    locale,
-                    "切换迷你地图",
-                    "切換迷你地圖",
-                    "ミニマップ切替",
-                    "Toggle Minimap",
-                )
-                .to_string(),
-            ),
-            active: false,
-            primary: false,
-            disabled: false,
-            binding: None,
-            action: EventTarget::host(HostEffect::ToggleMinimap),
-        });
+        v.header_items
+            .extend(glimpse_plugin_common::ui::source_toolbar_items(locale));
         v
     } else if use_browser_svg {
         let html = build_interactive_svg_html(
@@ -568,30 +528,20 @@ pub fn open_image(
                 script: "window.__glimpseZoom && window.__glimpseZoom(1);".to_string(),
             }),
         });
-        v.header_items.push(HeaderItem::Button {
-            id: "rotate".to_string(),
-            icon: Some(IconToken::RotateCw),
-            custom_svg: None,
-            label: None,
-            tooltip: Some(rotate_tip.to_string()),
-            active: false,
-            primary: false,
-            disabled: false,
-            binding: None,
-            action: EventTarget::plugin("rotate_cw"),
-        });
-        v.header_items.push(HeaderItem::Button {
-            id: "checkerboard".to_string(),
-            icon: Some(IconToken::Grid2x2),
-            custom_svg: None,
-            label: None,
-            tooltip: Some(checker_tip.to_string()),
-            active: effective_checkerboard,
-            primary: false,
-            disabled: false,
-            binding: None,
-            action: EventTarget::plugin("toggle_checkerboard"),
-        });
+        v.header_items.push(HeaderItem::icon_btn(
+            "rotate",
+            IconToken::RotateCw,
+            rotate_tip,
+            false,
+            EventTarget::plugin("rotate_cw"),
+        ));
+        v.header_items.push(HeaderItem::icon_btn(
+            "checkerboard",
+            IconToken::Grid2x2,
+            checker_tip,
+            effective_checkerboard,
+            EventTarget::plugin("toggle_checkerboard"),
+        ));
         v
     } else {
         let body = UiNode::MediaStage {
@@ -676,7 +626,6 @@ pub fn open_image(
         v.header_items.push(HeaderItem::Button {
             id: "img-1to1".to_string(),
             icon: None,
-            custom_svg: None,
             label: Some("1:1".to_string()),
             tooltip: Some(one_to_one_tip.to_string()),
             active: false,
@@ -685,56 +634,36 @@ pub fn open_image(
             binding: None,
             action: one_to_one_action.clone(),
         });
-        v.header_items.push(HeaderItem::Button {
-            id: "rotate".to_string(),
-            icon: Some(IconToken::RotateCw),
-            custom_svg: None,
-            label: None,
-            tooltip: Some(rotate_tip.to_string()),
-            active: false,
-            primary: false,
-            disabled: false,
-            binding: None,
-            action: rotate_action.clone(),
-        });
-        v.header_items.push(HeaderItem::Button {
-            id: "flip-h".to_string(),
-            icon: Some(IconToken::FlipHorizontal),
-            custom_svg: None,
-            label: None,
-            tooltip: Some(flip_h_tip.to_string()),
-            active: false,
-            primary: false,
-            disabled: false,
-            binding: None,
-            action: flip_h_action.clone(),
-        });
-        v.header_items.push(HeaderItem::Button {
-            id: "flip-v".to_string(),
-            icon: Some(IconToken::FlipVertical),
-            custom_svg: None,
-            label: None,
-            tooltip: Some(flip_v_tip.to_string()),
-            active: false,
-            primary: false,
-            disabled: false,
-            binding: None,
-            action: flip_v_action.clone(),
-        });
-        v.header_items.push(HeaderItem::Button {
-            id: "checkerboard".to_string(),
-            icon: Some(IconToken::Grid2x2),
-            custom_svg: None,
-            label: None,
-            tooltip: Some(checker_tip.to_string()),
-            active: effective_checkerboard,
-            primary: false,
-            disabled: false,
-            binding: None,
-            action: EventTarget::host(HostEffect::MediaToggleCheckerboard {
+        v.header_items.push(HeaderItem::icon_btn(
+            "rotate",
+            IconToken::RotateCw,
+            rotate_tip,
+            false,
+            rotate_action.clone(),
+        ));
+        v.header_items.push(HeaderItem::icon_btn(
+            "flip-h",
+            IconToken::FlipHorizontal,
+            flip_h_tip,
+            false,
+            flip_h_action.clone(),
+        ));
+        v.header_items.push(HeaderItem::icon_btn(
+            "flip-v",
+            IconToken::FlipVertical,
+            flip_v_tip,
+            false,
+            flip_v_action.clone(),
+        ));
+        v.header_items.push(HeaderItem::icon_btn(
+            "checkerboard",
+            IconToken::Grid2x2,
+            checker_tip,
+            effective_checkerboard,
+            EventTarget::host(HostEffect::MediaToggleCheckerboard {
                 media_id: "img-main".to_string(),
             }),
-        });
+        ));
 
         v.context_menu.push(ContextMenuItem::Action {
             label: tr(locale, "复制图片", "複製圖片", "画像をコピー", "Copy Image").to_string(),

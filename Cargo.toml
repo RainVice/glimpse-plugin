@@ -27,7 +27,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -39,9 +39,9 @@ serde_json = "1.0"
 glimpse-plugin-common = { path = "crates/glimpse-plugin-common" }
 
 # Core SDK & v2 microkernel plugin host pinned to verified RainVice/glimpse commit
-glimpse-core = { git = "https://github.com/RainVice/glimpse", rev = "a287e322609a01a235ada326bb2884edcb55a0b2" }
-glimpse-plugin-sdk = { git = "https://github.com/RainVice/glimpse", rev = "a287e322609a01a235ada326bb2884edcb55a0b2" }
-glimpse-plugin = { git = "https://github.com/RainVice/glimpse", rev = "a287e322609a01a235ada326bb2884edcb55a0b2" }
+glimpse-core = { git = "https://github.com/RainVice/glimpse", rev = "deedefdb98dd228420c95c67a14859d1dc8dd293" }
+glimpse-plugin-sdk = { git = "https://github.com/RainVice/glimpse", rev = "deedefdb98dd228420c95c67a14859d1dc8dd293" }
+glimpse-plugin = { git = "https://github.com/RainVice/glimpse", rev = "deedefdb98dd228420c95c67a14859d1dc8dd293" }
 
 # Pure-Rust format decoding, syntax highlighting (ONLY used by plugins/highlight), formatting & Mermaid SVG rendering
 two-face = { version = "0.5", default-features = false, features = ["syntect-default-fancy"] }
@@ -49,7 +49,6 @@ mermaid-svg = "0.8"
 pulldown-cmark = "0.13"
 chardetng = "0.1"
 encoding_rs = "0.8"
-memmap2 = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "qoi", "tga", "hdr", "dds", "ff", "pnm", "exr"] }
 oxideav-avif = "0.0.18"
 heic-rs = "0.1.5"

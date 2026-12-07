@@ -238,135 +238,107 @@ fn decode_iso_name(raw: &[u8], joliet: bool) -> String {
     stripped.trim_end_matches('.').to_string()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn walk_iso_dir(
-    file: &mut File,
-    lba: u32,
-    size: u32,
+struct IsoWalker<'a> {
+    file: &'a mut File,
     joliet: bool,
-    prefix: &str,
-    depth: usize,
     max_entries: usize,
-    entries: &mut Vec<ArchiveEntry>,
-    total_entries: &mut usize,
-    total_bytes: &mut u64,
-    find_target: Option<&str>,
-    found: &mut Option<IsoFileLoc>,
-    cancel: &CancelToken,
-) -> Result<()> {
-    if depth > MAX_ISO_DIR_DEPTH || size == 0 || size > 16 * 1024 * 1024 {
-        return Ok(());
-    }
-    if cancel.is_cancelled() {
-        bail!("iso scan cancelled");
-    }
-    file.seek(SeekFrom::Start(u64::from(lba) * ISO_SECTOR_SIZE))?;
-    let mut buf = vec![0u8; size as usize];
-    file.read_exact(&mut buf)?;
+    entries: Vec<ArchiveEntry>,
+    total_entries: usize,
+    total_bytes: u64,
+    find_target: Option<&'a str>,
+    found: Option<IsoFileLoc>,
+    cancel: &'a CancelToken,
+}
 
-    let mut pos = 0usize;
-    while pos < buf.len() {
-        let rec_len = buf[pos] as usize;
-        if rec_len == 0 {
-            // Advance to next 2048-byte sector boundary
-            let next_sector = ((pos / 2048) + 1) * 2048;
-            if next_sector <= pos || next_sector >= buf.len() {
+impl IsoWalker<'_> {
+    fn walk_dir(&mut self, lba: u32, size: u32, prefix: &str, depth: usize) -> Result<()> {
+        if depth > MAX_ISO_DIR_DEPTH || size == 0 || size > 16 * 1024 * 1024 {
+            return Ok(());
+        }
+        if self.cancel.is_cancelled() {
+            bail!("iso scan cancelled");
+        }
+        self.file
+            .seek(SeekFrom::Start(u64::from(lba) * ISO_SECTOR_SIZE))?;
+        let mut buf = vec![0u8; size as usize];
+        self.file.read_exact(&mut buf)?;
+
+        let mut pos = 0usize;
+        while pos < buf.len() {
+            let rec_len = buf[pos] as usize;
+            if rec_len == 0 {
+                // Advance to next 2048-byte sector boundary
+                let next_sector = ((pos / 2048) + 1) * 2048;
+                if next_sector <= pos || next_sector >= buf.len() {
+                    break;
+                }
+                pos = next_sector;
+                continue;
+            }
+            if rec_len < 34 || pos + rec_len > buf.len() {
                 break;
             }
-            pos = next_sector;
-            continue;
-        }
-        if rec_len < 34 || pos + rec_len > buf.len() {
-            break;
-        }
-        let rec = &buf[pos..pos + rec_len];
-        let ext_lba = u32::from_le_bytes(rec[2..6].try_into().unwrap());
-        let data_len = u32::from_le_bytes(rec[10..14].try_into().unwrap());
-        let flags = rec[25];
-        let name_len = rec[32] as usize;
-        pos += rec_len;
+            let rec = &buf[pos..pos + rec_len];
+            let ext_lba = u32::from_le_bytes(rec[2..6].try_into().unwrap());
+            let data_len = u32::from_le_bytes(rec[10..14].try_into().unwrap());
+            let flags = rec[25];
+            let name_len = rec[32] as usize;
+            pos += rec_len;
 
-        if 33 + name_len > rec.len() || name_len == 0 {
-            continue;
-        }
-        let raw_name = &rec[33..33 + name_len];
-        // Skip `.` (0x00) and `..` (0x01)
-        if raw_name == [0x00] || raw_name == [0x01] {
-            continue;
-        }
-        let name = decode_iso_name(raw_name, joliet);
-        if name.is_empty() {
-            continue;
-        }
-        let full = if prefix.is_empty() {
-            name
-        } else {
-            format!("{prefix}/{name}")
-        };
-        let is_dir = (flags & 0x02) != 0;
-
-        if let Some(target) = find_target {
-            if !is_dir && full == target {
-                *found = Some(IsoFileLoc {
-                    lba: ext_lba,
-                    size: data_len,
-                });
-                return Ok(());
+            if 33 + name_len > rec.len() || name_len == 0 {
+                continue;
             }
-            if is_dir && target.starts_with(&format!("{full}/")) {
-                walk_iso_dir(
-                    file,
-                    ext_lba,
-                    data_len,
-                    joliet,
-                    &full,
-                    depth + 1,
-                    max_entries,
-                    entries,
-                    total_entries,
-                    total_bytes,
-                    find_target,
-                    found,
-                    cancel,
-                )?;
-                if found.is_some() {
+            let raw_name = &rec[33..33 + name_len];
+            // Skip `.` (0x00) and `..` (0x01)
+            if raw_name == [0x00] || raw_name == [0x01] {
+                continue;
+            }
+            let name = decode_iso_name(raw_name, self.joliet);
+            if name.is_empty() {
+                continue;
+            }
+            let full = if prefix.is_empty() {
+                name
+            } else {
+                format!("{prefix}/{name}")
+            };
+            let is_dir = (flags & 0x02) != 0;
+
+            if let Some(target) = self.find_target {
+                if !is_dir && full == target {
+                    self.found = Some(IsoFileLoc {
+                        lba: ext_lba,
+                        size: data_len,
+                    });
                     return Ok(());
                 }
+                if is_dir && target.starts_with(&format!("{full}/")) {
+                    self.walk_dir(ext_lba, data_len, &full, depth + 1)?;
+                    if self.found.is_some() {
+                        return Ok(());
+                    }
+                }
+                continue;
             }
-            continue;
-        }
 
-        *total_entries += 1;
-        if !is_dir {
-            *total_bytes = total_bytes.saturating_add(u64::from(data_len));
+            self.total_entries += 1;
+            if !is_dir {
+                self.total_bytes = self.total_bytes.saturating_add(u64::from(data_len));
+            }
+            if self.entries.len() < self.max_entries {
+                self.entries.push(ArchiveEntry {
+                    path: full.clone(),
+                    is_dir,
+                    uncompressed_size: if is_dir { 0 } else { u64::from(data_len) },
+                    compressed_size: if is_dir { 0 } else { u64::from(data_len) },
+                });
+            }
+            if is_dir && self.total_entries < self.max_entries * 4 {
+                self.walk_dir(ext_lba, data_len, &full, depth + 1)?;
+            }
         }
-        if entries.len() < max_entries {
-            entries.push(ArchiveEntry {
-                path: full.clone(),
-                is_dir,
-                uncompressed_size: if is_dir { 0 } else { u64::from(data_len) },
-                compressed_size: if is_dir { 0 } else { u64::from(data_len) },
-            });
-        }
-        if is_dir && *total_entries < max_entries * 4 {
-            walk_iso_dir(
-                file,
-                ext_lba,
-                data_len,
-                joliet,
-                &full,
-                depth + 1,
-                max_entries,
-                entries,
-                total_entries,
-                total_bytes,
-                None,
-                found,
-                cancel,
-            )?;
-        }
+        Ok(())
     }
-    Ok(())
 }
 
 pub fn read_iso(
@@ -376,26 +348,19 @@ pub fn read_iso(
 ) -> Result<(Vec<ArchiveEntry>, usize, u64)> {
     let mut file = File::open(path)?;
     let (root_lba, root_size, joliet) = find_iso_root_dir(&mut file)?;
-    let mut entries = Vec::new();
-    let mut total_entries = 0usize;
-    let mut total_bytes = 0u64;
-    let mut found = None;
-    walk_iso_dir(
-        &mut file,
-        root_lba,
-        root_size,
+    let mut walker = IsoWalker {
+        file: &mut file,
         joliet,
-        "",
-        0,
         max_entries,
-        &mut entries,
-        &mut total_entries,
-        &mut total_bytes,
-        None,
-        &mut found,
+        entries: Vec::new(),
+        total_entries: 0,
+        total_bytes: 0,
+        find_target: None,
+        found: None,
         cancel,
-    )?;
-    Ok((entries, total_entries, total_bytes))
+    };
+    walker.walk_dir(root_lba, root_size, "", 0)?;
+    Ok((walker.entries, walker.total_entries, walker.total_bytes))
 }
 
 pub fn extract_iso_entry(
@@ -406,26 +371,22 @@ pub fn extract_iso_entry(
 ) -> Result<()> {
     let mut file = File::open(archive_path)?;
     let (root_lba, root_size, joliet) = find_iso_root_dir(&mut file)?;
-    let mut entries = Vec::new();
-    let mut total = 0;
-    let mut bytes = 0;
-    let mut found = None;
-    walk_iso_dir(
-        &mut file,
-        root_lba,
-        root_size,
+    let cancel = CancelToken::new();
+    let mut walker = IsoWalker {
+        file: &mut file,
         joliet,
-        "",
-        0,
-        1,
-        &mut entries,
-        &mut total,
-        &mut bytes,
-        Some(entry_path),
-        &mut found,
-        &CancelToken::new(),
-    )?;
-    let loc = found.ok_or_else(|| anyhow::anyhow!("ISO entry `{entry_path}` not found"))?;
+        max_entries: 1,
+        entries: Vec::new(),
+        total_entries: 0,
+        total_bytes: 0,
+        find_target: Some(entry_path),
+        found: None,
+        cancel: &cancel,
+    };
+    walker.walk_dir(root_lba, root_size, "", 0)?;
+    let loc = walker
+        .found
+        .ok_or_else(|| anyhow::anyhow!("ISO entry `{entry_path}` not found"))?;
     if u64::from(loc.size) > max_bytes {
         bail!("ISO entry exceeds preview size limit");
     }

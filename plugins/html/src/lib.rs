@@ -1,4 +1,7 @@
 mod decoder;
+mod dom;
+mod mhtml;
+mod shortcuts;
 
 use anyhow::{Result, bail};
 use glimpse_plugin_common::DispatchOutcome;

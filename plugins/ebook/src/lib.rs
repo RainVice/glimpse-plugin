@@ -10,8 +10,8 @@ use glimpse_plugin_common::{
 };
 use glimpse_plugin_sdk::{
     CancelToken, DefaultCopy, EventTarget, FileProbe, HostBridge, IconToken, InlineSpan, ListItem,
-    Locale, MediaSource, PluginView, RenderContext, SidebarSlot, StatusItem, TextSize, TextWeight,
-    UiNode, UiTone, format_bytes, spans_plain_text,
+    Locale, MediaSource, PluginView, RenderContext, StatusItem, TextSize, TextWeight, UiNode,
+    UiTone, format_bytes, spans_plain_text,
 };
 use html_blocks::{BookBlock, BookRenderData};
 use serde::{Deserialize, Serialize};
@@ -359,24 +359,15 @@ fn build_book_view(
                 },
             })
             .collect();
-        view.left_sidebar = Some(SidebarSlot {
-            id: "ebook-toc".to_string(),
-            title: Some(tr(locale, "章节目录", "章節目錄", "目次", "Chapters").to_string()),
-            default_width: 228.0,
-            min_width: 150.0,
-            max_width: 340.0,
-            default_open: true,
-            body: Box::new(UiNode::VirtualList {
-                id: "ebook-toc-list".to_string(),
-                items: toc_items,
-                fixed_item_height: Some(28.0),
-                empty_message: None,
-                max_content_width: None,
-                padding_x: Some(8.0),
-                padding_y: Some(6.0),
-                item_gap: Some(1.0),
-            }),
-        });
+        view.left_sidebar = Some(glimpse_plugin_common::ui::outline_sidebar(
+            "ebook-toc",
+            "ebook-toc-list",
+            tr(locale, "章节目录", "章節目錄", "目次", "Chapters"),
+            228.0,
+            340.0,
+            toc_items,
+            None,
+        ));
     }
 
     if chapter_count > 1 {

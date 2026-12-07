@@ -1,7 +1,72 @@
 use glimpse_plugin_sdk::{
-    Align, Direction, EventTarget, HeaderItem, IconToken, InspectorField, InspectorSection,
-    Justify, SurfaceStyle, TextSize, TextWeight, UiNode, UiTone,
+    Align, Direction, EventTarget, HeaderItem, HostEffect, IconToken, InspectorField,
+    InspectorSection, Justify, ListItem, Locale, SidebarSlot, SurfaceStyle, TextSize, TextWeight,
+    UiNode, UiTone,
 };
+
+use crate::tr;
+
+/// Standardized Word-Wrap + Minimap header toggle buttons shared by all source/text views.
+pub fn source_toolbar_items(locale: Locale) -> [HeaderItem; 2] {
+    [
+        HeaderItem::icon_btn(
+            "wrap",
+            IconToken::TextWrap,
+            tr(
+                locale,
+                "切换自动换行 (Alt+Z)",
+                "切換自動換行 (Alt+Z)",
+                "折り返し切替 (Alt+Z)",
+                "Toggle Word Wrap (Alt+Z)",
+            ),
+            false,
+            EventTarget::host(HostEffect::ToggleWordWrap),
+        ),
+        HeaderItem::icon_btn(
+            "minimap",
+            IconToken::Map,
+            tr(
+                locale,
+                "切换迷你地图",
+                "切換迷你地圖",
+                "ミニマップ切替",
+                "Toggle Minimap",
+            ),
+            false,
+            EventTarget::host(HostEffect::ToggleMinimap),
+        ),
+    ]
+}
+
+/// Standardized collapsible left outline/TOC sidebar backed by a fixed-height `VirtualList`.
+pub fn outline_sidebar(
+    id: impl Into<String>,
+    list_id: impl Into<String>,
+    title: impl Into<String>,
+    default_width: f32,
+    max_width: f32,
+    items: Vec<ListItem>,
+    empty_message: Option<String>,
+) -> SidebarSlot {
+    SidebarSlot {
+        id: id.into(),
+        title: Some(title.into()),
+        default_width,
+        min_width: 150.0,
+        max_width,
+        default_open: true,
+        body: Box::new(UiNode::VirtualList {
+            id: list_id.into(),
+            items,
+            fixed_item_height: Some(28.0),
+            empty_message,
+            max_content_width: None,
+            padding_x: Some(8.0),
+            padding_y: Some(6.0),
+            item_gap: Some(1.0),
+        }),
+    }
+}
 
 /// Centered, clean Islands notice card (used for empty states, encrypted files, or fallback notices).
 pub fn notice_card(

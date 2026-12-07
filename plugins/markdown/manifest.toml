@@ -1,6 +1,6 @@
 id = "dev.glimpse.markdown"
 name = "Markdown & Diagrams Viewer"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 description = "Rich Markdown, LaTeX math SVG, Mermaid/Draw.io/Graphviz/PlantUML diagrams, Jupyter Notebooks (.ipynb), AsciiDoc, and reStructuredText preview"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

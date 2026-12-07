@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use glimpse_plugin_sdk::{
-    Align, Direction, EventTarget, GridCell, GridRow, IconToken, Justify, Locale, SurfaceStyle,
-    TextSize, TextWeight, UiNode, UiTone, format_bytes,
+    EventTarget, GridCell, GridRow, IconToken, Locale, TextSize, TextWeight, UiNode, UiTone,
+    format_bytes,
 };
 
 /// Normalized input record for [`build_dir_tree`].
@@ -136,18 +136,7 @@ fn flatten_recursive(
         let is_open = opts.expand_all || opts.expanded.contains(key.as_str());
         let child_count = child.dirs.len() + child.files.len();
 
-        let name_node = UiNode::Stack {
-            direction: Direction::Row,
-            gap: 6.0,
-            padding: 0.0,
-            align: Align::Center,
-            justify: Justify::Start,
-            surface: SurfaceStyle::None,
-            border: false,
-            rounded: false,
-            fill: false,
-            max_width: None,
-            children: vec![
+        let name_node = UiNode::row(6.0, vec![
                 UiNode::Icon {
                     icon: if is_open {
                         IconToken::ChevronDown
@@ -176,8 +165,7 @@ fn flatten_recursive(
                     selectable: false,
                     truncate: true,
                 },
-            ],
-        };
+            ]);
 
         let count_label = match opts.locale {
             Locale::ZhCn => format!("{child_count} 项"),
@@ -218,18 +206,7 @@ fn flatten_recursive(
     files.sort_by(|a, b| crate::io::natural_cmp(&a.0, &b.0));
     for (leaf, entry) in files {
         let is_selected = opts.selected_path == Some(entry.path.as_str());
-        let name_node = UiNode::Stack {
-            direction: Direction::Row,
-            gap: 6.0,
-            padding: 0.0,
-            align: Align::Center,
-            justify: Justify::Start,
-            surface: SurfaceStyle::None,
-            border: false,
-            rounded: false,
-            fill: false,
-            max_width: None,
-            children: vec![
+        let name_node = UiNode::row(6.0, vec![
                 UiNode::Icon {
                     icon: icon_for_filename(&leaf),
                     size: 13.0,
@@ -245,8 +222,7 @@ fn flatten_recursive(
                     selectable: false,
                     truncate: true,
                 },
-            ],
-        };
+            ]);
 
         let mut file_cells = vec![
             GridCell::Node {

@@ -462,7 +462,6 @@ pub fn open_archive(
                     } else {
                         IconToken::FolderOpen
                     }),
-                    custom_svg: None,
                     tooltip: Some(s.toggle_tree_tip.to_string()),
                     primary: false,
                     active: false,
@@ -566,7 +565,6 @@ pub fn open_archive(
         view.header_items.push(HeaderItem::Button {
             id: "archive-save-entry".to_string(),
             icon: Some(IconToken::Download),
-            custom_svg: None,
             label: Some(
                 tr(locale, "另存为", "另存新檔", "名前を付けて保存", "Save As").to_string(),
             ),
@@ -590,7 +588,6 @@ pub fn open_archive(
         } else {
             IconToken::FolderOpen
         }),
-        custom_svg: None,
         label: Some(if session.expand_all {
             s.collapse_all.to_string()
         } else {

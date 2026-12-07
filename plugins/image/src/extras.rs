@@ -218,18 +218,22 @@ pub fn decode_aseprite_first_frame(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32, u
                         };
                         if let Some(px) = raw_pixels {
                             blit_ase_cel(
-                                &mut canvas,
-                                width,
-                                height,
-                                &px,
-                                cw,
-                                ch,
-                                cel_x,
-                                cel_y,
-                                color_depth,
-                                opacity,
-                                transparent_idx,
-                                &palette,
+                                &mut AseCanvas {
+                                    pixels: &mut canvas,
+                                    width,
+                                    height,
+                                    color_depth,
+                                    transparent_idx,
+                                    palette: &palette,
+                                },
+                                &AseCel {
+                                    pixels: &px,
+                                    width: cw,
+                                    height: ch,
+                                    x: cel_x,
+                                    y: cel_y,
+                                    opacity,
+                                },
                             );
                         }
                     }
@@ -247,56 +251,60 @@ pub fn decode_aseprite_first_frame(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32, u
     Ok((png.into_inner(), width, height, frames))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn blit_ase_cel(
-    canvas: &mut [u8],
-    w: u32,
-    h: u32,
-    px: &[u8],
-    cw: u32,
-    ch: u32,
-    cel_x: i32,
-    cel_y: i32,
+struct AseCanvas<'a> {
+    pixels: &'a mut [u8],
+    width: u32,
+    height: u32,
     color_depth: u16,
-    opacity: u8,
     transparent_idx: u8,
-    palette: &[[u8; 4]],
-) {
-    let bpp = (color_depth / 8).max(1) as usize;
-    for y in 0..ch {
-        let dy = cel_y + y as i32;
-        if dy < 0 || dy >= h as i32 {
+    palette: &'a [[u8; 4]],
+}
+
+struct AseCel<'a> {
+    pixels: &'a [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    opacity: u8,
+}
+
+fn blit_ase_cel(canvas: &mut AseCanvas<'_>, cel: &AseCel<'_>) {
+    let bpp = (canvas.color_depth / 8).max(1) as usize;
+    for y in 0..cel.height {
+        let dy = cel.y + y as i32;
+        if dy < 0 || dy >= canvas.height as i32 {
             continue;
         }
-        for x in 0..cw {
-            let dx = cel_x + x as i32;
-            if dx < 0 || dx >= w as i32 {
+        for x in 0..cel.width {
+            let dx = cel.x + x as i32;
+            if dx < 0 || dx >= canvas.width as i32 {
                 continue;
             }
-            let si = ((y * cw + x) as usize) * bpp;
-            let Some(src) = px.get(si..si + bpp) else {
+            let si = ((y * cel.width + x) as usize) * bpp;
+            let Some(src) = cel.pixels.get(si..si + bpp) else {
                 continue;
             };
-            let [r, g, b, mut a] = match color_depth {
+            let [r, g, b, mut a] = match canvas.color_depth {
                 32 => [src[0], src[1], src[2], src[3]],
                 16 => [src[0], src[0], src[0], src[1]],
                 8 => {
                     let idx = src[0];
-                    if idx == transparent_idx {
+                    if idx == canvas.transparent_idx {
                         [0, 0, 0, 0]
                     } else {
-                        palette[idx as usize]
+                        canvas.palette[idx as usize]
                     }
                 }
                 _ => [0, 0, 0, 0],
             };
-            a = ((a as u16 * opacity as u16) / 255) as u8;
+            a = ((a as u16 * cel.opacity as u16) / 255) as u8;
             if a == 0 {
                 continue;
             }
-            let di = ((dy as u32 * w + dx as u32) as usize) * 4;
+            let di = ((dy as u32 * canvas.width + dx as u32) as usize) * 4;
             let sa = a as f32 / 255.0;
-            let da = canvas[di + 3] as f32 / 255.0;
+            let da = canvas.pixels[di + 3] as f32 / 255.0;
             let out_a = sa + da * (1.0 - sa);
             if out_a > 0.0 {
                 let blend = |sc: u8, dc: u8| -> u8 {
@@ -304,10 +312,10 @@ fn blit_ase_cel(
                         .round()
                         .clamp(0.0, 255.0) as u8
                 };
-                canvas[di] = blend(r, canvas[di]);
-                canvas[di + 1] = blend(g, canvas[di + 1]);
-                canvas[di + 2] = blend(b, canvas[di + 2]);
-                canvas[di + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+                canvas.pixels[di] = blend(r, canvas.pixels[di]);
+                canvas.pixels[di + 1] = blend(g, canvas.pixels[di + 1]);
+                canvas.pixels[di + 2] = blend(b, canvas.pixels[di + 2]);
+                canvas.pixels[di + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
             }
         }
     }

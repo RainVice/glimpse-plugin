@@ -361,19 +361,7 @@ fn build_package_view(
                 tone: UiTone::Muted,
             });
         }
-        title_col.push(UiNode::Stack {
-            direction: Direction::Row,
-            gap: 6.0,
-            padding: 0.0,
-            align: Align::Center,
-            justify: Justify::Start,
-            surface: SurfaceStyle::None,
-            border: false,
-            rounded: false,
-            fill: false,
-            max_width: None,
-            children: badges,
-        });
+        title_col.push(UiNode::row(6.0, badges));
         hero_children.push(UiNode::Stack {
             direction: Direction::Column,
             gap: 4.0,
@@ -403,18 +391,7 @@ fn build_package_view(
         }];
 
         if let Some(desc) = &info.description {
-            cards.push(UiNode::Stack {
-                direction: Direction::Column,
-                gap: 6.0,
-                padding: 14.0,
-                align: Align::Stretch,
-                justify: Justify::Start,
-                surface: SurfaceStyle::Card,
-                border: true,
-                rounded: true,
-                fill: false,
-                max_width: None,
-                children: vec![UiNode::Text {
+            cards.push(UiNode::card(14.0, 6.0, vec![UiNode::Text {
                     text: desc.clone(),
                     size: TextSize::Md,
                     weight: TextWeight::Normal,
@@ -423,8 +400,7 @@ fn build_package_view(
                     font_family: None,
                     selectable: true,
                     truncate: false,
-                }],
-            });
+                }]));
         }
 
         if !info.permissions.is_empty() {
@@ -460,19 +436,7 @@ fn build_package_view(
                     truncate: true,
                 });
             }
-            cards.push(UiNode::Stack {
-                direction: Direction::Column,
-                gap: 4.0,
-                padding: 14.0,
-                align: Align::Stretch,
-                justify: Justify::Start,
-                surface: SurfaceStyle::Card,
-                border: true,
-                rounded: true,
-                fill: false,
-                max_width: None,
-                children: perm_nodes,
-            });
+            cards.push(UiNode::card(14.0, 4.0, perm_nodes));
         }
 
         UiNode::Scroll {
@@ -563,7 +527,6 @@ fn build_package_view(
             } else {
                 IconToken::FolderOpen
             }),
-            custom_svg: None,
             label: Some(label.to_string()),
             tooltip: Some(
                 tr(

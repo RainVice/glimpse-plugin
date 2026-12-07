@@ -609,12 +609,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "downcast-rs"
-version = "1.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
-
-[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -845,12 +839,6 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "foldhash"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
-
-[[package]]
-name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
@@ -927,7 +915,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f1218dedd5348c1b166ec3b8b3cbca49d2f527bd43b3fa072ea5123c523ed3f"
 dependencies = [
  "bytemuck",
- "foldhash 0.2.0",
+ "foldhash",
  "hashbrown 0.17.2",
  "log",
  "peniko",
@@ -939,8 +927,8 @@ dependencies = [
 
 [[package]]
 name = "glimpse-core"
-version = "1.0.0-alpha.10"
-source = "git+https://github.com/RainVice/glimpse?rev=a287e322609a01a235ada326bb2884edcb55a0b2#a287e322609a01a235ada326bb2884edcb55a0b2"
+version = "1.0.0-alpha.11"
+source = "git+https://github.com/RainVice/glimpse?rev=deedefdb98dd228420c95c67a14859d1dc8dd293#deedefdb98dd228420c95c67a14859d1dc8dd293"
 dependencies = [
  "anyhow",
  "infer",
@@ -952,8 +940,8 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin"
-version = "1.0.0-alpha.10"
-source = "git+https://github.com/RainVice/glimpse?rev=a287e322609a01a235ada326bb2884edcb55a0b2#a287e322609a01a235ada326bb2884edcb55a0b2"
+version = "1.0.0-alpha.11"
+source = "git+https://github.com/RainVice/glimpse?rev=deedefdb98dd228420c95c67a14859d1dc8dd293#deedefdb98dd228420c95c67a14859d1dc8dd293"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -961,13 +949,12 @@ dependencies = [
  "libloading",
  "serde_json",
  "tracing",
- "wasmi",
  "zip",
 ]
 
 [[package]]
 name = "glimpse-plugin-archive"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "bzip2-rs",
@@ -986,7 +973,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-binary"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1002,7 +989,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-common"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "chardetng",
@@ -1015,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-database"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1027,7 +1014,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-design"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1041,7 +1028,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-ebook"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1058,7 +1045,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-folder"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1069,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-font"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1082,7 +1069,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-formatter"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "glimpse-plugin-common",
  "glimpse-plugin-sdk",
@@ -1095,7 +1082,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-highlight"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "glimpse-core",
@@ -1106,7 +1093,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-html"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1117,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-image"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1134,7 +1121,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-mail"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "cfb 0.16.0",
@@ -1147,7 +1134,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-markdown"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1163,7 +1150,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-media"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1174,7 +1161,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-mediainfo"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1183,7 +1170,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-model3d"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1196,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-office"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "calamine",
@@ -1214,7 +1201,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-package"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "ar",
@@ -1235,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-pdf"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1248,8 +1235,8 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-sdk"
-version = "1.0.0-alpha.10"
-source = "git+https://github.com/RainVice/glimpse?rev=a287e322609a01a235ada326bb2884edcb55a0b2#a287e322609a01a235ada326bb2884edcb55a0b2"
+version = "1.0.0-alpha.11"
+source = "git+https://github.com/RainVice/glimpse?rev=deedefdb98dd228420c95c67a14859d1dc8dd293#deedefdb98dd228420c95c67a14859d1dc8dd293"
 dependencies = [
  "glimpse-core",
  "serde",
@@ -1258,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-tests"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "glimpse-core",
  "glimpse-plugin",
@@ -1271,17 +1258,16 @@ dependencies = [
 
 [[package]]
 name = "glimpse-plugin-text"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
  "glimpse-plugin-sdk",
- "memmap2",
 ]
 
 [[package]]
 name = "glimpse-plugin-utility"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 dependencies = [
  "anyhow",
  "glimpse-plugin-common",
@@ -1350,20 +1336,11 @@ checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
 
 [[package]]
 name = "hashbrown"
-version = "0.15.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
-dependencies = [
- "foldhash 0.1.5",
-]
-
-[[package]]
-name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
- "foldhash 0.2.0",
+ "foldhash",
 ]
 
 [[package]]
@@ -1657,12 +1634,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "libm"
-version = "0.2.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
-
-[[package]]
 name = "libsqlite3-sys"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1767,15 +1738,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
-name = "memmap2"
-version = "0.9.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "memoffset"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1839,12 +1801,6 @@ dependencies = [
  "num-traits",
  "pxfm",
 ]
-
-[[package]]
-name = "multi-stash"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "685a9ac4b61f4e728e1d2c6a7844609c16527aeb5e6c865915c08e619c16410f"
 
 [[package]]
 name = "multiversion"
@@ -2259,7 +2215,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bdaa4fffe9ff3ca2c353fa9729792805b9b3e324695ff5a081f860612e81b330"
 dependencies = [
  "bytemuck",
- "foldhash 0.2.0",
+ "foldhash",
  "font-types",
  "once_cell",
  "smallvec",
@@ -2573,12 +2529,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
-name = "spin"
-version = "0.9.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
-
-[[package]]
 name = "sqlformat"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2603,16 +2553,6 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
-
-[[package]]
-name = "string-interner"
-version = "0.18.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a3275464d7a9f2d4cac57c89c2ef96a8524dba2864c8d6f82e3980baf136f9b"
-dependencies = [
- "hashbrown 0.15.5",
- "serde",
-]
 
 [[package]]
 name = "syn"
@@ -3057,60 +2997,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "wasmi"
-version = "0.40.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a19af97fcb96045dd1d6b4d23e2b4abdbbe81723dbc5c9f016eb52145b320063"
-dependencies = [
- "arrayvec",
- "multi-stash",
- "smallvec",
- "spin",
- "wasmi_collections",
- "wasmi_core",
- "wasmi_ir",
- "wasmparser",
-]
-
-[[package]]
-name = "wasmi_collections"
-version = "0.40.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e80d6b275b1c922021939d561574bf376613493ae2b61c6963b15db0e8813562"
-dependencies = [
- "string-interner",
-]
-
-[[package]]
-name = "wasmi_core"
-version = "0.40.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a8c51482cc32d31c2c7ff211cd2bedd73c5bd057ba16a2ed0110e7a96097c33"
-dependencies = [
- "downcast-rs",
- "libm",
-]
-
-[[package]]
-name = "wasmi_ir"
-version = "0.40.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e431a14c186db59212a88516788bd68ed51f87aa1e08d1df742522867b5289a"
-dependencies = [
- "wasmi_core",
-]
-
-[[package]]
-name = "wasmparser"
-version = "0.221.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d06bfa36ab3ac2be0dee563380147a5b81ba10dd8885d7fbbc9eb574be67d185"
-dependencies = [
- "bitflags",
- "indexmap 2.14.2",
 ]
 
 [[package]]

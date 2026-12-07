@@ -199,7 +199,6 @@ window.__glimpseSaveScreenshot = function() {{
     view.header_items.push(HeaderItem::Button {
         id: "m3d-wire".to_string(),
         icon: Some(IconToken::Grid2x2),
-        custom_svg: None,
         label: Some(tr(locale, "线框", "線框", "ワイヤー", "Wireframe").to_string()),
         tooltip: Some("Toggle Wireframe (W)".to_string()),
         active: false,
@@ -211,7 +210,6 @@ window.__glimpseSaveScreenshot = function() {{
     view.header_items.push(HeaderItem::Button {
         id: "m3d-grid".to_string(),
         icon: Some(IconToken::LayoutGrid),
-        custom_svg: None,
         label: Some(tr(locale, "网格", "網格", "グリッド", "Grid").to_string()),
         tooltip: Some("Toggle Ground Grid (G)".to_string()),
         active: false,
@@ -220,32 +218,23 @@ window.__glimpseSaveScreenshot = function() {{
         binding: None,
         action: eval("window.__glimpse3d && window.__glimpse3d.toggleGrid()"),
     });
-    view.header_items.push(HeaderItem::Button {
-        id: "m3d-spin".to_string(),
-        icon: Some(IconToken::RotateCw),
-        custom_svg: None,
-        label: None,
-        tooltip: Some(
-            tr(
-                locale,
-                "切换自动旋转",
-                "切換自動旋轉",
-                "自動回転を切替",
-                "Toggle Auto-Rotate",
-            )
-            .to_string(),
+    view.header_items.push(HeaderItem::icon_btn(
+        "m3d-spin",
+        IconToken::RotateCw,
+        tr(
+            locale,
+            "切换自动旋转",
+            "切換自動旋轉",
+            "自動回転を切替",
+            "Toggle Auto-Rotate",
         ),
-        active: false,
-        primary: false,
-        disabled: false,
-        binding: None,
-        action: eval("window.__glimpse3d && window.__glimpse3d.toggleAutoRotate()"),
-    });
+        false,
+        eval("window.__glimpse3d && window.__glimpse3d.toggleAutoRotate()"),
+    ));
     if !meta.animations.is_empty() {
         view.header_items.push(HeaderItem::Button {
             id: "m3d-play".to_string(),
             icon: Some(IconToken::Play),
-            custom_svg: None,
             label: Some(tr(locale, "动画", "動畫", "再生", "Anim").to_string()),
             tooltip: Some("Play / Pause Animation (Space)".to_string()),
             active: false,
@@ -255,53 +244,35 @@ window.__glimpseSaveScreenshot = function() {{
             action: eval("window.__glimpse3d && window.__glimpse3d.togglePlay()"),
         });
         if meta.animations.len() > 1 {
-            view.header_items.push(HeaderItem::Button {
-                id: "m3d-next".to_string(),
-                icon: Some(IconToken::ChevronRight),
-                custom_svg: None,
-                label: None,
-                tooltip: Some("Next Animation Clip".to_string()),
-                active: false,
-                primary: false,
-                disabled: false,
-                binding: None,
-                action: eval("window.__glimpse3d && window.__glimpse3d.nextClip()"),
-            });
+            view.header_items.push(HeaderItem::icon_btn(
+                "m3d-next",
+                IconToken::ChevronRight,
+                "Next Animation Clip",
+                false,
+                eval("window.__glimpse3d && window.__glimpse3d.nextClip()"),
+            ));
         }
     }
-    view.header_items.push(HeaderItem::Button {
-        id: "m3d-screenshot".to_string(),
-        icon: Some(IconToken::Camera),
-        custom_svg: None,
-        label: None,
-        tooltip: Some(
-            tr(
-                locale,
-                "保存 3D 截图 (PNG)",
-                "儲存 3D 截圖 (PNG)",
-                "3D スクリーンショットを保存 (PNG)",
-                "Save 3D Screenshot (PNG)",
-            )
-            .to_string(),
+    view.header_items.push(HeaderItem::icon_btn(
+        "m3d-screenshot",
+        IconToken::Camera,
+        tr(
+            locale,
+            "保存 3D 截图 (PNG)",
+            "儲存 3D 截圖 (PNG)",
+            "3D スクリーンショットを保存 (PNG)",
+            "Save 3D Screenshot (PNG)",
         ),
-        active: false,
-        primary: false,
-        disabled: false,
-        binding: None,
-        action: eval("window.__glimpseSaveScreenshot && window.__glimpseSaveScreenshot()"),
-    });
-    view.header_items.push(HeaderItem::Button {
-        id: "m3d-reset".to_string(),
-        icon: Some(IconToken::Refresh),
-        custom_svg: None,
-        label: None,
-        tooltip: Some("Reset Camera (R)".to_string()),
-        active: false,
-        primary: false,
-        disabled: false,
-        binding: None,
-        action: eval("window.__glimpse3d && window.__glimpse3d.resetCamera()"),
-    });
+        false,
+        eval("window.__glimpseSaveScreenshot && window.__glimpseSaveScreenshot()"),
+    ));
+    view.header_items.push(HeaderItem::icon_btn(
+        "m3d-reset",
+        IconToken::Refresh,
+        "Reset Camera (R)",
+        false,
+        eval("window.__glimpse3d && window.__glimpse3d.resetCamera()"),
+    ));
 
     populate_common_chrome(&mut view, probe, &meta, locale);
     Ok(view)

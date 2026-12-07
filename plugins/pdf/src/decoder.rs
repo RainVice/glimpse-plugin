@@ -533,7 +533,6 @@ pub fn open_pdf(
         view.header_items.push(HeaderItem::Button {
             id: "pdf-copy-text".to_string(),
             icon: Some(IconToken::Copy),
-            custom_svg: None,
             label: Some(common_str(locale, CommonKey::CopyText).to_string()),
             tooltip: Some(
                 tr(
@@ -557,79 +556,55 @@ pub fn open_pdf(
     }
 
     if render_count > 1 {
-        view.header_items.push(HeaderItem::Button {
-            id: "pdf-dual-page".to_string(),
-            icon: Some(IconToken::Columns2),
-            custom_svg: None,
-            label: None,
-            tooltip: Some(
-                tr(
-                    locale,
-                    "切换单页 / 双页并排阅读",
-                    "切換單頁 / 雙頁並排閱讀",
-                    "単ページ / 見開き表示を切替",
-                    "Toggle Single / Dual-Page Spread",
-                )
-                .to_string(),
-            ),
-            active: false,
-            primary: false,
-            disabled: false,
-            binding: None,
-            action: EventTarget::host(HostEffect::PageFlowToggleDualPage {
-                flow_id: "pdf-pages".to_string(),
-            }),
-        });
-    }
-
-    view.header_items.push(HeaderItem::Button {
-        id: "pdf-fit-width".to_string(),
-        icon: Some(IconToken::ArrowLeftRight),
-        custom_svg: None,
-        label: None,
-        tooltip: Some(
+        view.header_items.push(HeaderItem::icon_btn(
+            "pdf-dual-page",
+            IconToken::Columns2,
             tr(
                 locale,
-                "适合宽度",
-                "適合寬度",
-                "幅に合わせる",
-                "Fit to width",
-            )
-            .to_string(),
+                "切换单页 / 双页并排阅读",
+                "切換單頁 / 雙頁並排閱讀",
+                "単ページ / 見開き表示を切替",
+                "Toggle Single / Dual-Page Spread",
+            ),
+            false,
+            EventTarget::host(HostEffect::PageFlowToggleDualPage {
+                flow_id: "pdf-pages".to_string(),
+            }),
+        ));
+    }
+
+    view.header_items.push(HeaderItem::icon_btn(
+        "pdf-fit-width",
+        IconToken::ArrowLeftRight,
+        tr(
+            locale,
+            "适合宽度",
+            "適合寬度",
+            "幅に合わせる",
+            "Fit to width",
         ),
-        active: render_count > 1,
-        primary: false,
-        disabled: false,
-        binding: None,
-        action: EventTarget::host(HostEffect::PageFlowSetFit {
+        render_count > 1,
+        EventTarget::host(HostEffect::PageFlowSetFit {
             flow_id: "pdf-pages".to_string(),
             mode: PageFitMode::FitWidth,
         }),
-    });
-    view.header_items.push(HeaderItem::Button {
-        id: "pdf-fit-page".to_string(),
-        icon: Some(IconToken::Maximize),
-        custom_svg: None,
-        label: None,
-        tooltip: Some(
-            tr(
-                locale,
-                "适合页面",
-                "適合頁面",
-                "ページ全体を表示",
-                "Fit whole page",
-            )
-            .to_string(),
+    ));
+    view.header_items.push(HeaderItem::icon_btn(
+        "pdf-fit-page",
+        IconToken::Maximize,
+        tr(
+            locale,
+            "适合页面",
+            "適合頁面",
+            "ページ全体を表示",
+            "Fit whole page",
         ),
-        active: render_count <= 1,
-        primary: false,
-        disabled: false,
-        binding: None,
-        action: EventTarget::host(HostEffect::PageFlowSetFit {
+        render_count <= 1,
+        EventTarget::host(HostEffect::PageFlowSetFit {
             flow_id: "pdf-pages".to_string(),
             mode: PageFitMode::FitPage,
         }),
-    });
+    ));
     view.header_items.push(HeaderItem::Stepper {
         id: "pdf-zoom".to_string(),
         label: "100%".to_string(),

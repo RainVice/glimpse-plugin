@@ -493,7 +493,6 @@ fn build_fallback_banner(session: &OfficeSession, locale: Locale) -> Option<UiNo
                     id: "office-unblock-native".to_string(),
                     label: Some(btn_label.to_string()),
                     icon: Some(IconToken::Eye),
-                    custom_svg: None,
                     tooltip: Some(btn_tip.to_string()),
                     primary: true,
                     active: false,

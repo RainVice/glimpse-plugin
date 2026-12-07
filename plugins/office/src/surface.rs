@@ -17,9 +17,6 @@ pub struct OfficeSurfaceConfig {
     #[serde(default)]
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub clsid: Option<String>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    pub attempt: u32,
 }
 
 pub struct OfficeSurface {

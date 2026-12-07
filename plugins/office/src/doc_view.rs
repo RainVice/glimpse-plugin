@@ -8,8 +8,8 @@ use glimpse_plugin_common::{
 };
 use glimpse_plugin_sdk::{
     Align, DefaultCopy, Direction, EventTarget, FileProbe, HostEffect, IconToken, ImageFormatKind,
-    InlineSpan, Justify, ListItem, Locale, MediaSource, PluginView, SidebarSlot, StatusItem,
-    SurfaceStyle, TextSize, TextWeight, UiNode, UiTone, format_bytes, spans_plain_text,
+    InlineSpan, Justify, ListItem, Locale, MediaSource, PluginView, StatusItem, SurfaceStyle,
+    TextSize, TextWeight, UiNode, UiTone, format_bytes, spans_plain_text,
 };
 
 use crate::{
@@ -130,19 +130,7 @@ pub fn build_doc_view(
                     selected: false,
                     searchable_text: spans_plain_text(spans),
                     on_click: None,
-                    content: UiNode::RichText {
-                        spans: spans.clone(),
-                        size: TextSize::Md,
-                        quote_bar: false,
-                        indent_level: 0,
-                        prefix: None,
-                        checked: None,
-                        monospace: false,
-                        margin_top: 0.0,
-                        margin_bottom: 6.0,
-                        line_height: Some(1.65),
-                        bottom_divider: false,
-                    },
+                    content: UiNode::rich_para(spans.clone()),
                 });
             }
             DocBlock::ListItem {
@@ -244,12 +232,14 @@ pub fn build_doc_view(
                     },
                 });
                 let card = render_slide_card(
-                    *number,
-                    title.as_deref(),
-                    bullets,
-                    tables,
-                    images,
-                    notes.as_deref(),
+                    SlideCardData {
+                        number: *number,
+                        title: title.as_deref(),
+                        bullets,
+                        tables,
+                        images,
+                        notes: notes.as_deref(),
+                    },
                     &doc.blobs,
                     locale,
                 );
@@ -343,31 +333,20 @@ pub fn build_doc_view(
     });
 
     if !toc_items.is_empty() {
-        view.left_sidebar = Some(SidebarSlot {
-            id: "office-toc".to_string(),
-            title: Some(
-                if doc.is_presentation {
-                    tr(locale, "幻灯片", "投影片", "スライド", "Slides")
-                } else {
-                    tr(locale, "目录大纲", "目錄大綱", "目次", "Outline")
-                }
-                .to_string(),
-            ),
-            default_width: 224.0,
-            min_width: 150.0,
-            max_width: 340.0,
-            default_open: true,
-            body: Box::new(UiNode::VirtualList {
-                id: "office-toc-list".to_string(),
-                items: toc_items,
-                fixed_item_height: Some(28.0),
-                empty_message: None,
-                max_content_width: None,
-                padding_x: Some(8.0),
-                padding_y: Some(6.0),
-                item_gap: Some(1.0),
-            }),
-        });
+        let title = if doc.is_presentation {
+            tr(locale, "幻灯片", "投影片", "スライド", "Slides")
+        } else {
+            tr(locale, "目录大纲", "目錄大綱", "目次", "Outline")
+        };
+        view.left_sidebar = Some(glimpse_plugin_common::ui::outline_sidebar(
+            "office-toc",
+            "office-toc-list",
+            title,
+            224.0,
+            340.0,
+            toc_items,
+            None,
+        ));
     }
 
     if page_count > 1 {
@@ -471,17 +450,28 @@ fn build_office_rich_table(id: String, rows: &[Vec<String>]) -> UiNode {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_slide_card(
+struct SlideCardData<'a> {
     number: usize,
-    title: Option<&str>,
-    bullets: &[String],
-    tables: &[Vec<Vec<String>>],
-    images: &[String],
-    notes: Option<&str>,
+    title: Option<&'a str>,
+    bullets: &'a [String],
+    tables: &'a [Vec<Vec<String>>],
+    images: &'a [String],
+    notes: Option<&'a str>,
+}
+
+fn render_slide_card(
+    slide: SlideCardData<'_>,
     blobs: &std::collections::HashMap<String, (Vec<u8>, ImageFormatKind)>,
     locale: Locale,
 ) -> UiNode {
+    let SlideCardData {
+        number,
+        title,
+        bullets,
+        tables,
+        images,
+        notes,
+    } = slide;
     let mut body_children = Vec::new();
 
     body_children.push(UiNode::Stack {
@@ -637,17 +627,5 @@ fn render_slide_card(
         });
     }
 
-    UiNode::Stack {
-        direction: Direction::Column,
-        gap: 0.0,
-        padding: 0.0,
-        align: Align::Stretch,
-        justify: Justify::Start,
-        surface: SurfaceStyle::Card,
-        border: true,
-        rounded: true,
-        fill: false,
-        max_width: None,
-        children: body_children,
-    }
+    UiNode::card(0.0, 0.0, body_children)
 }

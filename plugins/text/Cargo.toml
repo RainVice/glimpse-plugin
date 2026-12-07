@@ -13,4 +13,3 @@ crate-type = ["cdylib", "rlib"]
 anyhow.workspace = true
 glimpse-plugin-common = { workspace = true, features = ["charset"] }
 glimpse-plugin-sdk.workspace = true
-memmap2.workspace = true

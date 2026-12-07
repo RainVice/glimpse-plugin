@@ -48,6 +48,7 @@ pub struct MpvOpenGlFbo {
 type FnMpvCreate = unsafe extern "C" fn() -> *mut c_void;
 type FnMpvSetOptionString =
     unsafe extern "C" fn(ctx: *mut c_void, name: *const c_char, data: *const c_char) -> c_int;
+#[cfg(not(target_os = "macos"))]
 type FnMpvSetOption = unsafe extern "C" fn(
     ctx: *mut c_void,
     name: *const c_char,
@@ -102,6 +103,7 @@ pub struct MpvLib {
     handle: *mut c_void,
     create: FnMpvCreate,
     set_option_string: FnMpvSetOptionString,
+    #[cfg(not(target_os = "macos"))]
     set_option: FnMpvSetOption,
     initialize: FnMpvInitialize,
     command: FnMpvCommand,
@@ -151,6 +153,7 @@ impl MpvLib {
                     set_option_string: std::mem::transmute::<*mut c_void, FnMpvSetOptionString>(
                         sym("mpv_set_option_string")?,
                     ),
+                    #[cfg(not(target_os = "macos"))]
                     set_option: std::mem::transmute::<*mut c_void, FnMpvSetOption>(sym(
                         "mpv_set_option",
                     )?),
@@ -251,7 +254,7 @@ impl MpvPlayer {
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(not(target_os = "macos"))]
     pub fn set_option_i64(&self, name: &str, mut value: i64) -> Result<(), String> {
         let cname = CString::new(name).map_err(|_| "NUL in option name")?;
         let rc = unsafe {

@@ -1,18 +1,14 @@
-use std::{fs::File, io::Read};
-
-use anyhow::{Result, bail};
+use anyhow::Result;
 use glimpse_plugin_common::{
     CommonKey, common_str, highlight_initial_lines,
-    io::{decode_text_auto, trim_incomplete_utf8_tail},
+    io::{decode_text_auto, read_bounded},
     locale_of, tr,
-    ui::kv_section,
+    ui::{kv_section, source_toolbar_items},
 };
 use glimpse_plugin_sdk::{
-    CancelToken, DefaultCopy, EventTarget, FileProbe, HeaderItem, HostBridge, HostEffect,
-    IconToken, Locale, PluginView, RenderContext, StatusItem, StyledSpan, UiNode, UiTone, cap,
-    format_bytes,
+    CancelToken, DefaultCopy, FileProbe, HostBridge, IconToken, Locale, PluginView, RenderContext,
+    StatusItem, StyledSpan, UiNode, UiTone, cap, format_bytes,
 };
-use memmap2::Mmap;
 
 fn format_line_count(locale: Locale, lines: usize) -> String {
     match locale {
@@ -180,7 +176,7 @@ impl TextDecoder {
         cancel: &CancelToken,
     ) -> Result<PluginView> {
         let locale = locale_of(ctx);
-        let (raw, truncated) = read_bounded_bytes(probe, self.max_bytes, cancel)?;
+        let (raw, truncated) = read_bounded(&probe.path, self.max_bytes, cancel)?;
         let (content, encoding) = decode_text_auto(&raw);
 
         let is_diff = matches!(probe.extension.as_deref(), Some("diff" | "patch"));
@@ -241,48 +237,7 @@ impl TextDecoder {
             format_bytes(probe.file_size)
         ));
 
-        view.header_items.push(HeaderItem::Button {
-            id: "wrap".to_string(),
-            icon: Some(IconToken::TextWrap),
-            custom_svg: None,
-            label: None,
-            tooltip: Some(
-                tr(
-                    locale,
-                    "切换自动换行 (Alt+Z)",
-                    "切換自動換行 (Alt+Z)",
-                    "折り返し切替 (Alt+Z)",
-                    "Toggle Word Wrap (Alt+Z)",
-                )
-                .to_string(),
-            ),
-            active: false,
-            primary: false,
-            disabled: false,
-            binding: None,
-            action: EventTarget::host(HostEffect::ToggleWordWrap),
-        });
-        view.header_items.push(HeaderItem::Button {
-            id: "minimap".to_string(),
-            icon: Some(IconToken::Map),
-            custom_svg: None,
-            label: None,
-            tooltip: Some(
-                tr(
-                    locale,
-                    "切换迷你地图",
-                    "切換迷你地圖",
-                    "ミニマップ切替",
-                    "Toggle Minimap",
-                )
-                .to_string(),
-            ),
-            active: false,
-            primary: false,
-            disabled: false,
-            binding: None,
-            action: EventTarget::host(HostEffect::ToggleMinimap),
-        });
+        view.header_items.extend(source_toolbar_items(locale));
 
         let mut lang_item = StatusItem::left("text-lang", syntax_label.clone());
         lang_item.priority = 10;
@@ -392,55 +347,6 @@ fn highlight_diff_lines(content: &str, dark_mode: bool) -> Vec<Vec<StyledSpan>> 
             }]
         })
         .collect()
-}
-
-fn read_bounded_bytes(
-    probe: &FileProbe,
-    max_bytes: usize,
-    cancel: &CancelToken,
-) -> Result<(Vec<u8>, bool)> {
-    if probe.file_size == 0 {
-        return Ok((Vec::new(), false));
-    }
-    if cancel.is_cancelled() {
-        bail!("decode cancelled");
-    }
-
-    let to_read = usize::try_from(probe.file_size.min(max_bytes as u64)).unwrap_or(max_bytes);
-    let truncated = probe.file_size > to_read as u64;
-    let file = File::open(&probe.path)?;
-
-    if probe.file_size >= 64 * 1024
-        && let Ok(mmap) = unsafe { Mmap::map(&file) }
-    {
-        let end = mmap.len().min(to_read);
-        let slice = if truncated {
-            trim_incomplete_utf8_tail(&mmap[..end])
-        } else {
-            &mmap[..end]
-        };
-        return Ok((slice.to_vec(), truncated));
-    }
-
-    let mut raw = vec![0u8; to_read];
-    let mut reader = file;
-    let mut offset = 0;
-    while offset < to_read {
-        if cancel.is_cancelled() {
-            bail!("decode cancelled");
-        }
-        let n = reader.read(&mut raw[offset..])?;
-        if n == 0 {
-            break;
-        }
-        offset += n;
-    }
-    raw.truncate(offset);
-    if truncated {
-        let keep = trim_incomplete_utf8_tail(&raw).len();
-        raw.truncate(keep);
-    }
-    Ok((raw, truncated))
 }
 
 #[cfg(test)]

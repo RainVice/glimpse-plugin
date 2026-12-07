@@ -99,12 +99,7 @@ fn strip_html_tags(input: &str) -> String {
             _ => {}
         }
     }
-    out.replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
+    glimpse_plugin_common::html_util::decode_entities(&out)
 }
 
 fn percent_decode(input: &str) -> String {

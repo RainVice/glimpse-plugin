@@ -225,7 +225,6 @@ fn render_torrent(
     view.header_items.push(HeaderItem::Button {
         id: "tor-magnet".to_string(),
         icon: Some(IconToken::Copy),
-        custom_svg: None,
         label: Some(
             tr(
                 locale,
@@ -512,7 +511,6 @@ fn render_pim(probe: &FileProbe, bytes: &[u8], ext: &str, locale: Locale) -> Res
                     id: format!("pim-cp-{idx}-{f_idx}"),
                     label: None,
                     icon: Some(IconToken::Copy),
-                    custom_svg: None,
                     tooltip: Some(common_str(locale, CommonKey::Copy).to_string()),
                     primary: false,
                     active: false,
@@ -541,19 +539,7 @@ fn render_pim(probe: &FileProbe, bytes: &[u8], ext: &str, locale: Locale) -> Res
         }
         copy_text.push('\n');
 
-        card_nodes.push(UiNode::Stack {
-            direction: Direction::Column,
-            gap: 6.0,
-            padding: 16.0,
-            align: Align::Stretch,
-            justify: Justify::Start,
-            surface: SurfaceStyle::Card,
-            border: true,
-            rounded: true,
-            fill: false,
-            max_width: None,
-            children: rows,
-        });
+        card_nodes.push(UiNode::card(16.0, 6.0, rows));
     }
 
     let body = if card_nodes.is_empty() {

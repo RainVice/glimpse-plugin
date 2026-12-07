@@ -171,18 +171,7 @@ fn build_mail_view(
         if val.trim().is_empty() {
             return;
         }
-        header_rows.push(UiNode::Stack {
-            direction: Direction::Row,
-            gap: 8.0,
-            padding: 0.0,
-            align: Align::Center,
-            justify: Justify::Start,
-            surface: SurfaceStyle::None,
-            border: false,
-            rounded: false,
-            fill: false,
-            max_width: None,
-            children: vec![
+        header_rows.push(UiNode::row(8.0, vec![
                 UiNode::Text {
                     text: format!("{label}:"),
                     size: TextSize::Xs,
@@ -203,8 +192,7 @@ fn build_mail_view(
                     selectable: true,
                     truncate: true,
                 },
-            ],
-        });
+            ]));
     };
     add_hdr(
         tr(locale, "发件人", "寄件者", "差出人", "From"),
@@ -325,7 +313,6 @@ blockquote { border-left: 3px solid var(--border); margin: 8px 0; padding-left: 
                     format_bytes(att.bytes.len() as u64)
                 )),
                 icon: Some(IconToken::File),
-                custom_svg: None,
                 tooltip: Some(att.content_type.clone()),
                 primary: false,
                 active,
@@ -338,7 +325,6 @@ blockquote { border-left: 3px solid var(--border); margin: 8px 0; padding-left: 
                 id: format!("mail-att-save-{idx}"),
                 label: None,
                 icon: Some(IconToken::Download),
-                custom_svg: None,
                 tooltip: Some(
                     tr(
                         locale,

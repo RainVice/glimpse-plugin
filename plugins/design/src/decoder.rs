@@ -202,29 +202,25 @@ pub fn open_design(
             delta: 1,
         }),
     });
-    view.header_items.push(HeaderItem::Button {
-        id: "checkerboard".to_string(),
-        icon: Some(IconToken::Grid2x2),
-        custom_svg: None,
-        label: None,
-        tooltip: Some(
-            tr(
-                locale,
-                "切换透明网格背景",
-                "切換透明棋盤格背景",
-                "透過チェッカーボードを切替",
-                "Toggle transparency checkerboard",
-            )
-            .to_string(),
+    let checkerboard_active = ctx
+        .plugin_prefs
+        .get("checkerboard")
+        .is_some_and(|v| v == "true");
+    view.header_items.push(HeaderItem::icon_btn(
+        "checkerboard",
+        IconToken::Grid2x2,
+        tr(
+            locale,
+            "切换透明网格背景",
+            "切換透明棋盤格背景",
+            "透過チェッカーボードを切替",
+            "Toggle transparency checkerboard",
         ),
-        active: false,
-        primary: false,
-        disabled: false,
-        binding: None,
-        action: EventTarget::host(HostEffect::MediaToggleCheckerboard {
+        checkerboard_active,
+        EventTarget::host(HostEffect::MediaToggleCheckerboard {
             media_id: "design-thumb".to_string(),
         }),
-    });
+    ));
 
     let mut fmt_st = StatusItem::left("design-fmt", extracted.kind_label);
     fmt_st.priority = 10;
@@ -312,7 +308,7 @@ fn extract_pdn(probe: &FileProbe) -> Result<ExtractedDesign> {
         let xml_len = (raw[4] as usize) | ((raw[5] as usize) << 8) | ((raw[6] as usize) << 16);
         let xml = String::from_utf8_lossy(&raw[7..raw.len().min(7 + xml_len)]);
         if let Some(b64) = extract_xml_attr(&xml, "png") {
-            img = base64_decode(&b64);
+            img = glimpse_plugin_common::ui::base64_decode(&b64, MAX_DESIGN_THUMB_BYTES);
         }
         if let Some(w) = extract_xml_attr(&xml, "width")
             && let Some(h) = extract_xml_attr(&xml, "height")
@@ -581,30 +577,6 @@ fn extract_xml_attr(xml: &str, attr: &str) -> Option<String> {
     let start = xml.find(&pat)? + pat.len();
     let end = xml[start..].find('"')?;
     Some(xml[start..start + end].to_string())
-}
-
-fn base64_decode(input: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity((input.len() * 3) / 4);
-    let mut buf = 0u32;
-    let mut bits = 0u32;
-    for b in input.bytes() {
-        let val = match b {
-            b'A'..=b'Z' => (b - b'A') as u32,
-            b'a'..=b'z' => (b - b'a' + 26) as u32,
-            b'0'..=b'9' => (b - b'0' + 52) as u32,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' | b'\r' | b'\n' | b' ' | b'\t' => continue,
-            _ => return None,
-        };
-        buf = (buf << 6) | val;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push(((buf >> bits) & 0xFF) as u8);
-        }
-    }
-    Some(out)
 }
 
 #[cfg(test)]

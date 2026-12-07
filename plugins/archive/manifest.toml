@@ -1,6 +1,6 @@
 id = "dev.glimpse.archive"
 name = "Archive Viewer"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 description = "Collapsible tree preview and on-demand nested preview for ZIP, 7Z, TAR, GZ, BZ2, XZ, ZST, RAR, ISO 9660, and Electron ASAR archives"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

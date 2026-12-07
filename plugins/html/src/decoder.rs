@@ -1,52 +1,57 @@
-use std::path::{Path, PathBuf};
-
 use anyhow::{Result, bail};
-use glimpse_plugin_common::{highlight_initial_lines, slice_first_lines};
+use glimpse_plugin_common::{
+    highlight_initial_lines,
+    html_util::decode_entities as decode_html_entities,
+    io::read_bounded,
+    richtext::styled_lines_to_inline_spans,
+    slice_first_lines,
+    ui::{outline_sidebar, source_toolbar_items},
+};
 use glimpse_plugin_sdk::{
     Align, CancelToken, DefaultCopy, Direction, EventTarget, FileProbe, HeaderItem,
-    HighlightRequest, HighlightResponse, HostBridge, HostEffect, IconToken, InlineSpan,
-    InspectorField, InspectorSection, Justify, ListItem, Locale, MediaSource, PluginView,
-    RenderContext, SegmentOption, SidebarSlot, StatusItem, StyledSpan, SurfaceStyle,
-    TableAlignment, TextSize, TextWeight, UiNode, UiTone, WebFrameSource, cap, format_bytes,
-    resolve_local_asset_path, spans_plain_text,
+    HighlightRequest, HighlightResponse, HostBridge, HostEffect, IconToken, InspectorField,
+    InspectorSection, Justify, ListItem, Locale, MediaSource, PluginView, RenderContext,
+    SegmentOption, StatusItem, SurfaceStyle, TextSize, TextWeight, UiNode, UiTone, WebFrameSource,
+    cap, format_bytes, spans_plain_text,
 };
 use serde::{Deserialize, Serialize};
 
-const MAX_HTML_BYTES: usize = 2 * 1024 * 1024;
-const MAX_LNK_BYTES: usize = 256 * 1024;
-const MAX_URL_BYTES: usize = 64 * 1024;
-const MAX_BLOCKS: usize = 4_000;
+use crate::{
+    dom::{HtmlBlock, parse_html_to_blocks},
+    mhtml::extract_html_from_mhtml,
+    shortcuts::{decode_lnk_shortcut, decode_url_shortcut},
+};
 
-struct HtmlStrings {
-    win_shortcut: &'static str,
-    win_shortcut_type: &'static str,
-    win_shortcut_unresolved: &'static str,
-    net_shortcut: &'static str,
-    net_shortcut_type: &'static str,
-    net_shortcut_no_url: &'static str,
-    open_browser: &'static str,
-    url_copied: &'static str,
-    outline: &'static str,
-    no_headings: &'static str,
-    empty_doc: &'static str,
-    mode_fast: &'static str,
-    mode_fast_tip: &'static str,
-    mode_webview: &'static str,
-    mode_webview_tip: &'static str,
-    mode_source: &'static str,
-    mode_source_tip: &'static str,
-    wrap_tip: &'static str,
-    minimap_tip: &'static str,
-    truncated: &'static str,
-    inspector_title: &'static str,
-    prop_title: &'static str,
-    prop_type: &'static str,
-    prop_target: &'static str,
-    prop_size: &'static str,
-    prop_blocks: &'static str,
+const MAX_HTML_BYTES: usize = 2 * 1024 * 1024;
+
+pub(crate) struct HtmlStrings {
+    pub(crate) win_shortcut: &'static str,
+    pub(crate) win_shortcut_type: &'static str,
+    pub(crate) win_shortcut_unresolved: &'static str,
+    pub(crate) net_shortcut: &'static str,
+    pub(crate) net_shortcut_type: &'static str,
+    pub(crate) net_shortcut_no_url: &'static str,
+    pub(crate) open_browser: &'static str,
+    pub(crate) url_copied: &'static str,
+    pub(crate) outline: &'static str,
+    pub(crate) no_headings: &'static str,
+    pub(crate) empty_doc: &'static str,
+    pub(crate) mode_fast: &'static str,
+    pub(crate) mode_fast_tip: &'static str,
+    pub(crate) mode_webview: &'static str,
+    pub(crate) mode_webview_tip: &'static str,
+    pub(crate) mode_source: &'static str,
+    pub(crate) mode_source_tip: &'static str,
+    pub(crate) truncated: &'static str,
+    pub(crate) inspector_title: &'static str,
+    pub(crate) prop_title: &'static str,
+    pub(crate) prop_type: &'static str,
+    pub(crate) prop_target: &'static str,
+    pub(crate) prop_size: &'static str,
+    pub(crate) prop_blocks: &'static str,
 }
 
-fn html_strings(locale: Locale) -> HtmlStrings {
+pub(crate) fn html_strings(locale: Locale) -> HtmlStrings {
     match locale {
         Locale::ZhCn => HtmlStrings {
             win_shortcut: "Windows 快捷方式",
@@ -66,8 +71,6 @@ fn html_strings(locale: Locale) -> HtmlStrings {
             mode_webview_tip: "完整浏览器引擎渲染",
             mode_source: "源码",
             mode_source_tip: "原始 HTML 源码",
-            wrap_tip: "切换自动换行 (Alt+Z)",
-            minimap_tip: "切换迷你地图",
             truncated: "已截断",
             inspector_title: "HTML 文档",
             prop_title: "标题",
@@ -94,8 +97,6 @@ fn html_strings(locale: Locale) -> HtmlStrings {
             mode_webview_tip: "完整瀏覽器引擎渲染",
             mode_source: "原始碼",
             mode_source_tip: "原始 HTML 程式碼",
-            wrap_tip: "切換自動換行 (Alt+Z)",
-            minimap_tip: "切換迷你地圖",
             truncated: "已截斷",
             inspector_title: "HTML 文件",
             prop_title: "標題",
@@ -122,8 +123,6 @@ fn html_strings(locale: Locale) -> HtmlStrings {
             mode_webview_tip: "フルブラウザエンジンでレンダリング",
             mode_source: "ソース",
             mode_source_tip: "HTML ソースコード",
-            wrap_tip: "折り返し切替 (Alt+Z)",
-            minimap_tip: "ミニマップ切替",
             truncated: "切り詰め済み",
             inspector_title: "HTML ドキュメント",
             prop_title: "タイトル",
@@ -150,8 +149,6 @@ fn html_strings(locale: Locale) -> HtmlStrings {
             mode_webview_tip: "Full browser engine rendering",
             mode_source: "Source",
             mode_source_tip: "Raw HTML source",
-            wrap_tip: "Toggle Word Wrap (Alt+Z)",
-            minimap_tip: "Toggle Minimap",
             truncated: "Truncated",
             inspector_title: "HTML Document",
             prop_title: "Title",
@@ -169,47 +166,6 @@ pub struct HtmlSession {
     pub mode: Option<String>,
 }
 
-#[derive(Debug, Clone)]
-enum HtmlBlock {
-    Heading {
-        level: u8,
-        spans: Vec<InlineSpan>,
-    },
-    Paragraph {
-        spans: Vec<InlineSpan>,
-    },
-    BlockQuote {
-        spans: Vec<InlineSpan>,
-    },
-    CodeBlock {
-        code: String,
-    },
-    ListItem {
-        ordered: bool,
-        index: Option<u64>,
-        depth: u8,
-        spans: Vec<InlineSpan>,
-    },
-    Rule,
-    Table {
-        headers: Vec<Vec<InlineSpan>>,
-        rows: Vec<Vec<Vec<InlineSpan>>>,
-        alignments: Vec<TableAlignment>,
-    },
-    Image {
-        alt: String,
-        src: String,
-        resolved_path: Option<String>,
-    },
-}
-
-fn read_file_bounded(path: &Path, max_bytes: usize) -> Result<(Vec<u8>, bool)> {
-    glimpse_plugin_common::io::read_bounded(path, max_bytes, &CancelToken::new())
-}
-
-fn resolve_asset(src: &str, base_dir: Option<&Path>) -> Option<String> {
-    base_dir.and_then(|dir| resolve_local_asset_path(dir, src))
-}
 
 pub fn open_html(
     probe: &FileProbe,
@@ -226,327 +182,13 @@ pub fn open_html(
     }
     let locale = Locale::from_tag(&ctx.locale).unwrap_or(Locale::En);
     match probe.extension.as_deref() {
-        Some("lnk") => decode_lnk_shortcut(probe, locale),
-        Some("url") => decode_url_shortcut(probe, locale),
+        Some("lnk") => decode_lnk_shortcut(probe, locale, cancel),
+        Some("url") => decode_url_shortcut(probe, locale, cancel),
         Some("mhtml" | "mht") => decode_mhtml(probe, session, ctx, host, cancel),
         _ => decode_html_file(probe, session, ctx, host, cancel),
     }
 }
 
-fn decode_lnk_shortcut(probe: &FileProbe, locale: Locale) -> Result<PluginView> {
-    let s = html_strings(locale);
-    let (bytes, _) = read_file_bounded(&probe.path, MAX_LNK_BYTES)?;
-    let target = parse_lnk_target(&bytes, probe.path.parent());
-
-    if let Some(target_path) = target {
-        let redirect_msg = match locale {
-            Locale::ZhCn => format!("正在跳转到 {target_path}…"),
-            Locale::ZhTw => format!("正在跳轉至 {target_path}…"),
-            Locale::Ja => format!("{target_path} へリダイレクト中…"),
-            Locale::En => format!("Redirecting to {target_path}…"),
-        };
-        let mut view = PluginView::new(
-            "dev.glimpse.html",
-            probe.file_name.clone(),
-            UiNode::muted_text(redirect_msg),
-        );
-        view.title_icon = Some(IconToken::ExternalLink);
-        view.subtitle = Some(format!("{} → {target_path}", s.win_shortcut));
-        view.redirect_path = Some(PathBuf::from(&target_path));
-        view.inspector_sections.push(InspectorSection {
-            id: "lnk-details".to_string(),
-            title: s.win_shortcut.to_string(),
-            priority: 20,
-            fields: vec![
-                InspectorField::kv(s.prop_type, s.win_shortcut_type),
-                InspectorField::copyable(s.prop_target, target_path),
-                InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
-            ],
-        });
-        return Ok(view);
-    }
-
-    let body = UiNode::Stack {
-        direction: Direction::Column,
-        gap: 0.0,
-        padding: 24.0,
-        align: Align::Center,
-        justify: Justify::Center,
-        surface: SurfaceStyle::None,
-        border: false,
-        rounded: false,
-        fill: true,
-        max_width: None,
-        children: vec![UiNode::Stack {
-            direction: Direction::Column,
-            gap: 8.0,
-            padding: 20.0,
-            align: Align::Stretch,
-            justify: Justify::Start,
-            surface: SurfaceStyle::Card,
-            border: true,
-            rounded: true,
-            fill: false,
-            max_width: Some(460.0),
-            children: vec![
-                UiNode::Text {
-                    text: probe.file_name.clone(),
-                    size: TextSize::Md,
-                    weight: TextWeight::Semibold,
-                    tone: UiTone::Default,
-                    monospace: false,
-                    font_family: None,
-                    selectable: false,
-                    truncate: true,
-                },
-                UiNode::Text {
-                    text: s.win_shortcut_unresolved.to_string(),
-                    size: TextSize::Sm,
-                    weight: TextWeight::Normal,
-                    tone: UiTone::Muted,
-                    monospace: false,
-                    font_family: None,
-                    selectable: false,
-                    truncate: false,
-                },
-            ],
-        }],
-    };
-    let mut view = PluginView::new("dev.glimpse.html", probe.file_name.clone(), body);
-    view.title_icon = Some(IconToken::ExternalLink);
-    view.subtitle = Some(format!(
-        "{} · {}",
-        s.win_shortcut,
-        format_bytes(probe.file_size)
-    ));
-    view.inspector_sections.push(InspectorSection {
-        id: "lnk-details".to_string(),
-        title: s.win_shortcut.to_string(),
-        priority: 20,
-        fields: vec![
-            InspectorField::kv(s.prop_type, s.win_shortcut_type),
-            InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
-        ],
-    });
-    Ok(view)
-}
-
-/// Pure-Rust Microsoft Shell Link (`.lnk`) binary parser (MS-SHLLINK).
-fn parse_lnk_target(data: &[u8], shortcut_dir: Option<&Path>) -> Option<String> {
-    if data.len() < 76 || u32::from_le_bytes([data[0], data[1], data[2], data[3]]) != 0x0000_004C {
-        return None;
-    }
-    let link_flags = u32::from_le_bytes([data[20], data[21], data[22], data[23]]);
-    let has_link_target_id_list = (link_flags & 0x01) != 0;
-    let has_link_info = (link_flags & 0x02) != 0;
-    let has_name = (link_flags & 0x04) != 0;
-    let has_relative_path = (link_flags & 0x08) != 0;
-    let is_unicode = (link_flags & 0x80) != 0;
-
-    let mut pos = 76usize;
-
-    if has_link_target_id_list {
-        if pos + 2 > data.len() {
-            return None;
-        }
-        let id_list_size = u16::from_le_bytes([data[pos], data[pos + 1]]) as usize;
-        pos = pos.checked_add(2 + id_list_size)?;
-    }
-
-    if has_link_info && pos + 28 <= data.len() {
-        let info_start = pos;
-        let info_size =
-            u32::from_le_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
-        let info_hdr_size =
-            u32::from_le_bytes([data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]])
-                as usize;
-        let info_flags =
-            u32::from_le_bytes([data[pos + 8], data[pos + 9], data[pos + 10], data[pos + 11]]);
-
-        if info_size >= 28 && info_start + info_size <= data.len() {
-            let info_slice = &data[info_start..info_start + info_size];
-            if (info_flags & 0x01) != 0 {
-                if info_hdr_size >= 0x24 && info_slice.len() >= 36 {
-                    let uni_base_off = u32::from_le_bytes([
-                        info_slice[28],
-                        info_slice[29],
-                        info_slice[30],
-                        info_slice[31],
-                    ]) as usize;
-                    let uni_suffix_off = u32::from_le_bytes([
-                        info_slice[32],
-                        info_slice[33],
-                        info_slice[34],
-                        info_slice[35],
-                    ]) as usize;
-                    if let Some(base) = read_utf16z(info_slice, uni_base_off) {
-                        let suffix = read_utf16z(info_slice, uni_suffix_off).unwrap_or_default();
-                        let full = format!("{base}{suffix}");
-                        if !full.is_empty() {
-                            return Some(full);
-                        }
-                    }
-                }
-                let local_base_off = u32::from_le_bytes([
-                    info_slice[16],
-                    info_slice[17],
-                    info_slice[18],
-                    info_slice[19],
-                ]) as usize;
-                let suffix_off = u32::from_le_bytes([
-                    info_slice[24],
-                    info_slice[25],
-                    info_slice[26],
-                    info_slice[27],
-                ]) as usize;
-                if let Some(base) = read_cstr(info_slice, local_base_off) {
-                    let suffix = read_cstr(info_slice, suffix_off).unwrap_or_default();
-                    let full = format!("{base}{suffix}");
-                    if !full.is_empty() {
-                        return Some(full);
-                    }
-                }
-            }
-            pos = info_start + info_size;
-        }
-    }
-
-    if has_name {
-        pos = skip_counted_string(data, pos, is_unicode)?;
-    }
-    if has_relative_path
-        && let Some((rel, _)) = read_counted_string(data, pos, is_unicode)
-        && !rel.is_empty()
-    {
-        if let Some(base) = shortcut_dir {
-            let joined = base.join(&rel);
-            return Some(joined.to_string_lossy().into_owned());
-        }
-        return Some(rel);
-    }
-
-    None
-}
-
-fn read_cstr(slice: &[u8], offset: usize) -> Option<String> {
-    if offset == 0 || offset >= slice.len() {
-        return None;
-    }
-    let tail = &slice[offset..];
-    let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
-    Some(String::from_utf8_lossy(&tail[..end]).into_owned())
-}
-
-fn read_utf16z(slice: &[u8], offset: usize) -> Option<String> {
-    if offset == 0 || offset + 2 > slice.len() {
-        return None;
-    }
-    let mut units = Vec::new();
-    let mut i = offset;
-    while i + 1 < slice.len() {
-        let u = u16::from_le_bytes([slice[i], slice[i + 1]]);
-        if u == 0 {
-            break;
-        }
-        units.push(u);
-        i += 2;
-    }
-    Some(String::from_utf16_lossy(&units))
-}
-
-fn read_counted_string(data: &[u8], pos: usize, is_unicode: bool) -> Option<(String, usize)> {
-    if pos + 2 > data.len() {
-        return None;
-    }
-    let count = u16::from_le_bytes([data[pos], data[pos + 1]]) as usize;
-    let start = pos + 2;
-    if is_unicode {
-        let byte_len = count.checked_mul(2)?;
-        if start + byte_len > data.len() {
-            return None;
-        }
-        let units: Vec<u16> = data[start..start + byte_len]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| u16::from_le_bytes(*c))
-            .collect();
-        Some((String::from_utf16_lossy(&units), start + byte_len))
-    } else {
-        if start + count > data.len() {
-            return None;
-        }
-        Some((
-            String::from_utf8_lossy(&data[start..start + count]).into_owned(),
-            start + count,
-        ))
-    }
-}
-
-fn skip_counted_string(data: &[u8], pos: usize, is_unicode: bool) -> Option<usize> {
-    read_counted_string(data, pos, is_unicode).map(|(_, next)| next)
-}
-
-fn decode_url_shortcut(probe: &FileProbe, locale: Locale) -> Result<PluginView> {
-    let s = html_strings(locale);
-    let (raw_bytes, _) = read_file_bounded(&probe.path, MAX_URL_BYTES)?;
-    let raw = String::from_utf8_lossy(&raw_bytes).into_owned();
-    let url = raw
-        .lines()
-        .find_map(|line| {
-            let trimmed = line.trim();
-            if trimmed.len() > 4 && trimmed[..4].eq_ignore_ascii_case("url=") {
-                Some(trimmed[4..].trim().to_string())
-            } else {
-                None
-            }
-        })
-        .unwrap_or_default();
-
-    let body = if !url.is_empty() {
-        UiNode::WebFrame {
-            id: "url-frame".to_string(),
-            source: WebFrameSource::Url { url: url.clone() },
-            checkerboard_bg: false,
-            wait_ipc_ready: false,
-        }
-    } else {
-        UiNode::muted_text(s.net_shortcut_no_url)
-    };
-
-    let mut view = PluginView::new("dev.glimpse.html", probe.file_name.clone(), body);
-    view.title_icon = Some(IconToken::Globe);
-    view.subtitle = Some(s.net_shortcut_type.to_string());
-    if !url.is_empty() {
-        view.header_items.push(HeaderItem::Button {
-            id: "open-browser".to_string(),
-            icon: Some(IconToken::ExternalLink),
-            custom_svg: None,
-            label: Some(s.open_browser.to_string()),
-            tooltip: Some(url.clone()),
-            active: false,
-            primary: true,
-            disabled: false,
-            binding: None,
-            action: EventTarget::host(HostEffect::OpenUrl { url: url.clone() }),
-        });
-        view.default_copy = Some(DefaultCopy::Text {
-            text: url.clone(),
-            toast: Some(s.url_copied.to_string()),
-        });
-    }
-    view.inspector_sections.push(InspectorSection {
-        id: "url-details".to_string(),
-        title: s.net_shortcut.to_string(),
-        priority: 20,
-        fields: vec![
-            InspectorField::kv(s.prop_type, s.net_shortcut_type),
-            InspectorField::copyable("URL", url),
-            InspectorField::kv(s.prop_size, format_bytes(probe.file_size)),
-        ],
-    });
-    Ok(view)
-}
 
 fn decode_mhtml(
     probe: &FileProbe,
@@ -555,54 +197,24 @@ fn decode_mhtml(
     host: &HostBridge<'_>,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
-    let (raw_bytes, truncated) = read_file_bounded(&probe.path, MAX_HTML_BYTES)?;
+    let (raw_bytes, truncated) = read_bounded(&probe.path, MAX_HTML_BYTES, cancel)?;
     let raw_mhtml = String::from_utf8_lossy(&raw_bytes).into_owned();
     let html = extract_html_from_mhtml(&raw_mhtml);
     build_html_view(
-        probe, &html, "MHTML", true, truncated, session, ctx, host, cancel,
+        probe,
+        HtmlDocInput {
+            html: &html,
+            format_label: "MHTML",
+            is_mhtml: true,
+            file_truncated: truncated,
+        },
+        session,
+        ctx,
+        host,
+        cancel,
     )
 }
 
-fn extract_html_from_mhtml(raw: &str) -> String {
-    let lower = raw.to_ascii_lowercase();
-    if let Some(start) = lower.find("<html").or_else(|| lower.find("<!doctype")) {
-        let mut snippet = &raw[start..];
-        if let Some(end) = snippet.to_ascii_lowercase().find("</html>") {
-            snippet = &snippet[..end + 7];
-        }
-        return decode_quoted_printable(snippet);
-    }
-    raw.to_string()
-}
-
-fn decode_quoted_printable(input: &str) -> String {
-    let mut out = Vec::with_capacity(input.len());
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'=' {
-            if i + 2 < bytes.len() && bytes[i + 1] == b'\r' && bytes[i + 2] == b'\n' {
-                i += 3;
-                continue;
-            }
-            if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
-                i += 2;
-                continue;
-            }
-            if i + 2 < bytes.len()
-                && let Ok(hex_str) = std::str::from_utf8(&bytes[i + 1..i + 3])
-                && let Ok(val) = u8::from_str_radix(hex_str, 16)
-            {
-                out.push(val);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
 
 fn decode_html_file(
     probe: &FileProbe,
@@ -611,29 +223,21 @@ fn decode_html_file(
     host: &HostBridge<'_>,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
-    let (raw_bytes, truncated) = read_file_bounded(&probe.path, MAX_HTML_BYTES)?;
+    let (raw_bytes, truncated) = read_bounded(&probe.path, MAX_HTML_BYTES, cancel)?;
     let raw_html = String::from_utf8_lossy(&raw_bytes).into_owned();
     build_html_view(
-        probe, &raw_html, "HTML", false, truncated, session, ctx, host, cancel,
+        probe,
+        HtmlDocInput {
+            html: &raw_html,
+            format_label: "HTML",
+            is_mhtml: false,
+            file_truncated: truncated,
+        },
+        session,
+        ctx,
+        host,
+        cancel,
     )
-}
-
-fn styled_lines_to_inline_spans(lines: &[Vec<StyledSpan>]) -> Vec<InlineSpan> {
-    let mut out = Vec::new();
-    for (idx, line) in lines.iter().enumerate() {
-        if idx > 0 {
-            out.push(InlineSpan::Plain {
-                text: "\n".to_string(),
-            });
-        }
-        for sp in line {
-            out.push(InlineSpan::Colored {
-                text: sp.text.clone(),
-                rgb: sp.rgb,
-            });
-        }
-    }
-    out
 }
 
 /// Fast `<title>` scanner used in `webview` and `source` modes to avoid parsing the full HTML
@@ -654,18 +258,27 @@ fn extract_html_title_fast(html: &str) -> Option<String> {
     (!collapsed.is_empty()).then_some(collapsed)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_html_view(
-    probe: &FileProbe,
-    html: &str,
-    format_label: &str,
+struct HtmlDocInput<'a> {
+    html: &'a str,
+    format_label: &'a str,
     is_mhtml: bool,
     file_truncated: bool,
+}
+
+fn build_html_view(
+    probe: &FileProbe,
+    doc: HtmlDocInput<'_>,
     session: &HtmlSession,
     ctx: &RenderContext,
     host: &HostBridge<'_>,
     cancel: &CancelToken,
 ) -> Result<PluginView> {
+    let HtmlDocInput {
+        html,
+        format_label,
+        is_mhtml,
+        file_truncated,
+    } = doc;
     let locale = Locale::from_tag(&ctx.locale).unwrap_or(Locale::En);
     let s = html_strings(locale);
 
@@ -797,19 +410,7 @@ fn build_html_view(
                             selected: false,
                             searchable_text: spans_plain_text(spans),
                             on_click: None,
-                            content: UiNode::RichText {
-                                spans: spans.clone(),
-                                size: TextSize::Md,
-                                quote_bar: false,
-                                indent_level: 0,
-                                prefix: None,
-                                checked: None,
-                                monospace: false,
-                                margin_top: 0.0,
-                                margin_bottom: 6.0,
-                                line_height: Some(1.66),
-                                bottom_divider: false,
-                            },
+                            content: UiNode::rich_para(spans.clone()),
                         });
                     }
                     HtmlBlock::BlockQuote { spans } => {
@@ -1016,23 +617,16 @@ fn build_html_view(
                 }
             }
 
-            let sidebar = (!toc_items.is_empty()).then(|| SidebarSlot {
-                id: "html-toc".to_string(),
-                title: Some(s.outline.to_string()),
-                default_width: 220.0,
-                min_width: 150.0,
-                max_width: 360.0,
-                default_open: true,
-                body: Box::new(UiNode::VirtualList {
-                    id: "html-toc-list".to_string(),
-                    items: toc_items,
-                    fixed_item_height: Some(28.0),
-                    empty_message: Some(s.no_headings.to_string()),
-                    max_content_width: None,
-                    padding_x: Some(8.0),
-                    padding_y: Some(6.0),
-                    item_gap: Some(1.0),
-                }),
+            let sidebar = (!toc_items.is_empty()).then(|| {
+                outline_sidebar(
+                    "html-toc",
+                    "html-toc-list",
+                    s.outline,
+                    220.0,
+                    360.0,
+                    toc_items,
+                    Some(s.no_headings.to_string()),
+                )
             });
 
             (
@@ -1110,30 +704,7 @@ fn build_html_view(
         ],
     });
     if mode == "source" {
-        view.header_items.push(HeaderItem::Button {
-            id: "wrap".to_string(),
-            icon: Some(IconToken::TextWrap),
-            custom_svg: None,
-            label: None,
-            tooltip: Some(s.wrap_tip.to_string()),
-            active: false,
-            primary: false,
-            disabled: false,
-            binding: None,
-            action: EventTarget::host(HostEffect::ToggleWordWrap),
-        });
-        view.header_items.push(HeaderItem::Button {
-            id: "minimap".to_string(),
-            icon: Some(IconToken::Map),
-            custom_svg: None,
-            label: None,
-            tooltip: Some(s.minimap_tip.to_string()),
-            active: false,
-            primary: false,
-            disabled: false,
-            binding: None,
-            action: EventTarget::host(HostEffect::ToggleMinimap),
-        });
+        view.header_items.extend(source_toolbar_items(locale));
     }
 
     let mut st_fmt = StatusItem::left("html-fmt", format_label);
@@ -1166,666 +737,12 @@ fn build_html_view(
     Ok(view)
 }
 
-fn push_inline_span(spans: &mut Vec<InlineSpan>, span: InlineSpan) {
-    if span.text().is_empty() {
-        return;
-    }
-    if let (Some(InlineSpan::Plain { text: prev }), InlineSpan::Plain { text: next }) =
-        (spans.last_mut(), &span)
-    {
-        prev.push_str(next);
-        return;
-    }
-    spans.push(span);
-}
-
-fn trim_inline_spans(mut spans: Vec<InlineSpan>) -> Vec<InlineSpan> {
-    while let Some(first) = spans.first_mut() {
-        if let InlineSpan::Plain { text } = first {
-            let trimmed = text.trim_start();
-            if trimmed.is_empty() {
-                spans.remove(0);
-                continue;
-            }
-            if trimmed.len() != text.len() {
-                *text = trimmed.to_string();
-            }
-        }
-        break;
-    }
-    while let Some(last) = spans.last_mut() {
-        if let InlineSpan::Plain { text } = last {
-            let trimmed = text.trim_end();
-            if trimmed.is_empty() {
-                spans.pop();
-                continue;
-            }
-            if trimmed.len() != text.len() {
-                *text = trimmed.to_string();
-            }
-        }
-        break;
-    }
-    spans
-}
-
-fn push_html_block(blocks: &mut Vec<HtmlBlock>, block: HtmlBlock, hit_limit: &mut bool) {
-    if blocks.len() < MAX_BLOCKS {
-        blocks.push(block);
-    } else {
-        *hit_limit = true;
-    }
-}
-
-fn parse_html_align(attrs: &str) -> TableAlignment {
-    match extract_attr(attrs, "align")
-        .as_deref()
-        .map(str::trim)
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("left") => TableAlignment::Left,
-        Some("center") => TableAlignment::Center,
-        Some("right") => TableAlignment::Right,
-        _ => TableAlignment::None,
-    }
-}
-
-fn has_non_empty_spans(spans: &[InlineSpan]) -> bool {
-    spans.iter().any(|s| !s.text().trim().is_empty())
-}
-
-/// Lightweight, resilient pure-Rust HTML-to-blocks parser supporting headings,
-/// paragraphs with inline bold/italic/code/strike/links, nested lists, rich tables,
-/// preformatted code blocks, blockquotes, horizontal rules, and local images.
-fn parse_html_to_blocks(
-    html: &str,
-    base_dir: Option<&Path>,
-    cancel: &CancelToken,
-) -> Result<(Option<String>, Vec<HtmlBlock>, bool)> {
-    let mut blocks = Vec::new();
-    let mut hit_block_limit = false;
-    let mut page_title: Option<String> = None;
-
-    let mut skip_depth = 0usize; // <script>, <style>, <noscript>, <svg>
-    let mut in_title = false;
-    let mut title_buf = String::new();
-    let mut in_pre = false;
-    let mut pre_buf = String::new();
-
-    let mut heading_level: Option<u8> = None;
-    let mut in_blockquote = false;
-    let mut list_stack: Vec<Option<u64>> = Vec::new();
-    let mut li_depth = 0usize;
-    let mut in_table = false;
-    let mut table_alignments: Vec<TableAlignment> = Vec::new();
-    let mut table_headers: Vec<Vec<InlineSpan>> = Vec::new();
-    let mut table_rows: Vec<Vec<Vec<InlineSpan>>> = Vec::new();
-    let mut cur_row: Vec<Vec<InlineSpan>> = Vec::new();
-    let mut cur_row_alignments: Vec<TableAlignment> = Vec::new();
-    let mut cur_row_is_header = false;
-
-    let mut bold_depth = 0usize;
-    let mut italic_depth = 0usize;
-    let mut code_depth = 0usize;
-    let mut strike_depth = 0usize;
-    let mut active_href: Option<String> = None;
-
-    let mut spans: Vec<InlineSpan> = Vec::new();
-
-    let reset_inline = |bold: &mut usize,
-                        italic: &mut usize,
-                        code: &mut usize,
-                        strike: &mut usize,
-                        href: &mut Option<String>| {
-        *bold = 0;
-        *italic = 0;
-        *code = 0;
-        *strike = 0;
-        *href = None;
-    };
-
-    let flush_paragraph =
-        |blocks: &mut Vec<HtmlBlock>, hit_limit: &mut bool, sp: &mut Vec<InlineSpan>| {
-            let trimmed = trim_inline_spans(std::mem::take(sp));
-            if has_non_empty_spans(&trimmed) {
-                push_html_block(blocks, HtmlBlock::Paragraph { spans: trimmed }, hit_limit);
-            }
-        };
-
-    let flush_list_item = |blocks: &mut Vec<HtmlBlock>,
-                           hit_limit: &mut bool,
-                           list_stack: &mut [Option<u64>],
-                           sp: &mut Vec<InlineSpan>| {
-        let trimmed = trim_inline_spans(std::mem::take(sp));
-        if has_non_empty_spans(&trimmed) {
-            let depth = list_stack.len().saturating_sub(1).min(u8::MAX as usize) as u8;
-            let (ordered, index) = match list_stack.last_mut() {
-                Some(Some(n)) => {
-                    let cur = *n;
-                    *n += 1;
-                    (true, Some(cur))
-                }
-                _ => (false, None),
-            };
-            push_html_block(
-                blocks,
-                HtmlBlock::ListItem {
-                    ordered,
-                    index,
-                    depth,
-                    spans: trimmed,
-                },
-                hit_limit,
-            );
-        }
-    };
-
-    let bytes = html.as_bytes();
-    let mut i = 0;
-
-    while i < bytes.len() && !hit_block_limit {
-        if cancel.is_cancelled() {
-            bail!("html parse cancelled");
-        }
-
-        if bytes[i] == b'<' {
-            // HTML comment `<!-- ... -->`
-            if html[i..].starts_with("<!--") {
-                if let Some(end) = html[i + 4..].find("-->") {
-                    i = i + 4 + end + 3;
-                    continue;
-                }
-                break;
-            }
-
-            let Some(rel_end) = html[i..].find('>') else {
-                break;
-            };
-            let raw_tag = &html[i + 1..i + rel_end];
-            i += rel_end + 1;
-
-            let trimmed_tag = raw_tag.trim();
-            if trimmed_tag.is_empty()
-                || trimmed_tag.starts_with('!')
-                || trimmed_tag.starts_with('?')
-            {
-                continue;
-            }
-
-            let is_closing = trimmed_tag.starts_with('/');
-            let tag_inner = trimmed_tag
-                .trim_start_matches('/')
-                .trim_end_matches('/')
-                .trim();
-            let tag_name_end = tag_inner
-                .find(|c: char| c.is_whitespace())
-                .unwrap_or(tag_inner.len());
-            let tag_name = tag_inner[..tag_name_end].to_ascii_lowercase();
-            let attrs = &tag_inner[tag_name_end..];
-
-            if matches!(tag_name.as_str(), "script" | "style" | "noscript" | "svg") {
-                if is_closing {
-                    skip_depth = skip_depth.saturating_sub(1);
-                } else if !trimmed_tag.ends_with('/') {
-                    skip_depth += 1;
-                }
-                continue;
-            }
-            if skip_depth > 0 {
-                continue;
-            }
-
-            if tag_name == "title" {
-                if is_closing {
-                    in_title = false;
-                    let t = collapse_ws(&title_buf);
-                    if !t.is_empty() {
-                        page_title = Some(t);
-                    }
-                    title_buf.clear();
-                } else {
-                    in_title = true;
-                    title_buf.clear();
-                }
-                continue;
-            }
-
-            if tag_name == "pre" {
-                if is_closing {
-                    in_pre = false;
-                    let code = decode_html_entities(&pre_buf)
-                        .trim_matches('\n')
-                        .to_string();
-                    if !code.is_empty() {
-                        push_html_block(
-                            &mut blocks,
-                            HtmlBlock::CodeBlock { code },
-                            &mut hit_block_limit,
-                        );
-                    }
-                    pre_buf.clear();
-                } else {
-                    flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
-                    reset_inline(
-                        &mut bold_depth,
-                        &mut italic_depth,
-                        &mut code_depth,
-                        &mut strike_depth,
-                        &mut active_href,
-                    );
-                    in_pre = true;
-                    pre_buf.clear();
-                }
-                continue;
-            }
-            if in_pre {
-                continue;
-            }
-
-            match tag_name.as_str() {
-                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                    let lvl = tag_name.as_bytes()[1] - b'0';
-                    if is_closing {
-                        let heading_spans = trim_inline_spans(std::mem::take(&mut spans));
-                        if has_non_empty_spans(&heading_spans) {
-                            push_html_block(
-                                &mut blocks,
-                                HtmlBlock::Heading {
-                                    level: heading_level.take().unwrap_or(lvl),
-                                    spans: heading_spans,
-                                },
-                                &mut hit_block_limit,
-                            );
-                        }
-                        reset_inline(
-                            &mut bold_depth,
-                            &mut italic_depth,
-                            &mut code_depth,
-                            &mut strike_depth,
-                            &mut active_href,
-                        );
-                    } else {
-                        flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
-                        reset_inline(
-                            &mut bold_depth,
-                            &mut italic_depth,
-                            &mut code_depth,
-                            &mut strike_depth,
-                            &mut active_href,
-                        );
-                        heading_level = Some(lvl);
-                    }
-                }
-                "p" | "div" | "section" | "article" | "header" | "footer" | "main" => {
-                    if li_depth == 0 && !in_table && !in_blockquote && heading_level.is_none() {
-                        flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
-                    }
-                }
-                "br" => {
-                    push_inline_span(&mut spans, InlineSpan::Plain { text: "\n".into() });
-                }
-                "hr" => {
-                    flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
-                    push_html_block(&mut blocks, HtmlBlock::Rule, &mut hit_block_limit);
-                }
-                "blockquote" => {
-                    if is_closing {
-                        in_blockquote = false;
-                        let quote_spans = trim_inline_spans(std::mem::take(&mut spans));
-                        if has_non_empty_spans(&quote_spans) {
-                            push_html_block(
-                                &mut blocks,
-                                HtmlBlock::BlockQuote { spans: quote_spans },
-                                &mut hit_block_limit,
-                            );
-                        }
-                        reset_inline(
-                            &mut bold_depth,
-                            &mut italic_depth,
-                            &mut code_depth,
-                            &mut strike_depth,
-                            &mut active_href,
-                        );
-                    } else {
-                        flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
-                        reset_inline(
-                            &mut bold_depth,
-                            &mut italic_depth,
-                            &mut code_depth,
-                            &mut strike_depth,
-                            &mut active_href,
-                        );
-                        in_blockquote = true;
-                    }
-                }
-                "ul" | "ol" => {
-                    if is_closing {
-                        list_stack.pop();
-                    } else {
-                        if li_depth > 0 {
-                            flush_list_item(
-                                &mut blocks,
-                                &mut hit_block_limit,
-                                &mut list_stack,
-                                &mut spans,
-                            );
-                        } else {
-                            flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
-                        }
-                        list_stack.push(if tag_name == "ol" { Some(1) } else { None });
-                    }
-                }
-                "li" => {
-                    if is_closing {
-                        flush_list_item(
-                            &mut blocks,
-                            &mut hit_block_limit,
-                            &mut list_stack,
-                            &mut spans,
-                        );
-                        li_depth = li_depth.saturating_sub(1);
-                        reset_inline(
-                            &mut bold_depth,
-                            &mut italic_depth,
-                            &mut code_depth,
-                            &mut strike_depth,
-                            &mut active_href,
-                        );
-                    } else {
-                        if li_depth == 0 {
-                            flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
-                        } else {
-                            flush_list_item(
-                                &mut blocks,
-                                &mut hit_block_limit,
-                                &mut list_stack,
-                                &mut spans,
-                            );
-                        }
-                        reset_inline(
-                            &mut bold_depth,
-                            &mut italic_depth,
-                            &mut code_depth,
-                            &mut strike_depth,
-                            &mut active_href,
-                        );
-                        li_depth += 1;
-                    }
-                }
-                "table" => {
-                    if is_closing {
-                        in_table = false;
-                        if !table_headers.is_empty() || !table_rows.is_empty() {
-                            push_html_block(
-                                &mut blocks,
-                                HtmlBlock::Table {
-                                    headers: std::mem::take(&mut table_headers),
-                                    rows: std::mem::take(&mut table_rows),
-                                    alignments: std::mem::take(&mut table_alignments),
-                                },
-                                &mut hit_block_limit,
-                            );
-                        }
-                    } else {
-                        flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
-                        in_table = true;
-                        table_alignments.clear();
-                        table_headers.clear();
-                        table_rows.clear();
-                    }
-                }
-                "tr" => {
-                    if is_closing {
-                        if !cur_row.is_empty() {
-                            if cur_row_is_header && table_headers.is_empty() {
-                                table_headers = std::mem::take(&mut cur_row);
-                                if cur_row_alignments
-                                    .iter()
-                                    .any(|a| *a != TableAlignment::None)
-                                {
-                                    table_alignments = std::mem::take(&mut cur_row_alignments);
-                                } else {
-                                    cur_row_alignments.clear();
-                                }
-                            } else {
-                                table_rows.push(std::mem::take(&mut cur_row));
-                                cur_row_alignments.clear();
-                            }
-                        }
-                        cur_row_is_header = false;
-                    } else {
-                        cur_row.clear();
-                        cur_row_alignments.clear();
-                        cur_row_is_header = false;
-                    }
-                }
-                "th" | "td" => {
-                    if is_closing {
-                        cur_row.push(trim_inline_spans(std::mem::take(&mut spans)));
-                        reset_inline(
-                            &mut bold_depth,
-                            &mut italic_depth,
-                            &mut code_depth,
-                            &mut strike_depth,
-                            &mut active_href,
-                        );
-                    } else {
-                        if tag_name == "th" {
-                            cur_row_is_header = true;
-                        }
-                        cur_row_alignments.push(parse_html_align(attrs));
-                        spans.clear();
-                        reset_inline(
-                            &mut bold_depth,
-                            &mut italic_depth,
-                            &mut code_depth,
-                            &mut strike_depth,
-                            &mut active_href,
-                        );
-                    }
-                }
-                "img" => {
-                    if !in_table && let Some(src) = extract_attr(attrs, "src") {
-                        flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
-                        let alt = extract_attr(attrs, "alt").unwrap_or_default();
-                        let resolved_path = resolve_asset(&src, base_dir);
-                        push_html_block(
-                            &mut blocks,
-                            HtmlBlock::Image {
-                                alt,
-                                src,
-                                resolved_path,
-                            },
-                            &mut hit_block_limit,
-                        );
-                    }
-                }
-                "b" | "strong" => {
-                    if is_closing {
-                        bold_depth = bold_depth.saturating_sub(1);
-                    } else {
-                        bold_depth += 1;
-                    }
-                }
-                "i" | "em" => {
-                    if is_closing {
-                        italic_depth = italic_depth.saturating_sub(1);
-                    } else {
-                        italic_depth += 1;
-                    }
-                }
-                "code" | "kbd" => {
-                    if is_closing {
-                        code_depth = code_depth.saturating_sub(1);
-                    } else {
-                        code_depth += 1;
-                    }
-                }
-                "s" | "del" | "strike" => {
-                    if is_closing {
-                        strike_depth = strike_depth.saturating_sub(1);
-                    } else {
-                        strike_depth += 1;
-                    }
-                }
-                "a" => {
-                    if is_closing {
-                        active_href = None;
-                    } else {
-                        active_href = extract_attr(attrs, "href");
-                    }
-                }
-                _ => {}
-            }
-        } else {
-            let next_tag = html[i..].find('<').map(|o| i + o).unwrap_or(html.len());
-            let raw_text = &html[i..next_tag];
-            i = next_tag;
-
-            if skip_depth > 0 {
-                continue;
-            }
-            if in_title {
-                title_buf.push_str(&decode_html_entities(raw_text));
-                continue;
-            }
-            if in_pre {
-                pre_buf.push_str(raw_text);
-                continue;
-            }
-
-            let decoded = decode_html_entities(raw_text);
-            let normalized = collapse_inline_ws(&decoded);
-            if normalized.is_empty() {
-                continue;
-            }
-
-            let span = if let Some(url) = &active_href {
-                InlineSpan::Link {
-                    text: normalized,
-                    url: url.clone(),
-                }
-            } else if code_depth > 0 {
-                InlineSpan::Code { text: normalized }
-            } else if strike_depth > 0 {
-                InlineSpan::Strike { text: normalized }
-            } else if bold_depth > 0 && italic_depth > 0 {
-                InlineSpan::BoldItalic { text: normalized }
-            } else if bold_depth > 0 {
-                InlineSpan::Bold { text: normalized }
-            } else if italic_depth > 0 {
-                InlineSpan::Italic { text: normalized }
-            } else {
-                InlineSpan::Plain { text: normalized }
-            };
-            push_inline_span(&mut spans, span);
-        }
-    }
-
-    flush_paragraph(&mut blocks, &mut hit_block_limit, &mut spans);
-    Ok((page_title, blocks, hit_block_limit))
-}
-
-fn extract_html_attr(attrs: &str, name: &str) -> Option<String> {
-    let bytes = attrs.as_bytes();
-    let needle = name.as_bytes();
-    let mut i = 0usize;
-    let mut quote: Option<u8> = None;
-
-    while i + needle.len() < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = quote {
-            if b == q {
-                quote = None;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            quote = Some(b);
-            i += 1;
-            continue;
-        }
-        let prev_ok = i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'\r' | b'\n');
-        if prev_ok && bytes[i..i + needle.len()].eq_ignore_ascii_case(needle) {
-            let mut k = i + needle.len();
-            while k < bytes.len() && bytes[k].is_ascii_whitespace() {
-                k += 1;
-            }
-            if k < bytes.len() && bytes[k] == b'=' {
-                k += 1;
-                while k < bytes.len() && bytes[k].is_ascii_whitespace() {
-                    k += 1;
-                }
-                if let Some(&q) = bytes.get(k)
-                    && (q == b'"' || q == b'\'')
-                {
-                    let start = k + 1;
-                    if let Some(rel_end) = bytes[start..].iter().position(|&c| c == q) {
-                        return Some(attrs[start..start + rel_end].to_string());
-                    }
-                } else {
-                    let start = k;
-                    while k < bytes.len()
-                        && !bytes[k].is_ascii_whitespace()
-                        && !matches!(bytes[k], b'>' | b'/')
-                    {
-                        k += 1;
-                    }
-                    if k > start {
-                        return Some(attrs[start..k].to_string());
-                    }
-                }
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-fn extract_attr(attrs: &str, name: &str) -> Option<String> {
-    extract_html_attr(attrs, name).map(|v| decode_html_entities(&v))
-}
-
-fn decode_html_entities(s: &str) -> String {
-    s.replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-}
-
-fn collapse_ws(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn collapse_inline_ws(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut prev_ws = false;
-    for ch in s.chars() {
-        if ch.is_whitespace() {
-            if !prev_ws {
-                out.push(' ');
-                prev_ws = true;
-            }
-        } else {
-            out.push(ch);
-            prev_ws = false;
-        }
-    }
-    if out.trim().is_empty() {
-        String::new()
-    } else {
-        out
-    }
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dom::*;
+    use glimpse_plugin_sdk::{InlineSpan, TableAlignment};
     use std::fs;
 
     #[test]

@@ -194,7 +194,6 @@ fn build_playback_control_bar(duration_hint: f64, locale: Locale) -> UiNode {
                 id: "media-play".to_string(),
                 label: None,
                 icon: Some(IconToken::Play),
-                custom_svg: None,
                 tooltip: Some(play_tip.to_string()),
                 primary: true,
                 active: false,
@@ -229,7 +228,6 @@ fn build_playback_control_bar(duration_hint: f64, locale: Locale) -> UiNode {
                 id: "media-mute".to_string(),
                 label: None,
                 icon: Some(IconToken::Volume),
-                custom_svg: None,
                 tooltip: Some(mute_tip.to_string()),
                 primary: false,
                 active: false,
@@ -266,7 +264,6 @@ fn build_playback_control_bar(duration_hint: f64, locale: Locale) -> UiNode {
                 id: "media-loop".to_string(),
                 label: None,
                 icon: Some(IconToken::Repeat),
-                custom_svg: None,
                 tooltip: Some(loop_tip.to_string()),
                 primary: false,
                 active: false,
@@ -426,7 +423,6 @@ fn open_video_view(probe: &FileProbe, ctx: &RenderContext) -> Result<PluginView>
     view.header_items.push(HeaderItem::Button {
         id: "media-aspect".to_string(),
         icon: Some(IconToken::Maximize),
-        custom_svg: None,
         label: None,
         tooltip: Some(
             tr(
@@ -516,12 +512,14 @@ fn open_audio_view(
 
     let mut cover_blob: Option<(ImageFormatKind, Vec<u8>)> = None;
     let album_card = build_audio_card(
-        &display_title,
-        &format_label,
-        duration_secs,
-        sample_rate,
-        channels,
-        bitrate_kbps,
+        AudioCardMeta {
+            display_title: &display_title,
+            format_label: &format_label,
+            duration_secs,
+            sample_rate,
+            channels,
+            bitrate_kbps,
+        },
         &tags,
         locale,
         &mut cover_blob,
@@ -624,7 +622,6 @@ fn open_audio_view(
         view.header_items.push(HeaderItem::Button {
             id: "audio-save-cover".to_string(),
             icon: Some(IconToken::Download),
-            custom_svg: None,
             label: Some(
                 tr(locale, "保存封面", "儲存封面", "カバーを保存", "Save Cover").to_string(),
             ),
@@ -735,18 +732,29 @@ fn open_audio_view(
     Ok(view)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_audio_card(
-    display_title: &str,
-    format_label: &str,
+struct AudioCardMeta<'a> {
+    display_title: &'a str,
+    format_label: &'a str,
     duration_secs: Option<f64>,
     sample_rate: Option<u32>,
     channels: Option<u16>,
     bitrate_kbps: Option<u32>,
+}
+
+fn build_audio_card(
+    meta: AudioCardMeta<'_>,
     tags: &AudioTags,
     locale: Locale,
     cover_blob: &mut Option<(ImageFormatKind, Vec<u8>)>,
 ) -> UiNode {
+    let AudioCardMeta {
+        display_title,
+        format_label,
+        duration_secs,
+        sample_rate,
+        channels,
+        bitrate_kbps,
+    } = meta;
     let mut meta_badges = vec![UiNode::Badge {
         text: format_label.to_string(),
         tone: UiTone::Accent,
@@ -806,19 +814,7 @@ fn build_audio_card(
             truncate: false,
         });
     }
-    text_col.push(UiNode::Stack {
-        direction: Direction::Row,
-        gap: 6.0,
-        padding: 0.0,
-        align: Align::Center,
-        justify: Justify::Start,
-        surface: SurfaceStyle::None,
-        border: false,
-        rounded: false,
-        fill: false,
-        max_width: None,
-        children: meta_badges,
-    });
+    text_col.push(UiNode::row(6.0, meta_badges));
 
     let artwork_node = if let Some((fmt, bytes)) = &tags.cover_art {
         *cover_blob = Some((*fmt, bytes.clone()));
@@ -855,18 +851,7 @@ fn build_audio_card(
         }
     };
 
-    let mut card_children = vec![UiNode::Stack {
-        direction: Direction::Row,
-        gap: 18.0,
-        padding: 0.0,
-        align: Align::Center,
-        justify: Justify::Start,
-        surface: SurfaceStyle::None,
-        border: false,
-        rounded: false,
-        fill: false,
-        max_width: None,
-        children: vec![
+    let mut card_children = vec![UiNode::row(18.0, vec![
             artwork_node,
             UiNode::Stack {
                 direction: Direction::Column,
@@ -881,8 +866,7 @@ fn build_audio_card(
                 max_width: None,
                 children: text_col,
             },
-        ],
-    }];
+        ])];
 
     if !tags.waveform.is_empty() {
         let count = tags.waveform.len() as f32;

@@ -1,6 +1,6 @@
 id = "dev.glimpse.package"
 name = "App & Package Inspector"
-version = "1.0.0-alpha.7"
+version = "1.0.0-alpha.8"
 description = "Pure-Rust installer and mobile bundle inspector (APK, AAB, IPA, MSI, MSIX, APPX, DEB, RPM, DMG) with manifest metadata, permissions, icon, and file browser"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"

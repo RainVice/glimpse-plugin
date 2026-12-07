@@ -46,7 +46,12 @@ pub fn parse_pptx(path: &Path) -> Result<OfficeDoc> {
             .map(|b| parse_rels(&String::from_utf8_lossy(&b)))
             .unwrap_or_default();
 
-        let (title, bullets, tables, image_rids) = parse_slide_xml(&slide_xml);
+        let ParsedSlideXml {
+            title,
+            bullets,
+            tables,
+            image_rids,
+        } = parse_slide_xml(&slide_xml);
 
         let slide_dir = slide_path
             .rsplit_once('/')
@@ -133,15 +138,14 @@ fn ordered_slide_paths(zip: &mut ZipArchive<File>) -> Result<Vec<String>> {
     Ok(paths)
 }
 
-#[allow(clippy::type_complexity)]
-fn parse_slide_xml(
-    xml: &str,
-) -> (
-    Option<String>,
-    Vec<String>,
-    Vec<Vec<Vec<String>>>,
-    Vec<String>,
-) {
+struct ParsedSlideXml {
+    title: Option<String>,
+    bullets: Vec<String>,
+    tables: Vec<Vec<Vec<String>>>,
+    image_rids: Vec<String>,
+}
+
+fn parse_slide_xml(xml: &str) -> ParsedSlideXml {
     let mut reader = Reader::from_str(xml);
     let mut in_sp = false;
     let mut is_title_shape = false;
@@ -267,7 +271,12 @@ fn parse_slide_xml(
         }
     }
 
-    (title, bullets, tables, image_rids)
+    ParsedSlideXml {
+        title,
+        bullets,
+        tables,
+        image_rids,
+    }
 }
 
 fn extract_notes_text(xml: &str) -> Option<String> {

@@ -467,19 +467,7 @@ fn render_certificate_view(
             );
         }
         let mut rows = vec![
-            UiNode::Stack {
-                direction: Direction::Row,
-                gap: 8.0,
-                padding: 0.0,
-                align: Align::Center,
-                justify: Justify::Start,
-                surface: SurfaceStyle::None,
-                border: false,
-                rounded: false,
-                fill: false,
-                max_width: None,
-                children: badges,
-            },
+            UiNode::row(8.0, badges),
             kv_row("Subject", &c.subject),
             kv_row("Issuer", &c.issuer),
             kv_row("Not Before", &c.not_before),

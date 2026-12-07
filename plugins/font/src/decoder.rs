@@ -148,19 +148,19 @@ pub fn open_font(
         Locale::En => format!("{glyph_count} glyphs"),
     };
 
-    let waterfall_body = build_waterfall_body(
-        &full_name,
-        &subfamily,
+    let waterfall_body = build_waterfall_body(WaterfallProps {
+        full_name: &full_name,
+        subfamily: &subfamily,
         weight,
-        &glyphs_label,
+        glyphs_label: &glyphs_label,
         is_monospace,
         is_italic,
         has_cjk,
-        embedded_family.as_deref(),
-        &sample,
-        &session.sample_text,
+        embedded_family: embedded_family.as_deref(),
+        sample: &sample,
+        sample_input_val: &session.sample_text,
         locale,
-    );
+    });
 
     let codepoints = collect_unicode_codepoints(&face);
     let total_glyph_pages = codepoints.len().div_ceil(GLYPHS_PER_PAGE).max(1);
@@ -388,20 +388,34 @@ fn decode_web_font_if_needed(raw: &[u8], ext: Option<&str>) -> Result<(Vec<u8>, 
     Ok((raw.to_vec(), label))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_waterfall_body(
-    full_name: &str,
-    subfamily: &str,
+struct WaterfallProps<'a> {
+    full_name: &'a str,
+    subfamily: &'a str,
     weight: u16,
-    glyphs_label: &str,
+    glyphs_label: &'a str,
     is_monospace: bool,
     is_italic: bool,
     has_cjk: bool,
-    embedded_family: Option<&str>,
-    sample: &str,
-    sample_input_val: &str,
+    embedded_family: Option<&'a str>,
+    sample: &'a str,
+    sample_input_val: &'a str,
     locale: Locale,
-) -> UiNode {
+}
+
+fn build_waterfall_body(props: WaterfallProps<'_>) -> UiNode {
+    let WaterfallProps {
+        full_name,
+        subfamily,
+        weight,
+        glyphs_label,
+        is_monospace,
+        is_italic,
+        has_cjk,
+        embedded_family,
+        sample,
+        sample_input_val,
+        locale,
+    } = props;
     let mut badges = vec![
         UiNode::Badge {
             text: subfamily.to_string(),
@@ -448,18 +462,7 @@ fn build_waterfall_body(
     }
 
     let font_fam = embedded_family.map(ToString::to_string);
-    let header_card = UiNode::Stack {
-        direction: Direction::Column,
-        gap: 10.0,
-        padding: 16.0,
-        align: Align::Stretch,
-        justify: Justify::Start,
-        surface: SurfaceStyle::Card,
-        border: true,
-        rounded: true,
-        fill: false,
-        max_width: None,
-        children: vec![
+    let header_card = UiNode::card(16.0, 10.0, vec![
             UiNode::Text {
                 text: full_name.to_string(),
                 size: TextSize::H1,
@@ -470,19 +473,7 @@ fn build_waterfall_body(
                 selectable: true,
                 truncate: true,
             },
-            UiNode::Stack {
-                direction: Direction::Row,
-                gap: 6.0,
-                padding: 0.0,
-                align: Align::Center,
-                justify: Justify::Start,
-                surface: SurfaceStyle::None,
-                border: false,
-                rounded: false,
-                fill: false,
-                max_width: None,
-                children: badges,
-            },
+            UiNode::row(6.0, badges),
             UiNode::Input {
                 id: "font-sample-input".to_string(),
                 value: sample_input_val.to_string(),
@@ -497,8 +488,7 @@ fn build_waterfall_body(
                 on_change: None,
                 on_submit: Some(EventTarget::plugin("sample")),
             },
-        ],
-    };
+        ]);
 
     let waterfall_sizes: &[(&str, TextSize)] = &[
         ("12px", TextSize::Xs),
@@ -550,19 +540,7 @@ fn build_waterfall_body(
         });
     }
 
-    let waterfall_card = UiNode::Stack {
-        direction: Direction::Column,
-        gap: 6.0,
-        padding: 16.0,
-        align: Align::Stretch,
-        justify: Justify::Start,
-        surface: SurfaceStyle::Card,
-        border: true,
-        rounded: true,
-        fill: false,
-        max_width: None,
-        children: waterfall_rows,
-    };
+    let waterfall_card = UiNode::card(16.0, 6.0, waterfall_rows);
 
     let mut specimen_lines = vec![
         "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
@@ -692,7 +670,6 @@ fn build_glyph_map_body(
                             id: format!("cp-{:x}", ch as u32),
                             label: Some(code),
                             icon: None,
-                            custom_svg: None,
                             tooltip: Some(common_str(locale, CommonKey::Copy).to_string()),
                             primary: false,
                             active: false,
