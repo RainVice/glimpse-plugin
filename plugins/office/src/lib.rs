@@ -287,6 +287,7 @@ fn build_native_office_view(
     let config_json = json!({
         "path": probe.path.to_string_lossy(),
         "clsid": native_info.clsid,
+        "activate_32bit": native_info.activate_32bit,
         "attempt": session.attempt,
     })
     .to_string();

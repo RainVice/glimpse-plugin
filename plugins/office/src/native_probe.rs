@@ -1,10 +1,11 @@
 //! Lightweight platform probe for native OS Office preview engines (<0.1 ms, zero COM spawn).
 //!
 //! - **Windows**: queries standard Shell `IPreviewHandler` registry associations (`.ext` ->
-//!   `ProgID` -> `SystemFileAssociations`), validates the CLSID exists, and automatically rescues
-//!   installed Microsoft Office preview handlers when WPS Office overrides default associations
-//!   without shipping a working `IPreviewHandler`. Also provides NTFS `:Zone.Identifier` detection
-//!   and explicit user-initiated unblocking.
+//!   `ProgID` -> `AssocQueryStringW` -> `SystemFileAssociations`), validates the CLSID in both the
+//!   64-bit view and the 32-bit `WOW6432Node` `LocalServer32` view (supporting 32-bit WPS Office
+//!   out-of-process previewers without mutating the registry), and rescues installed MS Office or
+//!   WPS preview handlers when default associations are broken. Also provides NTFS
+//!   `:Zone.Identifier` detection and explicit user-initiated unblocking.
 //! - **macOS**: uses Apple's built-in `QLPreviewView` (no MS Office installation required) for
 //!   Office/RTF/ODT formats natively rendered by Quartz QuickLook.
 
@@ -15,6 +16,7 @@ use std::path::Path;
 pub struct NativeProbeResult {
     pub available: bool,
     pub clsid: Option<String>,
+    pub activate_32bit: bool,
     pub provider_label: &'static str,
     pub default_prefer_native: bool,
 }
@@ -24,6 +26,7 @@ impl NativeProbeResult {
         Self {
             available: false,
             clsid: None,
+            activate_32bit: false,
             provider_label: "",
             default_prefer_native: false,
         }
@@ -82,6 +85,37 @@ pub fn unblock_zone_identifier(path: &Path) -> Result<(), String> {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+mod clsid_catalog {
+    pub const MS_WORD_HANDLER: &str = "{84F66100-FF7C-4fb4-B0C0-02CD7FB668FE}";
+    pub const MS_EXCEL_HANDLER: &str = "{00020827-0000-0000-C000-000000000046}";
+    pub const MS_PPT_HANDLER: &str = "{65235197-874B-4A07-BDC5-E65EA825B718}";
+
+    pub const WPS_WORD_HANDLER: &str = "{0C7FEF07-DCD9-4120-9647-D1CE32F289CD}";
+    pub const WPS_EXCEL_HANDLER: &str = "{E260F96C-8EF4-4C24-A2B9-455F1D116531}";
+    pub const WPS_PPT_HANDLER: &str = "{A1BBCFD9-B54C-443D-BC56-0BC3840120DB}";
+
+    pub fn rescue_clsids(ext: &str) -> &'static [&'static str] {
+        match ext {
+            "doc" | "docx" | "docm" | "rtf" => &[MS_WORD_HANDLER, WPS_WORD_HANDLER],
+            "xls" | "xlsx" | "xlsm" | "xlsb" => &[MS_EXCEL_HANDLER, WPS_EXCEL_HANDLER],
+            "ppt" | "pptx" | "pptm" => &[MS_PPT_HANDLER, WPS_PPT_HANDLER],
+            _ => &[],
+        }
+    }
+
+    pub fn provider_label(clsid: &str) -> &'static str {
+        if clsid.eq_ignore_ascii_case(WPS_WORD_HANDLER)
+            || clsid.eq_ignore_ascii_case(WPS_EXCEL_HANDLER)
+            || clsid.eq_ignore_ascii_case(WPS_PPT_HANDLER)
+        {
+            "WPS Office Preview"
+        } else {
+            "Windows Office Preview"
+        }
+    }
+}
+
 #[cfg(target_os = "windows")]
 mod win {
     use std::path::Path;
@@ -90,18 +124,22 @@ mod win {
         Foundation::ERROR_SUCCESS,
         Storage::FileSystem::DeleteFileW,
         System::Registry::{
-            HKEY, HKEY_CLASSES_ROOT, KEY_READ, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE, RegCloseKey,
-            RegOpenKeyExW, RegQueryValueExW,
+            HKEY, HKEY_CLASSES_ROOT, KEY_READ, KEY_WOW64_32KEY, REG_EXPAND_SZ, REG_SAM_FLAGS,
+            REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
         },
+        UI::Shell::{ASSOCF_NONE, ASSOCSTR_SHELLEXTENSION, AssocQueryStringW},
     };
-    use windows_core::{HSTRING, PCWSTR};
+    use windows_core::{HSTRING, PCWSTR, PWSTR};
 
-    use super::NativeProbeResult;
+    use super::{NativeProbeResult, clsid_catalog};
 
     const PREVIEW_HANDLER_IID: &str = "{8895b1c6-b41f-4c1c-a562-0d564250836f}";
-    const MS_WORD_HANDLER: &str = "{84F66100-FF7C-4fb4-B0C0-02CD7FB668FE}";
-    const MS_EXCEL_HANDLER: &str = "{00020827-0000-0000-C000-000000000046}";
-    const MS_PPT_HANDLER: &str = "{65235197-874B-4A07-BDC5-E65EA825B718}";
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum ClsidActivation {
+        Native64,
+        LocalServer32Bit,
+    }
 
     fn read_hkcr_default_string(subkey: &str) -> Option<String> {
         let wide_key = HSTRING::from(subkey);
@@ -168,16 +206,15 @@ mod win {
         (!trimmed.is_empty()).then_some(trimmed)
     }
 
-    fn clsid_exists(clsid: &str) -> bool {
-        let key = format!("CLSID\\{clsid}");
-        let wide_key = HSTRING::from(key);
+    fn hkcr_subkey_exists(subkey: &str, sam: REG_SAM_FLAGS) -> bool {
+        let wide_key = HSTRING::from(subkey);
         let mut hkey = HKEY::default();
         let rc = unsafe {
             RegOpenKeyExW(
                 HKEY_CLASSES_ROOT,
                 PCWSTR(wide_key.as_ptr()),
                 None,
-                KEY_READ,
+                sam,
                 &mut hkey,
             )
         };
@@ -189,64 +226,98 @@ mod win {
         }
     }
 
-    fn ms_office_rescue_clsid(ext: &str) -> Option<&'static str> {
-        match ext {
-            "doc" | "docx" | "docm" | "rtf" => Some(MS_WORD_HANDLER),
-            "xls" | "xlsx" | "xlsm" | "xlsb" => Some(MS_EXCEL_HANDLER),
-            "ppt" | "pptx" | "pptm" => Some(MS_PPT_HANDLER),
-            _ => None,
+    fn probe_clsid_activation(clsid: &str) -> Option<ClsidActivation> {
+        // 1. Native 64-bit COM registration (LocalServer32 / InprocServer32 / TreatAs)
+        if hkcr_subkey_exists(&format!("CLSID\\{clsid}\\LocalServer32"), KEY_READ)
+            || hkcr_subkey_exists(&format!("CLSID\\{clsid}\\InprocServer32"), KEY_READ)
+            || hkcr_subkey_exists(&format!("CLSID\\{clsid}\\TreatAs"), KEY_READ)
+        {
+            return Some(ClsidActivation::Native64);
         }
+
+        // 2. 32-bit WOW6432Node out-of-process COM registration (e.g. 32-bit WPS Office
+        //    `LocalServer32`). Pure 32-bit `InprocServer32` DLLs cannot be hosted by a 64-bit
+        //    process and are intentionally excluded.
+        if hkcr_subkey_exists(
+            &format!("CLSID\\{clsid}\\LocalServer32"),
+            KEY_READ | KEY_WOW64_32KEY,
+        ) {
+            return Some(ClsidActivation::LocalServer32Bit);
+        }
+
+        None
+    }
+
+    fn assoc_preview_handler_clsid(dot_ext: &str) -> Option<String> {
+        let ext_wide = HSTRING::from(dot_ext);
+        let iid_wide = HSTRING::from(PREVIEW_HANDLER_IID);
+        let mut buf = [0u16; 128];
+        let mut len = buf.len() as u32;
+        let hr = unsafe {
+            AssocQueryStringW(
+                ASSOCF_NONE,
+                ASSOCSTR_SHELLEXTENSION,
+                PCWSTR(ext_wide.as_ptr()),
+                PCWSTR(iid_wide.as_ptr()),
+                Some(PWSTR(buf.as_mut_ptr())),
+                &mut len,
+            )
+        };
+        if hr.is_err() || len <= 1 || (len as usize) > buf.len() {
+            return None;
+        }
+        let s = String::from_utf16_lossy(&buf[..(len as usize - 1)])
+            .trim()
+            .to_string();
+        (!s.is_empty()).then_some(s)
+    }
+
+    fn validate_candidate(clsid: Option<String>) -> Option<(String, ClsidActivation)> {
+        let clsid = clsid?;
+        let activation = probe_clsid_activation(&clsid)?;
+        Some((clsid, activation))
     }
 
     pub fn probe_windows(ext: &str) -> NativeProbeResult {
         let dot_ext = format!(".{ext}");
-        let mut candidate: Option<String> = None;
+        let resolved =
+            // 1. Direct extension shellex handler
+            validate_candidate(read_hkcr_default_string(&format!(
+                "{dot_ext}\\shellex\\{PREVIEW_HANDLER_IID}"
+            )))
+            // 2. Associated ProgID shellex handler
+            .or_else(|| {
+                let prog_id = read_hkcr_default_string(&dot_ext)?;
+                validate_candidate(read_hkcr_default_string(&format!(
+                    "{prog_id}\\shellex\\{PREVIEW_HANDLER_IID}"
+                )))
+            })
+            // 3. Windows Shell association lookup (covers Win10/11 UserChoice / UserChoiceLatest)
+            .or_else(|| validate_candidate(assoc_preview_handler_clsid(&dot_ext)))
+            // 4. SystemFileAssociations fallback
+            .or_else(|| {
+                validate_candidate(read_hkcr_default_string(&format!(
+                    "SystemFileAssociations\\{dot_ext}\\shellex\\{PREVIEW_HANDLER_IID}"
+                )))
+            })
+            // 5. Automatic rescue for installed MS Office / WPS handlers when associations are broken
+            .or_else(|| {
+                clsid_catalog::rescue_clsids(ext)
+                    .iter()
+                    .find_map(|&clsid| validate_candidate(Some(clsid.to_string())))
+            });
 
-        // 1. Direct extension shellex handler
-        if let Some(clsid) =
-            read_hkcr_default_string(&format!("{dot_ext}\\shellex\\{PREVIEW_HANDLER_IID}"))
-            && clsid_exists(&clsid)
-        {
-            candidate = Some(clsid);
-        }
-
-        // 2. Associated ProgID shellex handler (handles MS Office & WPS builds with PreviewHandler)
-        if candidate.is_none()
-            && let Some(prog_id) = read_hkcr_default_string(&dot_ext)
-            && let Some(clsid) =
-                read_hkcr_default_string(&format!("{prog_id}\\shellex\\{PREVIEW_HANDLER_IID}"))
-            && clsid_exists(&clsid)
-        {
-            candidate = Some(clsid);
-        }
-
-        // 3. SystemFileAssociations fallback
-        if candidate.is_none()
-            && let Some(clsid) = read_hkcr_default_string(&format!(
-                "SystemFileAssociations\\{dot_ext}\\shellex\\{PREVIEW_HANDLER_IID}"
-            ))
-            && clsid_exists(&clsid)
-        {
-            candidate = Some(clsid);
-        }
-
-        // 4. Automatic MS Office rescue when WPS overrides ProgID without registering a handler
-        if candidate.is_none()
-            && let Some(rescue) = ms_office_rescue_clsid(ext)
-            && clsid_exists(rescue)
-        {
-            candidate = Some(rescue.to_string());
-        }
-
-        let Some(clsid) = candidate else {
+        let Some((clsid, activation)) = resolved else {
             return NativeProbeResult::unavailable();
         };
 
+        let provider_label = clsid_catalog::provider_label(&clsid);
         let default_prefer_native = !matches!(ext, "xlsb" | "ods");
         NativeProbeResult {
             available: true,
             clsid: Some(clsid),
-            provider_label: "Windows Office Preview",
+            activate_32bit: activation == ClsidActivation::LocalServer32Bit,
+            provider_label,
             default_prefer_native,
         }
     }
@@ -314,8 +385,60 @@ mod mac {
         NativeProbeResult {
             available: true,
             clsid: None,
+            activate_32bit: false,
             provider_label: "macOS Quick Look",
             default_prefer_native: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clsid_catalog;
+
+    #[test]
+    fn rescue_clsids_include_ms_and_wps_for_office_formats() {
+        assert_eq!(
+            clsid_catalog::rescue_clsids("docx"),
+            &[
+                clsid_catalog::MS_WORD_HANDLER,
+                clsid_catalog::WPS_WORD_HANDLER
+            ]
+        );
+        assert_eq!(
+            clsid_catalog::rescue_clsids("xlsx"),
+            &[
+                clsid_catalog::MS_EXCEL_HANDLER,
+                clsid_catalog::WPS_EXCEL_HANDLER
+            ]
+        );
+        assert_eq!(
+            clsid_catalog::rescue_clsids("pptx"),
+            &[
+                clsid_catalog::MS_PPT_HANDLER,
+                clsid_catalog::WPS_PPT_HANDLER
+            ]
+        );
+        assert!(clsid_catalog::rescue_clsids("csv").is_empty());
+    }
+
+    #[test]
+    fn provider_label_identifies_wps_case_insensitively() {
+        assert_eq!(
+            clsid_catalog::provider_label("{0c7fef07-dcd9-4120-9647-d1ce32f289cd}"),
+            "WPS Office Preview"
+        );
+        assert_eq!(
+            clsid_catalog::provider_label(clsid_catalog::WPS_EXCEL_HANDLER),
+            "WPS Office Preview"
+        );
+        assert_eq!(
+            clsid_catalog::provider_label(clsid_catalog::WPS_PPT_HANDLER),
+            "WPS Office Preview"
+        );
+        assert_eq!(
+            clsid_catalog::provider_label(clsid_catalog::MS_WORD_HANDLER),
+            "Windows Office Preview"
+        );
     }
 }

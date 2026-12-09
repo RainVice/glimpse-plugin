@@ -17,6 +17,9 @@ pub struct OfficeSurfaceConfig {
     #[serde(default)]
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub clsid: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub activate_32bit: bool,
 }
 
 pub struct OfficeSurface {
@@ -54,6 +57,7 @@ impl OfficeSurface {
                 parent_handle,
                 &cfg.path,
                 cfg.clsid.as_deref(),
+                cfg.activate_32bit,
             )?;
             Ok(Self { inner })
         }
@@ -110,9 +114,9 @@ mod win_surface {
         Foundation::{HWND, RECT},
         Storage::FileSystem::GetFullPathNameW,
         System::Com::{
-            CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, CLSIDFromString, COINIT_APARTMENTTHREADED,
-            CoCreateInstance, CoInitializeEx, CoUninitialize, IStream, STGM_READ,
-            STGM_SHARE_DENY_NONE,
+            CLSCTX_ACTIVATE_32_BIT_SERVER, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER,
+            CLSIDFromString, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+            CoUninitialize, IStream, STGM_READ, STGM_SHARE_DENY_NONE,
         },
         UI::{
             Shell::{
@@ -123,7 +127,7 @@ mod win_surface {
             WindowsAndMessaging::GetClientRect,
         },
     };
-    use windows_core::{HSTRING, Interface, PCWSTR};
+    use windows_core::{GUID, HSTRING, Interface, PCWSTR};
 
     struct ComGuard(bool);
 
@@ -156,11 +160,44 @@ mod win_surface {
         }
     }
 
+    fn create_preview_handler(
+        clsid: &GUID,
+        clsid_str: &str,
+        activate_32bit: bool,
+    ) -> Result<IPreviewHandler, String> {
+        // Prefer out-of-process COM activation (prevhost.exe / standalone LocalServer32).
+        // For 32-bit-only LocalServer32 handlers (e.g. 32-bit WPS Office under WOW6432Node),
+        // explicitly request cross-bitness 32-bit local server activation without mutating the registry.
+        let attempts = if activate_32bit {
+            [
+                CLSCTX_LOCAL_SERVER | CLSCTX_ACTIVATE_32_BIT_SERVER,
+                CLSCTX_LOCAL_SERVER,
+            ]
+        } else {
+            [CLSCTX_LOCAL_SERVER, CLSCTX_INPROC_SERVER]
+        };
+
+        let mut last_err = None;
+        for ctx in attempts {
+            match unsafe { CoCreateInstance::<_, IPreviewHandler>(clsid, None, ctx) } {
+                Ok(handler) => return Ok(handler),
+                Err(err) => last_err = Some(err),
+            }
+        }
+        Err(format!(
+            "CoCreateInstance({clsid_str}) failed: {}",
+            last_err
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "unknown error".to_string())
+        ))
+    }
+
     impl WinPreviewSurface {
         pub fn create(
             parent_handle: isize,
             raw_path: &str,
             clsid_str: Option<&str>,
+            activate_32bit: bool,
         ) -> Result<Self, String> {
             if parent_handle == 0 {
                 return Err("parent HWND is null".to_string());
@@ -173,10 +210,7 @@ mod win_surface {
             let clsid = unsafe { CLSIDFromString(PCWSTR(clsid_wide.as_ptr())) }
                 .map_err(|e| format!("invalid preview CLSID `{clsid_str}`: {e}"))?;
 
-            let handler: IPreviewHandler = unsafe {
-                CoCreateInstance(&clsid, None, CLSCTX_LOCAL_SERVER | CLSCTX_INPROC_SERVER)
-            }
-            .map_err(|e| format!("CoCreateInstance({clsid_str}) failed: {e}"))?;
+            let handler = create_preview_handler(&clsid, clsid_str, activate_32bit)?;
 
             let norm_path = canonical_win32_path(raw_path);
             let wide_path = HSTRING::from(&norm_path);
@@ -185,16 +219,9 @@ mod win_surface {
             let mut initialized = false;
             let mut last_err = String::new();
 
-            // 1. Prefer IInitializeWithFile (standard for MS Word / Excel / PowerPoint previewers)
-            if let Ok(file_init) = handler.cast::<IInitializeWithFile>() {
-                match unsafe { file_init.Initialize(PCWSTR(wide_path.as_ptr()), STGM_READ.0) } {
-                    Ok(()) => initialized = true,
-                    Err(e) => last_err = format!("IInitializeWithFile failed: {e}"),
-                }
-            }
-
-            // 2. Fallback to IInitializeWithStream (shared non-locking read stream)
-            if !initialized && let Ok(stream_init) = handler.cast::<IInitializeWithStream>() {
+            // Follow Windows Explorer / PowerToys Peek / QuickLook priority:
+            // Stream (shared non-locking read) -> Item -> File.
+            if let Ok(stream_init) = handler.cast::<IInitializeWithStream>() {
                 match unsafe {
                     SHCreateStreamOnFileEx(
                         PCWSTR(wide_path.as_ptr()),
@@ -215,7 +242,6 @@ mod win_surface {
                 }
             }
 
-            // 3. Fallback to IInitializeWithItem
             if !initialized && let Ok(item_init) = handler.cast::<IInitializeWithItem>() {
                 match unsafe {
                     SHCreateItemFromParsingName::<_, _, IShellItem>(
@@ -231,10 +257,17 @@ mod win_surface {
                 }
             }
 
+            if !initialized && let Ok(file_init) = handler.cast::<IInitializeWithFile>() {
+                match unsafe { file_init.Initialize(PCWSTR(wide_path.as_ptr()), STGM_READ.0) } {
+                    Ok(()) => initialized = true,
+                    Err(e) => last_err = format!("IInitializeWithFile failed: {e}"),
+                }
+            }
+
             if !initialized {
                 let _ = unsafe { handler.Unload() };
                 return Err(if last_err.is_empty() {
-                    "PreviewHandler supports none of File/Stream/Item initialization".to_string()
+                    "PreviewHandler supports none of Stream/Item/File initialization".to_string()
                 } else {
                     last_err
                 });
