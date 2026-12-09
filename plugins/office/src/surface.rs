@@ -111,7 +111,8 @@ mod win_surface {
     use std::ffi::c_void;
 
     use windows::Win32::{
-        Foundation::{HWND, RECT},
+        Foundation::{COLORREF, HWND, RECT},
+        Graphics::Gdi::{RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow},
         Storage::FileSystem::GetFullPathNameW,
         System::Com::{
             CLSCTX_ACTIVATE_32_BIT_SERVER, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER,
@@ -124,7 +125,11 @@ mod win_surface {
                 PropertiesSystem::{IInitializeWithFile, IInitializeWithStream},
                 SHCreateItemFromParsingName, SHCreateStreamOnFileEx,
             },
-            WindowsAndMessaging::GetClientRect,
+            WindowsAndMessaging::{
+                GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, HWND_TOP, LWA_ALPHA,
+                SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+                SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, WS_EX_LAYERED,
+            },
         },
     };
     use windows_core::{GUID, HSTRING, Interface, PCWSTR};
@@ -190,6 +195,43 @@ mod win_surface {
                 .map(|e| e.to_string())
                 .unwrap_or_else(|| "unknown error".to_string())
         ))
+    }
+
+    /// Upgrades the host's exclusive `WS_CHILD` container to `WS_EX_LAYERED` (opaque, alpha=255).
+    ///
+    /// Glimpse's GPUI top-level HWND uses `WS_EX_NOREDIRECTIONBITMAP` + DirectComposition
+    /// (`CreateTargetForHwnd(..., topmost = false)`), so non-layered child windows have no GDI
+    /// redirection surface and GDI-based `IPreviewHandler`s (MS Office / WPS) paint invisibly.
+    /// Making the child container layered allocates an independent DWM redirection bitmap (matching
+    /// Microsoft PowerToys Peek's `ShellPreviewHandlerControl`), while leaving `libmpv` DXGI
+    /// surfaces in other plugins untouched.
+    fn enable_layered_child_surface(hwnd: HWND) {
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let layered = WS_EX_LAYERED.0 as isize;
+            if (ex & layered) == 0 {
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | layered);
+            }
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), u8::MAX, LWA_ALPHA);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+            );
+        }
+    }
+
+    fn schedule_child_redraw(hwnd: HWND, erase: bool) {
+        let flags = if erase {
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN
+        } else {
+            RDW_INVALIDATE | RDW_ALLCHILDREN
+        };
+        let _ = unsafe { RedrawWindow(Some(hwnd), None, None, flags) };
     }
 
     impl WinPreviewSurface {
@@ -274,6 +316,8 @@ mod win_surface {
             }
 
             let hwnd = HWND(parent_handle as *mut c_void);
+            enable_layered_child_surface(hwnd);
+
             let mut rect = RECT::default();
             let _ = unsafe { GetClientRect(hwnd, &mut rect) };
 
@@ -285,9 +329,11 @@ mod win_surface {
                 let _ = unsafe { handler.Unload() };
                 return Err(format!("IPreviewHandler::DoPreview failed: {e}"));
             }
-            // Re-apply client rect after DoPreview to avoid initial offset bugs in some Office builds.
+            // Re-apply client rect after DoPreview to avoid initial offset bugs in some Office
+            // builds, then schedule an async redraw across child HWNDs to commit the layered surface.
             let _ = unsafe { GetClientRect(hwnd, &mut rect) };
             let _ = unsafe { handler.SetRect(&rect) };
+            schedule_child_redraw(hwnd, true);
 
             Ok(Self {
                 handler,
@@ -301,6 +347,7 @@ mod win_surface {
             let mut rect = RECT::default();
             if unsafe { GetClientRect(self.hwnd, &mut rect) }.is_ok() {
                 let _ = unsafe { self.handler.SetRect(&rect) };
+                schedule_child_redraw(self.hwnd, false);
             }
         }
     }

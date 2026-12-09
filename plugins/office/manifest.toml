@@ -1,6 +1,6 @@
 id = "dev.glimpse.office"
 name = "Office & Spreadsheet Viewer"
-version = "1.0.0-alpha.9"
+version = "1.0.0-alpha.10"
 description = "Unified dual-engine preview for Word (DOC/DOCX/DOCM/ODT/RTF), PowerPoint (PPT/PPTX/PPTM/ODP), Excel (XLSX/XLS/XLSM/XLSB/ODS), and CSV/TSV with native OS layout rendering and pure-Rust fallback"
 repository = "https://github.com/RainVice/glimpse-plugin"
 runtime = "native"
