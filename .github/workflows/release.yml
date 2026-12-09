@@ -4,7 +4,13 @@ on:
   push:
     tags:
       - "v*"
+      - "*-v*"
   workflow_dispatch:
+    inputs:
+      plugin:
+        description: "Optional single plugin folder name (e.g. office); leave empty to build all plugins"
+        required: false
+        type: string
 
 concurrency:
   group: release-plugins-${{ github.ref }}
@@ -14,18 +20,118 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  resolve:
+    name: Resolve Release Target
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      plugin: ${{ steps.plan.outputs.plugin }}
+      crate: ${{ steps.plan.outputs.crate }}
+      include_media: ${{ steps.plan.outputs.include_media }}
+      is_tag: ${{ steps.plan.outputs.is_tag }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve build scope and validate manifest
+        id: plan
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          INPUT_PLUGIN: ${{ inputs.plugin }}
+        run: |
+          python3 - << 'PY'
+          import os
+          import re
+          import tomllib
+
+          ref = os.environ["GITHUB_REF"]
+          ref_name = os.environ["GITHUB_REF_NAME"]
+          input_plugin = os.environ.get("INPUT_PLUGIN", "").strip()
+          is_tag = ref.startswith("refs/tags/")
+
+          mode = "all"
+          plugin = ""
+          version_part = ""
+
+          if is_tag:
+              if re.match(r"^v[0-9]", ref_name):
+                  mode = "all"
+                  version_part = ref_name[1:]
+              else:
+                  m = re.match(r"^([a-z0-9_-]+)-v(.+)$", ref_name)
+                  if not m:
+                      raise SystemExit(
+                          f"Unsupported release tag `{ref_name}`: expected `v<ver>` or `<plugin>-v<ver>`"
+                      )
+                  mode = "single"
+                  plugin = m.group(1)
+                  version_part = m.group(2)
+              prerelease = "-" in version_part
+          else:
+              if input_plugin:
+                  mode = "single"
+                  plugin = input_plugin
+              prerelease = False
+
+          crate = ""
+          if mode == "single":
+              manifest_path = os.path.join("plugins", plugin, "manifest.toml")
+              cargo_path = os.path.join("plugins", plugin, "Cargo.toml")
+              if not os.path.isfile(manifest_path) or not os.path.isfile(cargo_path):
+                  raise SystemExit(
+                      f"Unknown plugin `{plugin}`: expected `{manifest_path}` and `{cargo_path}`"
+                  )
+              with open(cargo_path, "rb") as f:
+                  crate = tomllib.load(f)["package"]["name"]
+              if is_tag:
+                  with open(manifest_path, "rb") as f:
+                      manifest_ver = tomllib.load(f).get("version", "")
+                  if manifest_ver != version_part:
+                      raise SystemExit(
+                          f"Tag `{ref_name}` version (`{version_part}`) does not match "
+                          f"`{manifest_path}` version (`{manifest_ver}`)"
+                      )
+              include_media = plugin == "media"
+          else:
+              include_media = True
+
+          outputs = {
+              "mode": mode,
+              "plugin": plugin,
+              "crate": crate,
+              "include_media": "true" if include_media else "false",
+              "is_tag": "true" if is_tag else "false",
+              "prerelease": "true" if prerelease else "false",
+          }
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              for k, v in outputs.items():
+                  out.write(f"{k}={v}\n")
+                  print(f"{k}={v}")
+          PY
+
   build-windows:
     name: Windows (x86_64 .glimpseplugin packages)
+    needs: [resolve]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build all plugins (release)
-        run: cargo build --release --workspace --exclude glimpse-plugin-tests
+      - name: Build plugin(s) (release)
+        shell: pwsh
+        env:
+          BUILD_MODE: ${{ needs.resolve.outputs.mode }}
+          BUILD_CRATE: ${{ needs.resolve.outputs.crate }}
+        run: |
+          if ($env:BUILD_MODE -eq "single") {
+            cargo build --release -p $env:BUILD_CRATE
+          } else {
+            cargo build --release --workspace --exclude glimpse-plugin-tests
+          }
 
       - name: Fetch prebuilt Windows x64 libmpv-2.dll (non-v3) for dev.glimpse.media
+        if: needs.resolve.outputs.include_media == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -50,11 +156,19 @@ jobs:
           Copy-Item $dll.FullName "dist/stage/media/libmpv-2.dll" -Force
           Write-Host "Bundled libmpv-2.dll: $((Get-Item 'dist/stage/media/libmpv-2.dll').Length) bytes"
 
-      - name: Package every plugin into standalone .glimpseplugin + SHA256
+      - name: Package plugin(s) into standalone .glimpseplugin + SHA256
         shell: pwsh
+        env:
+          BUILD_MODE: ${{ needs.resolve.outputs.mode }}
+          BUILD_PLUGIN: ${{ needs.resolve.outputs.plugin }}
+          INCLUDE_MEDIA: ${{ needs.resolve.outputs.include_media }}
         run: |
           New-Item -ItemType Directory -Force -Path dist/packages | Out-Null
-          $plugins = Get-ChildItem -Directory plugins
+          $plugins = if ($env:BUILD_MODE -eq "single") {
+            @(Get-Item (Join-Path "plugins" $env:BUILD_PLUGIN))
+          } else {
+            Get-ChildItem -Directory plugins
+          }
           foreach ($dir in $plugins) {
             $manifestPath = Join-Path $dir.FullName "manifest.toml"
             if (-not (Test-Path $manifestPath)) { continue }
@@ -74,9 +188,11 @@ jobs:
             Move-Item -Force "$pkgPath.zip" $pkgPath
             (Get-FileHash $pkgPath -Algorithm SHA256).Hash.ToLowerInvariant() + "  $pkgName" | Out-File -Encoding ascii "$pkgPath.sha256"
           }
-          $mediaPkg = Get-ChildItem dist/packages -Filter "dev.glimpse.media-*.glimpseplugin" | Select-Object -First 1
-          if (-not $mediaPkg -or $mediaPkg.Length -lt 10MB) {
-            throw "dev.glimpse.media Windows package missing or missing bundled libmpv-2.dll"
+          if ($env:INCLUDE_MEDIA -eq "true") {
+            $mediaPkg = Get-ChildItem dist/packages -Filter "dev.glimpse.media-*.glimpseplugin" | Select-Object -First 1
+            if (-not $mediaPkg -or $mediaPkg.Length -lt 10MB) {
+              throw "dev.glimpse.media Windows package missing or missing bundled libmpv-2.dll"
+            }
           }
           Get-ChildItem dist/packages
 
@@ -88,16 +204,26 @@ jobs:
 
   build-macos:
     name: macOS (Apple Silicon .glimpseplugin packages)
+    needs: [resolve]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build all plugins (release)
-        run: cargo build --release --workspace --exclude glimpse-plugin-tests
+      - name: Build plugin(s) (release)
+        env:
+          BUILD_MODE: ${{ needs.resolve.outputs.mode }}
+          BUILD_CRATE: ${{ needs.resolve.outputs.crate }}
+        run: |
+          if [ "$BUILD_MODE" = "single" ]; then
+            cargo build --release -p "$BUILD_CRATE"
+          else
+            cargo build --release --workspace --exclude glimpse-plugin-tests
+          fi
 
       - name: Fetch, relocate (@loader_path), audit, and sign macOS arm64 libmpv for dev.glimpse.media
+        if: needs.resolve.outputs.include_media == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -214,10 +340,19 @@ jobs:
           print(f"Relocated, audited, and signed {len(copied)} dylibs ({total_bytes} bytes total)")
           PY
 
-      - name: Package every plugin into standalone .glimpseplugin + SHA256
+      - name: Package plugin(s) into standalone .glimpseplugin + SHA256
+        env:
+          BUILD_MODE: ${{ needs.resolve.outputs.mode }}
+          BUILD_PLUGIN: ${{ needs.resolve.outputs.plugin }}
+          INCLUDE_MEDIA: ${{ needs.resolve.outputs.include_media }}
         run: |
           mkdir -p dist/packages
-          for dir in plugins/*; do
+          if [ "$BUILD_MODE" = "single" ]; then
+            dirs=("plugins/$BUILD_PLUGIN")
+          else
+            dirs=(plugins/*)
+          fi
+          for dir in "${dirs[@]}"; do
             manifest="$dir/manifest.toml"
             [ -f "$manifest" ] || continue
             name=$(basename "$dir")
@@ -235,11 +370,13 @@ jobs:
             (cd "$stage" && zip -q -r "../../packages/$pkg_name" .)
             (cd dist/packages && shasum -a 256 "$pkg_name" > "${pkg_name}.sha256")
           done
-          media_pkg=$(ls dist/packages/dev.glimpse.media-*.glimpseplugin | head -n1)
-          media_size=$(stat -f%z "$media_pkg")
-          if [ "$media_size" -lt 10485760 ]; then
-            echo "dev.glimpse.media macOS package unexpectedly small: $media_size bytes" >&2
-            exit 1
+          if [ "$INCLUDE_MEDIA" = "true" ]; then
+            media_pkg=$(ls dist/packages/dev.glimpse.media-*.glimpseplugin | head -n1)
+            media_size=$(stat -f%z "$media_pkg")
+            if [ "$media_size" -lt 10485760 ]; then
+              echo "dev.glimpse.media macOS package unexpectedly small: $media_size bytes" >&2
+              exit 1
+            fi
           fi
           ls -la dist/packages
 
@@ -252,10 +389,10 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     if: >-
-      startsWith(github.ref, 'refs/tags/v') &&
+      needs.resolve.outputs.is_tag == 'true' &&
       always() &&
       (needs.build-windows.result == 'success' || needs.build-macos.result == 'success')
-    needs: [build-windows, build-macos]
+    needs: [resolve, build-windows, build-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -264,17 +401,9 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-      - name: Detect prerelease tag
-        id: meta
-        run: |
-          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
-          fi
       - uses: softprops/action-gh-release@v2
         with:
-          prerelease: ${{ steps.meta.outputs.prerelease }}
+          prerelease: ${{ needs.resolve.outputs.prerelease }}
           generate_release_notes: true
           files: |
             artifacts/*

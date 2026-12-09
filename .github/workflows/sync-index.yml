@@ -89,8 +89,30 @@ jobs:
           release_cache = {}
           def get_releases_list(repo: str):
               if repo not in release_cache:
-                  release_cache[repo] = fetch_json(f"https://api.github.com/repos/{repo}/releases?per_page=20")
+                  all_rels = []
+                  for page in range(1, 6):
+                      batch = fetch_json(
+                          f"https://api.github.com/repos/{repo}/releases?per_page=100&page={page}"
+                      )
+                      all_rels.extend(batch)
+                      if len(batch) < 100:
+                          break
+                  all_rels.sort(
+                      key=lambda r: r.get("published_at") or r.get("created_at") or "",
+                      reverse=True,
+                  )
+                  release_cache[repo] = all_rels
               return release_cache[repo]
+
+          def has_plugin_asset(release: dict, asset_prefix: str) -> bool:
+              for asset in release.get("assets", []):
+                  name = asset.get("name", "")
+                  if not name.endswith(".glimpseplugin"):
+                      continue
+                  if asset_prefix and not name.startswith(asset_prefix):
+                      continue
+                  return True
+              return False
 
           entries = []
           for item in reg.get("plugins", []):
@@ -105,7 +127,9 @@ jobs:
                   releases = get_releases_list(repo)
                   matching = [
                       r for r in releases
-                      if not r.get("draft") and (not tag_prefix or r.get("tag_name", "").startswith(tag_prefix))
+                      if not r.get("draft")
+                      and (not tag_prefix or r.get("tag_name", "").startswith(tag_prefix))
+                      and has_plugin_asset(r, asset_prefix)
                   ]
                   # Prefer stable release when present; otherwise fall back to latest prerelease (e.g. alpha/beta).
                   stable = [r for r in matching if not r.get("prerelease")]
