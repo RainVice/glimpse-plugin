@@ -830,6 +830,7 @@ fn build_audio_card(
             max_height: Some(128.0),
             caption: None,
             on_click: None,
+            expandable: false,
         }
     } else {
         UiNode::Stack {

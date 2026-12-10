@@ -528,7 +528,7 @@ pub(crate) fn parse_markdown_blocks(
                         }
 
                         let (rendered_svg, render_error) = if is_mermaid {
-                            render_mermaid_safe(&code)
+                            render_mermaid_safe(&code, dark_mode)
                         } else if explicit_math {
                             render_math_svg_safe(&code, dark_mode)
                         } else {
@@ -754,12 +754,20 @@ const fn map_table_alignment(align: Alignment) -> TableAlignment {
     }
 }
 
-pub(crate) fn render_mermaid_safe(source: &str) -> (Option<String>, Option<String>) {
+pub(crate) fn render_mermaid_safe(
+    source: &str,
+    dark_mode: bool,
+) -> (Option<String>, Option<String>) {
     let trimmed = source.trim();
     if trimmed.is_empty() {
         return (None, None);
     }
-    match std::panic::catch_unwind(|| mermaid_svg::render(trimmed)) {
+    let theme = if dark_mode {
+        mermaid_svg::Theme::dark()
+    } else {
+        mermaid_svg::Theme::default_theme()
+    };
+    match std::panic::catch_unwind(|| mermaid_svg::render_with(trimmed, &theme)) {
         Ok(Ok(svg)) if svg.contains("<svg") => (Some(svg), None),
         Ok(Ok(_)) => (None, Some("empty SVG output".to_string())),
         Ok(Err(err)) => (None, Some(err.to_string())),

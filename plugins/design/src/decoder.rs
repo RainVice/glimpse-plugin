@@ -153,6 +153,7 @@ pub fn open_design(
         max_height: None,
         caption: Some(caption),
         on_click: None,
+        expandable: false,
     };
 
     let mut view = PluginView::new("dev.glimpse.design", probe.file_name.clone(), body);

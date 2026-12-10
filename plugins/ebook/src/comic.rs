@@ -138,6 +138,7 @@ pub fn open_comic(
                         max_height: Some(136.0),
                         caption: None,
                         on_click: None,
+                        expandable: false,
                     },
                     UiNode::Text {
                         text: label,

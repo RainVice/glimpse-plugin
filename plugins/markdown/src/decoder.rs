@@ -12,7 +12,7 @@ use glimpse_plugin_sdk::{
     HighlightRequest, HighlightResponse, HostBridge, HostEffect, IconToken, InspectorField,
     InspectorSection, Justify, ListItem, Locale, MediaSource, PluginView, RenderContext,
     SegmentOption, StatusItem, SurfaceStyle, TextSize, TextWeight, UiNode, UiTone, cap,
-    format_bytes, spans_plain_text,
+    format_bytes, parse_svg_dimensions, spans_plain_text,
 };
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +37,12 @@ struct MdStrings {
     diagram: &'static str,
     mermaid_toggle_tip: &'static str,
     mermaid_note: &'static str,
+    zoom_in_tip: &'static str,
+    zoom_out_tip: &'static str,
+    zoom_fit: &'static str,
+    zoom_reset_tip: &'static str,
+    fullscreen: &'static str,
+    fullscreen_tip: &'static str,
     code_fallback_lang: &'static str,
     truncated: &'static str,
     inspector_title: &'static str,
@@ -62,6 +68,12 @@ fn md_strings(locale: Locale) -> MdStrings {
             diagram: "图表",
             mermaid_toggle_tip: "切换 Mermaid 图表与源码",
             mermaid_note: "Mermaid 提示",
+            zoom_in_tip: "放大 (Ctrl+滚轮)",
+            zoom_out_tip: "缩小 (Ctrl+滚轮)",
+            zoom_fit: "适应",
+            zoom_reset_tip: "重置缩放与位置 (双击画布)",
+            fullscreen: "全屏",
+            fullscreen_tip: "全窗交互预览 (支持缩放、拖拽与保存)",
             code_fallback_lang: "纯文本",
             truncated: "已截断",
             inspector_title: "Markdown 文档",
@@ -84,6 +96,12 @@ fn md_strings(locale: Locale) -> MdStrings {
             diagram: "圖表",
             mermaid_toggle_tip: "切換 Mermaid 圖表與原始碼",
             mermaid_note: "Mermaid 提示",
+            zoom_in_tip: "放大 (Ctrl+滾輪)",
+            zoom_out_tip: "縮小 (Ctrl+滾輪)",
+            zoom_fit: "適應",
+            zoom_reset_tip: "重設縮放與位置 (雙擊畫布)",
+            fullscreen: "全螢幕",
+            fullscreen_tip: "全視窗互動預覽 (支援縮放、拖曳與儲存)",
             code_fallback_lang: "純文字",
             truncated: "已截斷",
             inspector_title: "Markdown 文件",
@@ -106,6 +124,12 @@ fn md_strings(locale: Locale) -> MdStrings {
             diagram: "図表",
             mermaid_toggle_tip: "Mermaid 図表とソースを切替",
             mermaid_note: "Mermaid 注記",
+            zoom_in_tip: "拡大 (Ctrl+ホイール)",
+            zoom_out_tip: "縮小 (Ctrl+ホイール)",
+            zoom_fit: "自動",
+            zoom_reset_tip: "ズームと位置をリセット (ダブルクリック)",
+            fullscreen: "拡大",
+            fullscreen_tip: "全画面プレビュー (ズーム・ドラッグ・保存)",
             code_fallback_lang: "テキスト",
             truncated: "切り詰め済み",
             inspector_title: "Markdown ドキュメント",
@@ -128,6 +152,12 @@ fn md_strings(locale: Locale) -> MdStrings {
             diagram: "Diagram",
             mermaid_toggle_tip: "Switch between Mermaid diagram and source",
             mermaid_note: "Mermaid note",
+            zoom_in_tip: "Zoom in (Ctrl+Wheel)",
+            zoom_out_tip: "Zoom out (Ctrl+Wheel)",
+            zoom_fit: "Fit",
+            zoom_reset_tip: "Reset zoom & pan (Double-click)",
+            fullscreen: "Expand",
+            fullscreen_tip: "Open full interactive preview (zoom, pan, save)",
             code_fallback_lang: "Text",
             truncated: "Truncated",
             inspector_title: "Markdown Document",
@@ -451,36 +481,30 @@ pub fn open_markdown(
                     src,
                     resolved_path,
                 } => {
-                    let (source, click_target) = if let Some(blob_key) =
-                        src.strip_prefix("glimpse-blob://")
+                    let source = if let Some(blob_key) = src.strip_prefix("glimpse-blob://")
                         && let Some((_, format)) = converted.blobs.get(blob_key)
                     {
-                        (
-                            MediaSource::Blob {
-                                blob_id: blob_key.to_string(),
-                                format: *format,
-                            },
-                            None,
-                        )
+                        MediaSource::Blob {
+                            blob_id: blob_key.to_string(),
+                            format: *format,
+                        }
                     } else if let Some(svg_key) = src.strip_prefix("glimpse-svg://")
                         && let Some(xml) = converted.inline_svgs.get(svg_key)
                     {
-                        (MediaSource::SvgMarkup { xml: xml.clone() }, None)
+                        MediaSource::SvgMarkup { xml: xml.clone() }
                     } else if let Some(local) = resolved_path {
-                        (
-                            MediaSource::FilePath {
-                                path: local.clone(),
-                            },
-                            Some(EventTarget::host(HostEffect::OpenPath {
-                                path: local.clone(),
-                            })),
-                        )
+                        MediaSource::FilePath {
+                            path: local.clone(),
+                        }
                     } else {
-                        (
-                            MediaSource::RemoteUrl { url: src.clone() },
-                            Some(EventTarget::host(HostEffect::OpenUrl { url: src.clone() })),
-                        )
+                        MediaSource::RemoteUrl { url: src.clone() }
                     };
+                    let img_id = format!("md-img-{idx}");
+                    let img_caption = (!alt.is_empty()).then(|| alt.clone());
+                    let click_target = Some(EventTarget::host(HostEffect::OpenLightbox {
+                        media_id: img_id.clone(),
+                        caption: img_caption.clone(),
+                    }));
                     list_items.push(ListItem {
                         id: format!("md-blk-{idx}"),
                         depth: 0,
@@ -488,14 +512,15 @@ pub fn open_markdown(
                         searchable_text: alt.clone(),
                         on_click: None,
                         content: UiNode::MediaStage {
-                            id: format!("md-img-{idx}"),
+                            id: img_id,
                             source,
                             width: None,
                             height: None,
                             interactive: false,
                             max_height: Some(480.0),
-                            caption: (!alt.is_empty()).then(|| alt.clone()),
+                            caption: img_caption,
                             on_click: click_target,
+                            expandable: true,
                         },
                     });
                 }
@@ -530,8 +555,70 @@ pub fn open_markdown(
                         .clone()
                         .or_else(|| hl_resp.as_ref().and_then(|r| r.detected_language.clone()))
                         .unwrap_or_else(|| s.code_fallback_lang.to_string());
+                    let media_id = format!("md-mmd-{idx}");
 
                     let mut hdr_actions = Vec::new();
+                    if show_diagram {
+                        hdr_actions.push(UiNode::Button {
+                            id: format!("md-mmd-zoom-out-{idx}"),
+                            label: None,
+                            icon: Some(IconToken::ZoomOut),
+                            tooltip: Some(s.zoom_out_tip.to_string()),
+                            primary: false,
+                            active: false,
+                            ghost: true,
+                            disabled: false,
+                            binding: None,
+                            action: EventTarget::host(HostEffect::MediaZoom {
+                                media_id: media_id.clone(),
+                                delta: -1,
+                            }),
+                        });
+                        hdr_actions.push(UiNode::Button {
+                            id: format!("md-mmd-reset-{idx}"),
+                            label: Some(s.zoom_fit.to_string()),
+                            icon: None,
+                            tooltip: Some(s.zoom_reset_tip.to_string()),
+                            primary: false,
+                            active: false,
+                            ghost: true,
+                            disabled: false,
+                            binding: None,
+                            action: EventTarget::host(HostEffect::MediaReset {
+                                media_id: media_id.clone(),
+                            }),
+                        });
+                        hdr_actions.push(UiNode::Button {
+                            id: format!("md-mmd-zoom-in-{idx}"),
+                            label: None,
+                            icon: Some(IconToken::ZoomIn),
+                            tooltip: Some(s.zoom_in_tip.to_string()),
+                            primary: false,
+                            active: false,
+                            ghost: true,
+                            disabled: false,
+                            binding: None,
+                            action: EventTarget::host(HostEffect::MediaZoom {
+                                media_id: media_id.clone(),
+                                delta: 1,
+                            }),
+                        });
+                        hdr_actions.push(UiNode::Button {
+                            id: format!("md-mmd-expand-{idx}"),
+                            label: Some(s.fullscreen.to_string()),
+                            icon: Some(IconToken::Maximize),
+                            tooltip: Some(s.fullscreen_tip.to_string()),
+                            primary: false,
+                            active: false,
+                            ghost: true,
+                            disabled: false,
+                            binding: None,
+                            action: EventTarget::host(HostEffect::OpenLightbox {
+                                media_id: media_id.clone(),
+                                caption: Some(lang_label.clone()),
+                            }),
+                        });
+                    }
                     if rendered_svg.is_some() {
                         hdr_actions.push(UiNode::Button {
                             id: format!("md-mmd-toggle-{idx}"),
@@ -583,7 +670,7 @@ pub fn open_markdown(
                         max_width: None,
                         children: vec![
                             UiNode::Text {
-                                text: lang_label,
+                                text: lang_label.clone(),
                                 size: TextSize::Xs,
                                 weight: TextWeight::Medium,
                                 tone: UiTone::Muted,
@@ -594,7 +681,7 @@ pub fn open_markdown(
                             },
                             UiNode::Stack {
                                 direction: Direction::Row,
-                                gap: 6.0,
+                                gap: 4.0,
                                 padding: 0.0,
                                 align: Align::Center,
                                 justify: Justify::End,
@@ -611,26 +698,28 @@ pub fn open_markdown(
                     let content_area = if let Some(svg) = rendered_svg
                         && show_diagram
                     {
+                        let (svg_w, svg_h) = parse_svg_dimensions(svg.as_bytes());
                         UiNode::Stack {
                             direction: Direction::Column,
                             gap: 0.0,
-                            padding: 14.0,
-                            align: Align::Center,
+                            padding: 0.0,
+                            align: Align::Stretch,
                             justify: Justify::Center,
-                            surface: SurfaceStyle::Card,
+                            surface: SurfaceStyle::None,
                             border: false,
                             rounded: false,
                             fill: false,
                             max_width: None,
                             children: vec![UiNode::MediaStage {
-                                id: format!("md-mmd-{idx}"),
+                                id: media_id,
                                 source: MediaSource::SvgMarkup { xml: svg.clone() },
-                                width: None,
-                                height: None,
-                                interactive: false,
+                                width: svg_w,
+                                height: svg_h,
+                                interactive: true,
                                 max_height: Some(520.0),
-                                caption: None,
+                                caption: Some(lang_label),
                                 on_click: None,
+                                expandable: false,
                             }],
                         }
                     } else {
@@ -1217,5 +1306,130 @@ flowchart LR
         let rst_doc = convert_to_markdown("rst", rst);
         assert!(rst_doc.markdown.contains("# Doc Heading"));
         assert!(rst_doc.markdown.contains("```rust"));
+    }
+
+    #[test]
+    fn renders_interactive_mermaid_with_toolbar_and_expandable_images() {
+        let dir = std::env::temp_dir().join(format!(
+            "glimpse_md_interactive_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let md_path = dir.join("arch.md");
+        std::fs::write(
+            &md_path,
+            "# Arch\n\n![Flow](https://example.com/flow.png)\n\n```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```\n",
+        )
+        .unwrap();
+
+        let probe = FileProbe::from_path(&md_path).unwrap();
+        let light_view = open_markdown(
+            &probe,
+            &MarkdownSession::default(),
+            &RenderContext::new("zh-CN", false),
+            &HostBridge::noop(),
+            &CancelToken::new(),
+        )
+        .unwrap();
+        let dark_view = open_markdown(
+            &probe,
+            &MarkdownSession::default(),
+            &RenderContext::new("en-US", true),
+            &HostBridge::noop(),
+            &CancelToken::new(),
+        )
+        .unwrap();
+
+        fn visit_nodes(node: &UiNode, f: &mut impl FnMut(&UiNode)) {
+            f(node);
+            match node {
+                UiNode::Stack { children, .. } => {
+                    for c in children {
+                        visit_nodes(c, f);
+                    }
+                }
+                UiNode::Scroll { child, .. } => visit_nodes(child, f),
+                UiNode::Split { left, right, .. } => {
+                    visit_nodes(left, f);
+                    visit_nodes(right, f);
+                }
+                UiNode::Tabs { tabs, .. } => {
+                    for t in tabs {
+                        visit_nodes(&t.body, f);
+                    }
+                }
+                UiNode::VirtualList { items, .. } => {
+                    for it in items {
+                        visit_nodes(&it.content, f);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Mermaid diagram must emit an interactive MediaStage with parsed dimensions and Lightbox button.
+        let mut found_mermaid_stage = false;
+        let mut found_mermaid_lightbox = false;
+        let mut found_expandable_img = false;
+        let mut light_svg = String::new();
+        visit_nodes(&light_view.body, &mut |n| match n {
+            UiNode::MediaStage {
+                id,
+                source: MediaSource::SvgMarkup { xml },
+                width,
+                height,
+                interactive: true,
+                max_height: Some(_),
+                ..
+            } if id.starts_with("md-mmd-") => {
+                assert!(width.is_some() && height.is_some());
+                found_mermaid_stage = true;
+                light_svg = xml.clone();
+            }
+            UiNode::MediaStage {
+                id,
+                expandable: true,
+                on_click:
+                    Some(EventTarget::Host {
+                        effect: HostEffect::OpenLightbox { media_id, .. },
+                    }),
+                ..
+            } if id.starts_with("md-img-") && media_id == id => {
+                found_expandable_img = true;
+            }
+            UiNode::Button {
+                action:
+                    EventTarget::Host {
+                        effect: HostEffect::OpenLightbox { media_id, .. },
+                    },
+                ..
+            } if media_id.starts_with("md-mmd-") => {
+                found_mermaid_lightbox = true;
+            }
+            _ => {}
+        });
+        assert!(found_mermaid_stage);
+        assert!(found_mermaid_lightbox);
+        assert!(found_expandable_img);
+
+        let mut dark_svg = String::new();
+        visit_nodes(&dark_view.body, &mut |n| {
+            if let UiNode::MediaStage {
+                id,
+                source: MediaSource::SvgMarkup { xml },
+                ..
+            } = n
+                && id.starts_with("md-mmd-")
+            {
+                dark_svg = xml.clone();
+            }
+        });
+        assert!(!dark_svg.is_empty(), "dark mode mermaid svg");
+        assert_ne!(
+            light_svg, dark_svg,
+            "dark_mode must render Mermaid with dark theme palette"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

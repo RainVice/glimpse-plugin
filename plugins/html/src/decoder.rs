@@ -540,6 +540,7 @@ fn build_html_view(
                                 max_height: Some(460.0),
                                 caption: (!alt.is_empty()).then(|| alt.clone()),
                                 on_click: click,
+                                expandable: false,
                             },
                         });
                     }

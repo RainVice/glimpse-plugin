@@ -326,6 +326,7 @@ pub fn open_pdf(
                         max_height: Some(124.0),
                         caption: None,
                         on_click: None,
+                        expandable: false,
                     },
                     UiNode::Text {
                         text: format!("{}", page.page_number),

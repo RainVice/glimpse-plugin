@@ -556,6 +556,7 @@ pub fn open_image(
             max_height: None,
             caption: source_note,
             on_click: None,
+            expandable: false,
         };
         let mut v = PluginView::new("dev.glimpse.image", probe.file_name.clone(), body);
         v.blobs.insert("image".to_string(), encoded_bytes);

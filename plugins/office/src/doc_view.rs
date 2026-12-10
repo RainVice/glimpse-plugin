@@ -195,6 +195,7 @@ pub fn build_doc_view(
                             max_height: Some(460.0),
                             caption: (!alt.is_empty()).then(|| alt.clone()),
                             on_click: None,
+                            expandable: false,
                         },
                     });
                 }
@@ -540,6 +541,7 @@ fn render_slide_card(
                 max_height: Some(360.0),
                 caption: None,
                 on_click: None,
+                expandable: false,
             });
         }
     }

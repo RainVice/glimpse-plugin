@@ -138,6 +138,7 @@ fn build_book_view(
                 max_height: Some(360.0),
                 caption: data.title.clone(),
                 on_click: None,
+                expandable: false,
             },
         });
     }
@@ -269,6 +270,7 @@ fn build_book_view(
                             max_height: Some(460.0),
                             caption: (!alt.is_empty()).then(|| alt.clone()),
                             on_click: None,
+                            expandable: false,
                         },
                     });
                 }

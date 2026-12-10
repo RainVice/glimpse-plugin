@@ -623,6 +623,7 @@ fn render_postscript(
             max_height: None,
             caption: info.title.clone(),
             on_click: None,
+            expandable: false,
         }
     } else {
         notice_card(

@@ -54,6 +54,7 @@ pub fn open_model3d(
             max_height: None,
             caption: None,
             on_click: None,
+            expandable: false,
         };
         let mut view = PluginView::new("dev.glimpse.model3d", probe.file_name.clone(), body);
         view.title_icon = Some(IconToken::Sparkles);

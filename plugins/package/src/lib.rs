@@ -321,6 +321,7 @@ fn build_package_view(
                 max_height: Some(64.0),
                 caption: None,
                 on_click: None,
+                expandable: false,
             });
         }
         let mut title_col = vec![UiNode::Text {
