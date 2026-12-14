@@ -1,7 +1,10 @@
-use std::{fs::File, path::Path};
+use std::{
+    io::{Read, Seek},
+    path::Path,
+};
 
 use anyhow::{Context, Result};
-use glimpse_plugin_common::zip_util::read_zip_entry_bounded;
+use glimpse_plugin_common::zip_util::{open_zip_buffered, read_zip_entry_bounded};
 use glimpse_plugin_sdk::InlineSpan;
 use quick_xml::{Reader, events::Event};
 use zip::ZipArchive;
@@ -12,8 +15,7 @@ use crate::doc_ir::{
 };
 
 pub fn parse_odf(path: &Path, is_presentation: bool) -> Result<OfficeDoc> {
-    let file = File::open(path).context("failed to open OpenDocument archive")?;
-    let mut zip = ZipArchive::new(file).context("invalid OpenDocument ZIP container")?;
+    let mut zip = open_zip_buffered(path).context("invalid OpenDocument ZIP container")?;
 
     let mut doc = OfficeDoc {
         format_label: if is_presentation {
@@ -42,7 +44,11 @@ pub fn parse_odf(path: &Path, is_presentation: bool) -> Result<OfficeDoc> {
     Ok(doc)
 }
 
-fn load_odf_image(zip: &mut ZipArchive<File>, href: &str, doc: &mut OfficeDoc) -> Option<String> {
+fn load_odf_image<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    href: &str,
+    doc: &mut OfficeDoc,
+) -> Option<String> {
     if doc.blobs.len() >= MAX_EMBEDDED_IMAGES {
         return None;
     }
@@ -57,7 +63,7 @@ fn load_odf_image(zip: &mut ZipArchive<File>, href: &str, doc: &mut OfficeDoc) -
     Some(blob_id)
 }
 
-fn parse_odt_content(xml: &str, zip: &mut ZipArchive<File>, doc: &mut OfficeDoc) {
+fn parse_odt_content<R: Read + Seek>(xml: &str, zip: &mut ZipArchive<R>, doc: &mut OfficeDoc) {
     let mut reader = Reader::from_str(xml);
     let mut list_depth = 0u8;
     let mut in_p = false;
@@ -213,7 +219,7 @@ fn parse_odt_content(xml: &str, zip: &mut ZipArchive<File>, doc: &mut OfficeDoc)
     }
 }
 
-fn parse_odp_content(xml: &str, zip: &mut ZipArchive<File>, doc: &mut OfficeDoc) {
+fn parse_odp_content<R: Read + Seek>(xml: &str, zip: &mut ZipArchive<R>, doc: &mut OfficeDoc) {
     let mut reader = Reader::from_str(xml);
     let mut slide_num = 0usize;
     let mut in_page = false;

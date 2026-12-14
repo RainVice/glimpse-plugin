@@ -3,9 +3,13 @@ use std::{fs, io::Read, sync::Arc};
 use anyhow::{Result, bail};
 use flate2::read::GzDecoder;
 use glimpse_plugin_common::{
-    CommonKey, common_str, locale_of, tr,
+    CommonKey, common_str,
+    io::sniff_image_dimensions,
+    locale_of, tr,
     ui::{kv_section, notice_card},
-    zip_util::extract_first_matching_entry,
+    zip_util::{
+        extract_first_matching_entry, extract_first_matching_from_archive, open_zip_buffered,
+    },
 };
 use glimpse_plugin_sdk::{
     CancelToken, DefaultCopy, EventTarget, FileProbe, HeaderItem, HostBridge, HostEffect,
@@ -16,9 +20,7 @@ use hayro::{
     PixmapSettings, RenderCache, RenderSettings, hayro_interpret::InterpreterSettings,
     hayro_syntax::Pdf, render, vello_cpu::color::palette::css::WHITE,
 };
-use image::{
-    ColorType, DynamicImage, ImageEncoder, ImageFormat, RgbaImage, codecs::png::PngEncoder,
-};
+use image::{ColorType, ImageEncoder, codecs::png::PngEncoder};
 use serde_json::Value;
 
 const MAX_DESIGN_THUMB_BYTES: usize = 24 * 1024 * 1024;
@@ -131,10 +133,7 @@ pub fn open_design(
     } else {
         ImageFormatKind::Png
     };
-    let dims = image::ImageReader::new(std::io::Cursor::new(&encoded_bytes))
-        .with_guessed_format()
-        .ok()
-        .and_then(|r| r.into_dimensions().ok());
+    let dims = sniff_image_dimensions(&encoded_bytes);
 
     let caption = match locale {
         Locale::ZhCn | Locale::ZhTw => format!("提取自 {}", extracted.source_desc),
@@ -449,10 +448,11 @@ fn extract_blender(probe: &FileProbe) -> Result<ExtractedDesign> {
         let mut pos = 12usize;
         while pos + hdr_size <= data.len() {
             let code = &data[pos..pos + 4];
+            let len_bytes = [data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]];
             let block_len = if little_endian {
-                u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize
+                u32::from_le_bytes(len_bytes) as usize
             } else {
-                u32::from_be_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize
+                u32::from_be_bytes(len_bytes) as usize
             };
             let body_start = pos + hdr_size;
             let body_end = body_start.saturating_add(block_len);
@@ -461,15 +461,12 @@ fn extract_blender(probe: &FileProbe) -> Result<ExtractedDesign> {
             }
             if code == b"TEST" && block_len >= 12 {
                 let body = &data[body_start..body_end];
-                let w = if little_endian {
-                    u32::from_le_bytes(body[0..4].try_into().unwrap())
+                let wb = [body[0], body[1], body[2], body[3]];
+                let hb = [body[4], body[5], body[6], body[7]];
+                let (w, h) = if little_endian {
+                    (u32::from_le_bytes(wb), u32::from_le_bytes(hb))
                 } else {
-                    u32::from_be_bytes(body[0..4].try_into().unwrap())
-                };
-                let h = if little_endian {
-                    u32::from_le_bytes(body[4..8].try_into().unwrap())
-                } else {
-                    u32::from_be_bytes(body[4..8].try_into().unwrap())
+                    (u32::from_be_bytes(wb), u32::from_be_bytes(hb))
                 };
                 let expected = (w as usize).saturating_mul(h as usize).saturating_mul(4);
                 if w > 0 && h > 0 && w <= 2048 && h <= 2048 && body.len() >= 8 + expected {
@@ -480,14 +477,12 @@ fn extract_blender(probe: &FileProbe) -> Result<ExtractedDesign> {
                     for row in (0..h as usize).rev() {
                         flipped.extend_from_slice(&pixels[row * row_bytes..(row + 1) * row_bytes]);
                     }
-                    if let Some(rgba) = RgbaImage::from_raw(w, h, flipped) {
-                        let mut png = std::io::Cursor::new(Vec::new());
-                        if DynamicImage::ImageRgba8(rgba)
-                            .write_to(&mut png, ImageFormat::Png)
-                            .is_ok()
-                        {
-                            img = Some(png.into_inner());
-                        }
+                    let mut png = Vec::new();
+                    if PngEncoder::new(&mut png)
+                        .write_image(&flipped, w, h, ColorType::Rgba8.into())
+                        .is_ok()
+                    {
+                        img = Some(png);
                     }
                 }
                 break;
@@ -508,26 +503,28 @@ fn extract_blender(probe: &FileProbe) -> Result<ExtractedDesign> {
 
 /// Lottie / dotLottie extractor (handles both `.lottie` ZIP packages and raw Lottie JSON).
 fn extract_lottie(probe: &FileProbe) -> Result<ExtractedDesign> {
-    let raw = read_prefix(&probe.path, 8 * 1024 * 1024)?;
+    let magic = read_prefix(&probe.path, 4)?;
     let mut img = None;
     let mut json_bytes = None;
-    if raw.starts_with(b"PK\x03\x04") {
-        if let Ok(Some((_, thumb))) = extract_first_matching_entry(
-            &probe.path,
-            &["preview.png", "thumbnail.png", "*.png"],
-            MAX_DESIGN_THUMB_BYTES,
-        ) {
-            img = Some(thumb);
-        }
-        if let Ok(Some((_, anim))) = extract_first_matching_entry(
-            &probe.path,
-            &["animations/*.json", "*.json"],
-            4 * 1024 * 1024,
-        ) {
-            json_bytes = Some(anim);
+    if magic.starts_with(b"PK\x03\x04") {
+        if let Ok(mut zip) = open_zip_buffered(&probe.path) {
+            if let Ok(Some((_, thumb))) = extract_first_matching_from_archive(
+                &mut zip,
+                &["preview.png", "thumbnail.png", "*.png"],
+                MAX_DESIGN_THUMB_BYTES,
+            ) {
+                img = Some(thumb);
+            }
+            if let Ok(Some((_, anim))) = extract_first_matching_from_archive(
+                &mut zip,
+                &["animations/*.json", "*.json"],
+                4 * 1024 * 1024,
+            ) {
+                json_bytes = Some(anim);
+            }
         }
     } else {
-        json_bytes = Some(raw);
+        json_bytes = Some(read_prefix(&probe.path, 8 * 1024 * 1024)?);
     }
 
     let mut extra = Vec::new();

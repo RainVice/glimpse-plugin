@@ -63,7 +63,6 @@ pub(crate) fn resolve_tier1_explicit(
     hint_ext_or_token: Option<&str>,
     file_name: &str,
 ) -> Option<ResolvedSyntax> {
-    let ss = syntax_set();
     let lower_name = file_name.to_ascii_lowercase();
     let raw_hint = hint_ext_or_token
         .map(strip_auto_tag)
@@ -79,7 +78,8 @@ pub(crate) fn resolve_tier1_explicit(
         return None;
     }
 
-    // Specialized fallbacks (excluded in two-face fancy mode or specialized syntax).
+    // Specialized zero-regex lexers: return immediately WITHOUT deserializing the 200-grammar
+    // two-face SyntaxSet (~40–60 ms & ~18 MiB saved on .log/.ps1/.iss/.mmd).
     if let Some(h) = raw_hint {
         match h.to_ascii_lowercase().as_str() {
             "ps1" | "psm1" | "psd1" | "powershell" | "pwsh" | "ps" => {
@@ -109,6 +109,39 @@ pub(crate) fn resolve_tier1_explicit(
             _ => {}
         }
     }
+
+    // Also match SpecialSyntax extensions from filename directly before touching SyntaxSet.
+    if let Some((_, ext)) = lower_name.rsplit_once('.') {
+        match ext {
+            "ps1" | "psm1" | "psd1" => {
+                return Some(ResolvedSyntax::Special {
+                    kind: SpecialSyntax::PowerShell,
+                    label: "PowerShell".to_string(),
+                });
+            }
+            "iss" => {
+                return Some(ResolvedSyntax::Special {
+                    kind: SpecialSyntax::InnoSetup,
+                    label: "Inno Setup".to_string(),
+                });
+            }
+            "log" => {
+                return Some(ResolvedSyntax::Special {
+                    kind: SpecialSyntax::Log,
+                    label: "Log".to_string(),
+                });
+            }
+            "mmd" | "mermaid" => {
+                return Some(ResolvedSyntax::Special {
+                    kind: SpecialSyntax::Mermaid,
+                    label: "Mermaid".to_string(),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    let ss = syntax_set();
 
     // Exact well-known filenames (Dockerfile, Makefile, .bashrc, Cargo.lock, .env, etc.)
     if !lower_name.is_empty() {

@@ -1,7 +1,7 @@
-use std::{collections::HashMap, fs::File, path::Path};
+use std::{collections::HashMap, path::Path};
 
 use anyhow::{Context, Result};
-use glimpse_plugin_common::zip_util::read_zip_entry_bounded;
+use glimpse_plugin_common::zip_util::{open_zip_buffered, read_zip_entry_bounded};
 use quick_xml::{Reader, events::Event};
 use zip::ZipArchive;
 
@@ -15,8 +15,7 @@ const MAX_CHAPTER_BYTES: usize = 4 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 6 * 1024 * 1024;
 
 pub fn parse_epub(path: &Path, chapter_idx: usize) -> Result<BookRenderData> {
-    let file = File::open(path).context("failed to open EPUB archive")?;
-    let mut zip = ZipArchive::new(file).context("invalid EPUB ZIP container")?;
+    let mut zip = open_zip_buffered(path).context("invalid EPUB ZIP container")?;
 
     let opf_path = find_opf_path(&mut zip)?;
     let opf_dir = opf_path
@@ -214,7 +213,7 @@ fn register_manifest_item(
     manifest.insert(id, (href, media));
 }
 
-fn find_opf_path(zip: &mut ZipArchive<File>) -> Result<String> {
+fn find_opf_path<R: std::io::Read + std::io::Seek>(zip: &mut ZipArchive<R>) -> Result<String> {
     if let Ok(bytes) = read_zip_entry_bounded(zip, "META-INF/container.xml", 256 * 1024) {
         let xml = String::from_utf8_lossy(&bytes);
         let mut reader = Reader::from_str(&xml);

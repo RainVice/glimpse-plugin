@@ -1,11 +1,10 @@
 use std::{
-    fs::File,
     io::{Read, Seek},
     path::Path,
 };
 
 use anyhow::{Context, Result};
-use glimpse_plugin_common::zip_util::read_zip_entry_bounded;
+use glimpse_plugin_common::zip_util::{open_zip_buffered, read_zip_entry_bounded};
 use glimpse_plugin_sdk::{InlineSpan, spans_plain_text};
 use quick_xml::{Reader, events::Event};
 use zip::ZipArchive;
@@ -17,8 +16,7 @@ use crate::doc_ir::{
 };
 
 pub fn parse_docx(path: &Path) -> Result<OfficeDoc> {
-    let file = File::open(path).context("failed to open DOCX archive")?;
-    let mut zip = ZipArchive::new(file).context("invalid DOCX ZIP container")?;
+    let mut zip = open_zip_buffered(path).context("invalid DOCX ZIP container")?;
 
     let mut doc = OfficeDoc {
         format_label: "Word Document",

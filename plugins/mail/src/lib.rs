@@ -67,12 +67,16 @@ fn dispatch_mail(
                 .and_then(|s| s.parse::<usize>().ok())
                 .ok_or_else(|| anyhow::anyhow!("missing attachment index"))?;
             let ext = probe.extension.as_deref().unwrap_or("eml");
-            let email = parse_email(&probe.path, ext, cancel)?;
+            let email = parse_email(&probe.path, ext, Some(idx), cancel)?;
             let att = email
                 .attachments
                 .get(idx)
                 .ok_or_else(|| anyhow::anyhow!("attachment #{idx} not found"))?;
-            let temp_path = write_preview_temp_file("mail-save", &att.name, &att.bytes)?;
+            let data = att
+                .bytes
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("attachment #{idx} payload unavailable"))?;
+            let temp_path = write_preview_temp_file("mail-save", &att.name, data)?;
             Ok(DispatchOutcome::Effects(vec![HostEffect::SaveFile {
                 suggested_name: att.name.clone(),
                 source: SaveSource::Path {
@@ -100,7 +104,7 @@ pub fn open_mail(
 
     let locale = locale_of(ctx);
     let ext = probe.extension.as_deref().unwrap_or("eml");
-    let email = match parse_email(&probe.path, ext, cancel) {
+    let email = match parse_email(&probe.path, ext, session.selected_attachment, cancel) {
         Ok(e) => e,
         Err(err) => {
             let body = notice_card(
@@ -310,11 +314,7 @@ blockquote { border-left: 3px solid var(--border); margin: 8px 0; padding-left: 
             let active = session.selected_attachment == Some(idx);
             att_buttons.push(UiNode::Button {
                 id: format!("mail-att-{idx}"),
-                label: Some(format!(
-                    "{} ({})",
-                    att.name,
-                    format_bytes(att.bytes.len() as u64)
-                )),
+                label: Some(format!("{} ({})", att.name, format_bytes(att.size as u64))),
                 icon: Some(IconToken::File),
                 tooltip: Some(att.content_type.clone()),
                 primary: false,
@@ -378,7 +378,8 @@ blockquote { border-left: 3px solid var(--border); margin: 8px 0; padding-left: 
     // If an attachment is selected, unpack to a safe preview temp file and split-preview via EmbeddedPreview!
     let body = if let Some(att_idx) = session.selected_attachment
         && let Some(att) = email.attachments.get(att_idx)
-        && let Ok(temp_path) = write_preview_temp_file("mail", &att.name, &att.bytes)
+        && let Some(att_bytes) = att.bytes.as_deref()
+        && let Ok(temp_path) = write_preview_temp_file("mail", &att.name, att_bytes)
     {
         UiNode::Split {
             id: "mail-att-split".to_string(),

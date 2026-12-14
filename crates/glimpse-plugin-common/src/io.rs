@@ -171,3 +171,192 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
     ia.len().cmp(&ib.len())
 }
+
+/// Zero-dependency, zero-allocation image header dimension sniffer supporting PNG, JPEG, GIF,
+/// WebP (VP8/VP8L/VP8X), BMP, and TIFF (little-endian & big-endian IFD).
+///
+/// Replaces pulling the multi-MB `image` crate (14 codecs + `rayon` + `exr`) when a plugin only
+/// needs `(width, height)` metadata before passing raw bytes to GPUI's native `MediaStage`.
+pub fn sniff_image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    // 1. PNG: 8-byte signature + IHDR chunk (width @ 16..20, height @ 20..24)
+    if bytes.len() >= 24 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") && &bytes[12..16] == b"IHDR" {
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        return (w > 0 && h > 0).then_some((w, h));
+    }
+
+    // 2. GIF87a / GIF89a: width @ 6..8, height @ 8..10 (LE u16)
+    if bytes.len() >= 10 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        let w = u16::from_le_bytes([bytes[6], bytes[7]]) as u32;
+        let h = u16::from_le_bytes([bytes[8], bytes[9]]) as u32;
+        return (w > 0 && h > 0).then_some((w, h));
+    }
+
+    // 3. BMP: "BM" + BITMAPINFOHEADER (width @ 18..22, signed height @ 22..26)
+    if bytes.len() >= 26 && bytes.starts_with(b"BM") {
+        let w = i32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]).unsigned_abs();
+        let h = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]).unsigned_abs();
+        return (w > 0 && h > 0).then_some((w, h));
+    }
+
+    // 4. WebP: RIFF....WEBP + VP8X / VP8L / VP8
+    if bytes.len() >= 30 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        match &bytes[12..16] {
+            b"VP8X" => {
+                let w =
+                    1 + (bytes[24] as u32 | ((bytes[25] as u32) << 8) | ((bytes[26] as u32) << 16));
+                let h =
+                    1 + (bytes[27] as u32 | ((bytes[28] as u32) << 8) | ((bytes[29] as u32) << 16));
+                return Some((w, h));
+            }
+            b"VP8L" if bytes.len() >= 25 && bytes[20] == 0x2F => {
+                let b0 = bytes[21] as u32;
+                let b1 = bytes[22] as u32;
+                let b2 = bytes[23] as u32;
+                let b3 = bytes[24] as u32;
+                let w = 1 + (((b1 & 0x3F) << 8) | b0);
+                let h = 1 + (((b3 & 0x0F) << 10) | (b2 << 2) | ((b1 & 0xC0) >> 6));
+                return Some((w, h));
+            }
+            b"VP8 "
+                if bytes.len() >= 30
+                    && bytes[23] == 0x9D
+                    && bytes[24] == 0x01
+                    && bytes[25] == 0x2A =>
+            {
+                let w = (u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3FFF) as u32;
+                let h = (u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3FFF) as u32;
+                return (w > 0 && h > 0).then_some((w, h));
+            }
+            _ => {}
+        }
+    }
+
+    // 5. JPEG: scan SOF0..SOF15 markers (excluding DHT/DAC/JPG)
+    if bytes.len() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+        let mut i = 2usize;
+        while i + 4 <= bytes.len() {
+            while i < bytes.len() && bytes[i] != 0xFF {
+                i += 1;
+            }
+            while i < bytes.len() && bytes[i] == 0xFF {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            let marker = bytes[i];
+            i += 1;
+            if marker == 0xD9 || marker == 0xDA {
+                break;
+            }
+            if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+                continue;
+            }
+            if i + 2 > bytes.len() {
+                break;
+            }
+            let seg_len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+            if seg_len < 2 || i + seg_len > bytes.len() {
+                break;
+            }
+            if matches!(
+                marker,
+                0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
+            ) && seg_len >= 7
+            {
+                let h = u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]) as u32;
+                let w = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
+                return (w > 0 && h > 0).then_some((w, h));
+            }
+            i += seg_len;
+        }
+    }
+
+    // 6. TIFF: II*\0 (little-endian) or MM\0* (big-endian) IFD0 tags 0x0100 (width) & 0x0101 (height)
+    if bytes.len() >= 14 {
+        let le = if &bytes[0..4] == b"II*\0" {
+            true
+        } else if &bytes[0..4] == b"MM\0*" {
+            false
+        } else {
+            return None;
+        };
+        let r16 = |off: usize| -> Option<u16> {
+            let s = bytes.get(off..off + 2)?;
+            Some(if le {
+                u16::from_le_bytes([s[0], s[1]])
+            } else {
+                u16::from_be_bytes([s[0], s[1]])
+            })
+        };
+        let r32 = |off: usize| -> Option<u32> {
+            let s = bytes.get(off..off + 4)?;
+            Some(if le {
+                u32::from_le_bytes([s[0], s[1], s[2], s[3]])
+            } else {
+                u32::from_be_bytes([s[0], s[1], s[2], s[3]])
+            })
+        };
+        let ifd_off = r32(4)? as usize;
+        let count = r16(ifd_off)? as usize;
+        let mut width = None;
+        let mut height = None;
+        for idx in 0..count.min(256) {
+            let entry = ifd_off.checked_add(2)?.checked_add(idx * 12)?;
+            let tag = r16(entry)?;
+            let ty = r16(entry + 2)?;
+            let val = match ty {
+                3 => r16(entry + 8)? as u32, // SHORT
+                4 => r32(entry + 8)?,        // LONG
+                _ => continue,
+            };
+            if tag == 0x0100 {
+                width = Some(val);
+            } else if tag == 0x0101 {
+                height = Some(val);
+            }
+            if let (Some(w), Some(h)) = (width, height) {
+                return (w > 0 && h > 0).then_some((w, h));
+            }
+        }
+    }
+
+    None
+}
+
+#[cfg(test)]
+mod sniff_tests {
+    use super::sniff_image_dimensions;
+
+    #[test]
+    fn sniffs_png_gif_bmp_and_tiff_headers_with_zero_allocs() {
+        let mut png = [0u8; 24];
+        png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        png[12..16].copy_from_slice(b"IHDR");
+        png[16..20].copy_from_slice(&1920u32.to_be_bytes());
+        png[20..24].copy_from_slice(&1080u32.to_be_bytes());
+        assert_eq!(sniff_image_dimensions(&png), Some((1920, 1080)));
+
+        let mut gif = *b"GIF89a\0\0\0\0";
+        gif[6..8].copy_from_slice(&320u16.to_le_bytes());
+        gif[8..10].copy_from_slice(&240u16.to_le_bytes());
+        assert_eq!(sniff_image_dimensions(&gif), Some((320, 240)));
+
+        // Minimal little-endian TIFF with ImageWidth=640 (SHORT) and ImageLength=480 (LONG)
+        let mut tiff = Vec::new();
+        tiff.extend_from_slice(b"II*\0");
+        tiff.extend_from_slice(&8u32.to_le_bytes());
+        tiff.extend_from_slice(&2u16.to_le_bytes());
+        tiff.extend_from_slice(&0x0100u16.to_le_bytes());
+        tiff.extend_from_slice(&3u16.to_le_bytes());
+        tiff.extend_from_slice(&1u32.to_le_bytes());
+        tiff.extend_from_slice(&640u16.to_le_bytes());
+        tiff.extend_from_slice(&0u16.to_le_bytes());
+        tiff.extend_from_slice(&0x0101u16.to_le_bytes());
+        tiff.extend_from_slice(&4u16.to_le_bytes());
+        tiff.extend_from_slice(&1u32.to_le_bytes());
+        tiff.extend_from_slice(&480u32.to_le_bytes());
+        assert_eq!(sniff_image_dimensions(&tiff), Some((640, 480)));
+    }
+}

@@ -85,6 +85,10 @@ pub fn open_sqlite(probe: &FileProbe, session: &DbSession, locale: Locale) -> Re
         }
     };
 
+    const EAGER_COUNT_MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
+    const BOUNDED_COUNT_CAP: i64 = 100_000;
+    let eager_count_all = probe.file_size <= EAGER_COUNT_MAX_FILE_BYTES;
+
     let mut tables = Vec::new();
     {
         let mut stmt = conn.prepare(
@@ -102,7 +106,7 @@ pub fn open_sqlite(probe: &FileProbe, session: &DbSession, locale: Locale) -> Re
         })?;
         for row in rows.flatten() {
             let (name, kind, ddl) = row;
-            let count = if kind == "table" {
+            let count = if eager_count_all && kind == "table" {
                 conn.query_row(
                     &format!("SELECT COUNT(*) FROM {}", quote_ident(&name)),
                     [],
@@ -149,12 +153,29 @@ pub fn open_sqlite(probe: &FileProbe, session: &DbSession, locale: Locale) -> Re
         return Ok(view);
     }
 
-    let active_table = session
+    let active_idx = session
         .table
         .as_deref()
-        .and_then(|t| tables.iter().find(|m| m.name == t))
-        .unwrap_or(&tables[0]);
+        .and_then(|t| tables.iter().position(|m| m.name == t))
+        .unwrap_or(0);
 
+    // For large DBs (> 32 MiB), compute a bounded row count strictly for the active table so
+    // opening a multi-GB database never triggers full B-tree scans on 200 inactive tables.
+    if tables[active_idx].row_count.is_none() && tables[active_idx].kind == "table" {
+        let q = quote_ident(&tables[active_idx].name);
+        tables[active_idx].row_count = conn
+            .query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM (SELECT 1 FROM {q} LIMIT {})",
+                    BOUNDED_COUNT_CAP + 1
+                ),
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .ok();
+    }
+
+    let active_table = &tables[active_idx];
     let is_schema = session.tab == "schema";
     let total_rows_est = active_table.row_count.unwrap_or(0).max(0) as usize;
 
@@ -168,9 +189,16 @@ pub fn open_sqlite(probe: &FileProbe, session: &DbSession, locale: Locale) -> Re
         .iter()
         .map(|t| {
             let selected = t.name == active_table.name;
-            let label = match t.row_count {
-                Some(n) => format!("{} ({n})", t.name),
-                None => format!("{} [view]", t.name),
+            let label = if t.kind != "table" {
+                format!("{} [view]", t.name)
+            } else if let Some(n) = t.row_count {
+                if !eager_count_all && n > BOUNDED_COUNT_CAP {
+                    format!("{} ({BOUNDED_COUNT_CAP}+)", t.name)
+                } else {
+                    format!("{} ({n})", t.name)
+                }
+            } else {
+                t.name.clone()
             };
             ListItem {
                 id: format!("db-tbl-{}", t.name),

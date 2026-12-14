@@ -609,13 +609,13 @@ fn render_postscript(
     let info = postscript::parse_postscript(bytes, ext);
     let mut blobs = std::collections::HashMap::new();
 
-    let body = if let Some((png_bytes, w, h)) = info.preview_png {
-        blobs.insert("eps-preview".to_string(), png_bytes);
+    let body = if let Some((img_bytes, w, h, fmt)) = info.preview_image {
+        blobs.insert("eps-preview".to_string(), img_bytes);
         UiNode::MediaStage {
             id: "eps-stage".to_string(),
             source: MediaSource::Blob {
                 blob_id: "eps-preview".to_string(),
-                format: postscript::png_format(),
+                format: fmt,
             },
             width: Some(w),
             height: Some(h),

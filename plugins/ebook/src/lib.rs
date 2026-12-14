@@ -527,16 +527,16 @@ mod tests {
         .unwrap();
         assert_eq!(f_view.title, "Starlight");
 
-        // 3. CBZ Comic -> PageFlow
+        // 3. CBZ Comic -> PageFlow (minimal 4×6 PNG signature + IHDR)
         let cbz_path = dir.join("issue01.cbz");
-        let mut png_bytes = Vec::new();
-        let img = image::RgbaImage::from_pixel(4, 6, image::Rgba([255, 0, 0, 255]));
-        image::DynamicImage::ImageRgba8(img)
-            .write_to(
-                &mut std::io::Cursor::new(&mut png_bytes),
-                image::ImageFormat::Png,
-            )
-            .unwrap();
+        let mut png_bytes = vec![0u8; 33];
+        png_bytes[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        png_bytes[8..12].copy_from_slice(&13u32.to_be_bytes());
+        png_bytes[12..16].copy_from_slice(b"IHDR");
+        png_bytes[16..20].copy_from_slice(&4u32.to_be_bytes());
+        png_bytes[20..24].copy_from_slice(&6u32.to_be_bytes());
+        png_bytes[24] = 8; // bit depth
+        png_bytes[25] = 6; // RGBA
         write_zip(
             &cbz_path,
             &[

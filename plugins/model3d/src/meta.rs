@@ -299,7 +299,7 @@ fn probe_3mf(path: &Path) -> Model3dMeta {
     let Ok(file) = File::open(path) else {
         return meta;
     };
-    let Ok(mut zip) = ZipArchive::new(file) else {
+    let Ok(mut zip) = ZipArchive::new(BufReader::with_capacity(64 * 1024, file)) else {
         return meta;
     };
     if let Ok(bytes) = read_zip_entry_bounded(&mut zip, "3D/3dmodel.model", 16 * 1024 * 1024) {

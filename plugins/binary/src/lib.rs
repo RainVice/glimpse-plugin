@@ -81,12 +81,18 @@ pub fn open_binary(
 
     let locale = locale_of(ctx);
     let ext = probe.extension.as_deref().unwrap_or("");
-    let (bytes, truncated) = read_bounded(&probe.path, MAX_BINARY_READ, cancel)?;
-
-    if matches!(
+    let is_cert = matches!(
         ext,
         "cer" | "crt" | "pem" | "der" | "p12" | "pfx" | "mobileprovision"
-    ) {
+    );
+    let read_cap = if is_cert {
+        4 * 1024 * 1024
+    } else {
+        MAX_BINARY_READ
+    };
+    let (bytes, truncated) = read_bounded(&probe.path, read_cap, cancel)?;
+
+    if is_cert {
         return render_certificate_view(probe, &bytes, ext, locale);
     }
     if matches!(ext, "dmp" | "mdmp") {

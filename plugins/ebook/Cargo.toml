@@ -13,7 +13,6 @@ crate-type = ["cdylib", "rlib"]
 anyhow.workspace = true
 glimpse-plugin-common = { workspace = true, features = ["charset", "zip"] }
 glimpse-plugin-sdk.workspace = true
-image.workspace = true
 mobi.workspace = true
 quick-xml.workspace = true
 serde.workspace = true

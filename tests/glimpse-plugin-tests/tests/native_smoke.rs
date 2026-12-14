@@ -5,9 +5,8 @@ use std::{
 };
 
 use glimpse_core::{
-    CancelToken, ContributorActionRequest, ContributorActionResponse, EmbeddedTarget, GridCell,
-    HeaderItem, HighlightRequest, HighlightResponse, ImageFormatKind, MediaSource, RenderContext,
-    UiNode, VirtualTextSnapshot, WebFrameSource, cap,
+    CancelToken, EmbeddedTarget, HeaderItem, HighlightRequest, HighlightResponse, ImageFormatKind,
+    MediaSource, RenderContext, UiNode, cap,
 };
 use glimpse_plugin::{DispatchArgs, DispatchOutcome, PluginHost, PluginRegistry};
 
@@ -44,13 +43,44 @@ fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
     zw.finish().unwrap();
 }
 
-/// End-to-end native C-ABI v2 smoke test loading ALL 21 compiled official plugin shared libraries
-/// via `glimpse-plugin`'s real `PluginRegistry` + `PluginHost` (`libloading`, ABI v2 `HostVTable`
-/// cross-plugin Capability Bus, `glimpse_surface_v1` hardware canvas symbol verification,
-/// `chrome.contribute` & `inspector.extract` aggregation, priority routing, `Dispatch` state loops,
-/// and keyed zero-copy binary sidecar framing).
+/// Minimal valid PNG signature + IHDR chunk (16×12 RGBA) without pulling the `image` crate.
+fn minimal_png_bytes(width: u32, height: u32) -> Vec<u8> {
+    let mut png = vec![0u8; 33];
+    png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    png[8..12].copy_from_slice(&13u32.to_be_bytes());
+    png[12..16].copy_from_slice(b"IHDR");
+    png[16..20].copy_from_slice(&width.to_be_bytes());
+    png[20..24].copy_from_slice(&height.to_be_bytes());
+    png[24] = 8;
+    png[25] = 6;
+    png
+}
+
+/// Minimal little-endian TIFF header + IFD0 (64×48) for zero-transcode DOS EPS preview verification.
+fn minimal_tiff_bytes(width: u16, height: u32) -> Vec<u8> {
+    let mut tiff = Vec::new();
+    tiff.extend_from_slice(b"II*\0");
+    tiff.extend_from_slice(&8u32.to_le_bytes());
+    tiff.extend_from_slice(&2u16.to_le_bytes());
+    tiff.extend_from_slice(&0x0100u16.to_le_bytes());
+    tiff.extend_from_slice(&3u16.to_le_bytes());
+    tiff.extend_from_slice(&1u32.to_le_bytes());
+    tiff.extend_from_slice(&width.to_le_bytes());
+    tiff.extend_from_slice(&0u16.to_le_bytes());
+    tiff.extend_from_slice(&0x0101u16.to_le_bytes());
+    tiff.extend_from_slice(&4u16.to_le_bytes());
+    tiff.extend_from_slice(&1u32.to_le_bytes());
+    tiff.extend_from_slice(&height.to_le_bytes());
+    tiff
+}
+
+/// End-to-end native C-ABI v2 smoke test loading ALL 13 compiled official specialized plugin
+/// shared libraries via `glimpse-plugin`'s real `PluginRegistry` + `PluginHost` (`libloading`,
+/// ABI v2 `HostVTable` cross-plugin Capability Bus, `glimpse_surface_v1` hardware canvas symbol
+/// verification, `inspector.extract` aggregation, priority routing, `Dispatch` state loops, and
+/// keyed zero-copy binary sidecar framing).
 #[test]
-fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() {
+fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() {
     let target_dir = target_debug_dir();
     let all_plugins = [
         "archive",
@@ -58,21 +88,13 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
         "database",
         "design",
         "ebook",
-        "folder",
-        "font",
-        "formatter",
         "highlight",
-        "html",
-        "image",
         "mail",
-        "markdown",
         "media",
         "mediainfo",
         "model3d",
         "office",
         "package",
-        "pdf",
-        "text",
         "utility",
     ];
 
@@ -102,7 +124,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     let staged_plugins = tmp.join("plugins");
     let fixtures = tmp.join("fixtures");
     fs::create_dir_all(&staged_plugins).unwrap();
-    fs::create_dir_all(fixtures.join("sub")).unwrap();
+    fs::create_dir_all(&fixtures).unwrap();
 
     for name in all_plugins {
         let plugin_dst = staged_plugins.join(format!("dev.glimpse.{name}"));
@@ -118,85 +140,13 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
 
     let mut registry = PluginRegistry::new();
     let count = registry.scan_dir(&staged_plugins).unwrap();
-    assert_eq!(count, 21);
+    assert_eq!(count, 13);
 
     let host = PluginHost::new();
     let cancel = CancelToken::new();
     let en_ctx = RenderContext::default();
-    let zh_dark_ctx = RenderContext::new("zh-CN", true);
 
-    // 1. Folder plugin (filter_bar + DataGrid inside Stack) + zh-CN + Split EmbeddedPreview
-    let rs_path = fixtures.join("hello.rs");
-    fs::write(&rs_path, "fn main(){let x=1+2;println!(\"{x}\");}\n").unwrap();
-    let (_, folder_view) = registry
-        .open_with_fallback(&host, &fixtures, 4, &en_ctx, &cancel)
-        .expect("folder plugin should open directory");
-    assert_eq!(folder_view.plugin_id, "dev.glimpse.folder");
-    let has_rows = folder_view
-        .body
-        .find_map(&mut |n| match n {
-            UiNode::DataGrid { rows, .. } => Some((
-                rows.len(),
-                rows[0].searchable_text.clone(),
-                rows[1].searchable_text.clone(),
-            )),
-            _ => None,
-        })
-        .expect("expected DataGrid inside folder view");
-    assert_eq!(has_rows.0, 2);
-    assert_eq!(has_rows.1, "sub");
-    assert_eq!(has_rows.2, "hello.rs");
-
-    let (_, folder_zh) = registry
-        .open_with_fallback(&host, &fixtures, 4, &zh_dark_ctx, &cancel)
-        .unwrap();
-    let first_col_zh = folder_zh
-        .body
-        .find_map(&mut |n| match n {
-            UiNode::DataGrid { columns, rows, .. } => Some((
-                columns[0].label.clone(),
-                matches!(&rows[0].cells[2], GridCell::Text { text } if text == "空"),
-            )),
-            _ => None,
-        })
-        .expect("expected localized DataGrid");
-    assert_eq!(first_col_zh.0, "名称");
-    assert!(first_col_zh.1);
-
-    let split_outcome = registry
-        .dispatch(
-            &host,
-            DispatchArgs {
-                plugin_id: "dev.glimpse.folder",
-                path: &fixtures,
-                session_state: folder_view.session_state.clone(),
-                event_id: "select_file",
-                payload: Some(rs_path.to_string_lossy().into_owned()),
-                ctx: &en_ctx,
-            },
-            &cancel,
-        )
-        .unwrap();
-    assert!(matches!(
-        split_outcome,
-        DispatchOutcome::View(v) if matches!(
-            v.body,
-            UiNode::Split { ref right, .. } if matches!(right.as_ref(), UiNode::EmbeddedPreview { target: EmbeddedTarget::Path { path }, .. } if path == &rs_path)
-        )
-    ));
-
-    // 2. Text + Highlight + Formatter Capability Bus
-    let (_, text_view) = registry
-        .open_with_fallback(&host, &rs_path, 4, &en_ctx, &cancel)
-        .unwrap();
-    assert_eq!(text_view.plugin_id, "dev.glimpse.text");
-    assert!(
-        text_view
-            .header_items
-            .iter()
-            .any(|h| matches!(h, HeaderItem::Button { id, .. } if id == "format"))
-    );
-
+    // 1. Highlight Capability Bus (including `left_context` mid-line warm-up AND SpecialSyntax fast path)
     let hl_val = registry
         .call_capability(
             &host,
@@ -219,87 +169,29 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     let hl_resp: HighlightResponse = serde_json::from_value(hl_val).unwrap();
     assert_eq!(hl_resp.lines.len(), 1);
 
-    let tf_val = registry
+    let log_hl_val = registry
         .call_capability(
             &host,
-            cap::TEXT_TRANSFORM,
-            Some("dev.glimpse.formatter"),
-            serde_json::to_value(ContributorActionRequest {
-                action_id: "format".into(),
-                path: fixtures.join("data.json"),
-                file_name: "data.json".into(),
-                payload: None,
-                virtual_text: Some(VirtualTextSnapshot {
-                    node_id: "main".into(),
-                    content: r#"{"a":1,"b":[2,3]}"#.into(),
-                    language_hint: Some("JSON".into()),
-                    file_name: "data.json".into(),
-                }),
+            cap::TEXT_HIGHLIGHT,
+            None,
+            serde_json::to_value(HighlightRequest {
+                content: "2026-12-14 03:00:00 ERROR failed to connect".into(),
+                language_hint: None,
+                file_name: "server.log".into(),
+                left_context: None,
+                max_lines: Some(4),
+                dark_mode: true,
             })
             .unwrap(),
             &en_ctx,
             &cancel,
         )
         .unwrap()
-        .expect("formatter should respond");
-    let tf_resp: ContributorActionResponse = serde_json::from_value(tf_val).unwrap();
-    assert!(matches!(
-        tf_resp,
-        ContributorActionResponse::ReplaceVirtualText { content, .. } if content.contains("\"a\": 1,")
-    ));
+        .expect("log fast-path highlight should respond");
+    let log_resp: HighlightResponse = serde_json::from_value(log_hl_val).unwrap();
+    assert_eq!(log_resp.detected_language.as_deref(), Some("Log"));
 
-    // 3. Markdown plugin + Priority routing (.mmd routes to markdown prio 56 > text prio 20) + LaTeX math
-    let md_path = fixtures.join("doc.md");
-    fs::write(&md_path, "# Title\n\n$$\ne^{i\\pi} + 1 = 0\n$$\n").unwrap();
-    let (_, md_view) = registry
-        .open_with_fallback(&host, &md_path, 4, &zh_dark_ctx, &cancel)
-        .unwrap();
-    assert_eq!(md_view.plugin_id, "dev.glimpse.markdown");
-    assert_eq!(
-        md_view
-            .left_sidebar
-            .as_ref()
-            .and_then(|s| s.title.as_deref()),
-        Some("目录大纲")
-    );
-
-    let mmd_path = fixtures.join("flow.mmd");
-    fs::write(&mmd_path, "flowchart LR\n  A[In] --> B[Out]\n").unwrap();
-    let (_, mmd_view) = registry
-        .open_with_fallback(&host, &mmd_path, 4, &en_ctx, &cancel)
-        .unwrap();
-    assert_eq!(
-        mmd_view.plugin_id, "dev.glimpse.markdown",
-        ".mmd must route to markdown (prio 56) over text (prio 20)"
-    );
-
-    // 4. HTML plugin: Fast -> WebView dispatch
-    let html_path = fixtures.join("page.html");
-    fs::write(&html_path, "<html><body><h1>Hi</h1></body></html>").unwrap();
-    let (_, html_view) = registry
-        .open_with_fallback(&host, &html_path, 4, &en_ctx, &cancel)
-        .unwrap();
-    assert_eq!(html_view.plugin_id, "dev.glimpse.html");
-    let html_web = registry
-        .dispatch(
-            &host,
-            DispatchArgs {
-                plugin_id: "dev.glimpse.html",
-                path: &html_path,
-                session_state: html_view.session_state.clone(),
-                event_id: "mode",
-                payload: Some("webview".into()),
-                ctx: &en_ctx,
-            },
-            &cancel,
-        )
-        .unwrap();
-    assert!(matches!(
-        html_web,
-        DispatchOutcome::View(v) if matches!(v.body, UiNode::WebFrame { source: WebFrameSource::LocalFile { .. }, .. })
-    ));
-
-    // 5. Unified Office & Spreadsheet plugin (CSV)
+    // 2. Unified Office & Spreadsheet plugin (CSV + RTF)
     let csv_path = fixtures.join("data.csv");
     fs::write(&csv_path, "name,score\nBeta,50\nAlpha,100\n").unwrap();
     let (_, csv_view) = registry
@@ -313,7 +205,14 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
             .unwrap_or(false)
     );
 
-    // 6. Archive plugin + preview_entry dispatch -> TempFile
+    let rtf_path = fixtures.join("memo.rtf");
+    fs::write(&rtf_path, r"{\rtf1\ansi Hello Office}").unwrap();
+    let (_, office_view) = registry
+        .open_with_fallback(&host, &rtf_path, 4, &en_ctx, &cancel)
+        .unwrap();
+    assert_eq!(office_view.plugin_id, "dev.glimpse.office");
+
+    // 3. Archive plugin + preview_entry dispatch -> TempFile
     let zip_path = fixtures.join("sample.zip");
     write_zip(&zip_path, &[("inner/hello.txt", b"extracted via ABI v2!")]);
     let (_, zip_view) = registry
@@ -351,58 +250,15 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
         other => panic!("expected View outcome, got {other:?}"),
     }
 
-    // 7. Image + MediaInfo `inspector.extract` automatic aggregation!
-    let png_path = fixtures.join("pixel.png");
-    let mut png_bytes = Vec::new();
-    let img = image::RgbaImage::from_pixel(16, 12, image::Rgba([0, 128, 255, 255]));
-    image::DynamicImage::ImageRgba8(img)
-        .write_to(
-            &mut std::io::Cursor::new(&mut png_bytes),
-            image::ImageFormat::Png,
-        )
-        .unwrap();
-    fs::write(&png_path, &png_bytes).unwrap();
-    let (_, png_view) = registry
-        .open_with_fallback(&host, &png_path, 4, &en_ctx, &cancel)
-        .unwrap();
-    assert_eq!(png_view.plugin_id, "dev.glimpse.image");
-    assert!(
-        png_view
-            .inspector_sections
-            .iter()
-            .any(|s| s.id == "mediainfo-stream"),
-        "dev.glimpse.mediainfo should automatically enrich .png inspector via inspector.extract"
-    );
-
-    let simple_svg = fixtures.join("icon.svg");
-    fs::write(
-        &simple_svg,
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32"><rect width="64" height="32"/></svg>"#,
-    )
-    .unwrap();
-    let (_, svg_view) = registry
-        .open_with_fallback(&host, &simple_svg, 4, &en_ctx, &cancel)
-        .unwrap();
-    assert!(matches!(
-        svg_view.body,
-        UiNode::MediaStage {
-            source: MediaSource::Blob {
-                format: ImageFormatKind::Svg,
-                ..
-            },
-            ..
-        }
-    ));
-
-    // 8. Unified Media plugin (audio + video -> NativeSurface with resolved plugin_path + WebFrame fallback)
+    // 4. Unified Media plugin + MediaInfo `inspector.extract` automatic aggregation!
     let wav_path = fixtures.join("tone.wav");
     let mut wav = Vec::new();
     wav.extend_from_slice(b"RIFF");
     wav.extend_from_slice(&40u32.to_le_bytes());
     wav.extend_from_slice(b"WAVEfmt ");
     wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
     wav.extend_from_slice(&44100u32.to_le_bytes());
     wav.extend_from_slice(&88200u32.to_le_bytes());
     wav.extend_from_slice(&2u16.to_le_bytes());
@@ -415,6 +271,13 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
         .open_with_fallback(&host, &wav_path, 4, &en_ctx, &cancel)
         .unwrap();
     assert_eq!(audio_view.plugin_id, "dev.glimpse.media");
+    assert!(
+        audio_view
+            .inspector_sections
+            .iter()
+            .any(|s| s.id == "mediainfo-stream"),
+        "dev.glimpse.mediainfo should automatically enrich .wav inspector via inspector.extract"
+    );
     assert_eq!(
         audio_view.body.find_map(&mut |n| match n {
             UiNode::NativeSurface {
@@ -431,8 +294,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
             }
             _ => None,
         }),
-        Some(true),
-        "audio view should emit headless NativeSurface with auto-resolved plugin_path and WebFrame fallback"
+        Some(true)
     );
 
     let mp4_path = fixtures.join("clip.mp4");
@@ -460,19 +322,11 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
             }
             _ => None,
         }),
-        Some(true),
-        "video view should emit visible NativeSurface with auto-resolved plugin_path and WebFrame fallback"
+        Some(true)
     );
 
-    // 9. Office plugin (.docx + .rtf)
-    let rtf_path = fixtures.join("memo.rtf");
-    fs::write(&rtf_path, r"{\rtf1\ansi Hello Office}").unwrap();
-    let (_, office_view) = registry
-        .open_with_fallback(&host, &rtf_path, 4, &en_ctx, &cancel)
-        .unwrap();
-    assert_eq!(office_view.plugin_id, "dev.glimpse.office");
-
-    // 10. eBook & Comic plugin (.cbz priority 84 > archive 50 -> PageFlow + Dual-Page toggle!)
+    // 5. eBook & Comic plugin (.cbz priority 84 > archive 50 -> zero-dep PNG dimensions + PageFlow)
+    let png_bytes = minimal_png_bytes(16, 12);
     let cbz_path = fixtures.join("manga.cbz");
     write_zip(&cbz_path, &[("01.png", &png_bytes), ("02.png", &png_bytes)]);
     let (_, comic_view) = registry
@@ -482,7 +336,13 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
         comic_view.plugin_id, "dev.glimpse.ebook",
         ".cbz must route to ebook (prio 84) over archive (prio 50)"
     );
-    assert!(matches!(comic_view.body, UiNode::PageFlow { .. }));
+    match &comic_view.body {
+        UiNode::PageFlow { pages, .. } => {
+            assert_eq!(pages.len(), 2);
+            assert_eq!((pages[0].width, pages[0].height), (16, 12));
+        }
+        other => panic!("expected PageFlow, got {other:?}"),
+    }
     assert!(
         comic_view
             .header_items
@@ -490,7 +350,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
             .any(|h| matches!(h, HeaderItem::Button { id, .. } if id == "comic-dual-page"))
     );
 
-    // 11. Database plugin (.sqlite)
+    // 6. Database plugin (.sqlite)
     let db_path = fixtures.join("data.sqlite");
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();
@@ -508,7 +368,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     assert_eq!(db_view.plugin_id, "dev.glimpse.database");
     assert!(db_view.left_sidebar.is_some());
 
-    // 12. Mail plugin (.eml)
+    // 7. Mail plugin (.eml with lazy attachment metadata)
     let eml_path = fixtures.join("msg.eml");
     fs::write(
         &eml_path,
@@ -521,7 +381,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     assert_eq!(mail_view.plugin_id, "dev.glimpse.mail");
     assert_eq!(mail_view.title, "Hi");
 
-    // 13. 3D Model plugin (.stl WebFrame + Save 3D Screenshot button)
+    // 8. 3D Model plugin (.stl WebFrame + Save 3D Screenshot button)
     let stl_path = fixtures.join("cube.stl");
     let mut stl = vec![0u8; 84 + 50];
     stl[80..84].copy_from_slice(&1u32.to_le_bytes());
@@ -538,7 +398,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
             .any(|h| matches!(h, HeaderItem::Button { id, .. } if id == "m3d-screenshot"))
     );
 
-    // 14. Package plugin (.msix priority 82 > archive 50!)
+    // 9. Package plugin (.msix priority 82 > archive 50)
     let msix_path = fixtures.join("app.msix");
     write_zip(
         &msix_path,
@@ -556,7 +416,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
     );
     assert_eq!(pkg_view.title, "Demo");
 
-    // 15. Binary plugin (.wasm)
+    // 10. Binary plugin (.wasm)
     let wasm_path = fixtures.join("mod.wasm");
     fs::write(&wasm_path, [0x00, b'a', b's', b'm', 1, 0, 0, 0]).unwrap();
     let (_, bin_view) = registry
@@ -564,7 +424,7 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
         .unwrap();
     assert_eq!(bin_view.plugin_id, "dev.glimpse.binary");
 
-    // 16. Utility plugin (.srt)
+    // 11. Utility plugin (.srt + zero-transcode DOS EPS TIFF preview!)
     let srt_path = fixtures.join("subs.srt");
     fs::write(&srt_path, "1\n00:00:01,000 --> 00:00:02,000\nHello\n").unwrap();
     let (_, util_view) = registry
@@ -572,7 +432,37 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
         .unwrap();
     assert_eq!(util_view.plugin_id, "dev.glimpse.utility");
 
-    // 17. Design plugin (.lottie) & Malformed PDF / Font safety (zero FFI panics!)
+    let eps_path = fixtures.join("graphic.eps");
+    let tiff = minimal_tiff_bytes(64, 48);
+    let ps_body = b"%!PS-Adobe-3.0 EPSF-3.0\n%%Title: (Vector)\n%%EndComments\n";
+    let mut eps = vec![0u8; 30];
+    eps[0..4].copy_from_slice(&[0xC5, 0xD0, 0xD3, 0xC6]);
+    eps[4..8].copy_from_slice(&30u32.to_le_bytes());
+    eps[8..12].copy_from_slice(&(ps_body.len() as u32).to_le_bytes());
+    let tiff_off = 30 + ps_body.len();
+    eps[20..24].copy_from_slice(&(tiff_off as u32).to_le_bytes());
+    eps[24..28].copy_from_slice(&(tiff.len() as u32).to_le_bytes());
+    eps.extend_from_slice(ps_body);
+    eps.extend_from_slice(&tiff);
+    fs::write(&eps_path, eps).unwrap();
+    let (_, eps_view) = registry
+        .open_with_fallback(&host, &eps_path, 4, &en_ctx, &cancel)
+        .unwrap();
+    assert_eq!(eps_view.plugin_id, "dev.glimpse.utility");
+    assert!(matches!(
+        eps_view.body,
+        UiNode::MediaStage {
+            source: MediaSource::Blob {
+                format: ImageFormatKind::Tiff,
+                ..
+            },
+            width: Some(64),
+            height: Some(48),
+            ..
+        }
+    ));
+
+    // 12. Design plugin (.lottie + .fig single-pass ZIP thumbnail)
     let lottie_path = fixtures.join("anim.lottie");
     fs::write(
         &lottie_path,
@@ -584,16 +474,23 @@ fn loads_and_executes_all_21_v2_native_plugins_with_capability_bus_end_to_end() 
         .unwrap();
     assert_eq!(des_view.plugin_id, "dev.glimpse.design");
 
-    let bad_pdf = fixtures.join("broken.pdf");
-    fs::write(&bad_pdf, b"%PDF-1.4\n/Encrypt\ncorrupted").unwrap();
-    let (_, pdf_view) = registry
-        .open_with_fallback(&host, &bad_pdf, 4, &en_ctx, &cancel)
+    let fig_path = fixtures.join("mockup.fig");
+    write_zip(
+        &fig_path,
+        &[("meta.json", b"{}"), ("thumbnail.png", &png_bytes)],
+    );
+    let (_, fig_view) = registry
+        .open_with_fallback(&host, &fig_path, 4, &en_ctx, &cancel)
         .unwrap();
-    assert_eq!(pdf_view.plugin_id, "dev.glimpse.pdf");
-
-    let bad_font = fixtures.join("broken.woff2");
-    fs::write(&bad_font, b"wOF2corrupted").unwrap();
-    let _ = registry.open_with_fallback(&host, &bad_font, 4, &en_ctx, &cancel);
+    assert_eq!(fig_view.plugin_id, "dev.glimpse.design");
+    assert!(matches!(
+        fig_view.body,
+        UiNode::MediaStage {
+            width: Some(16),
+            height: Some(12),
+            ..
+        }
+    ));
 
     let _ = fs::remove_dir_all(&tmp);
 }

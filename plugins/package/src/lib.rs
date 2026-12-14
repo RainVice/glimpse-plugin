@@ -611,7 +611,7 @@ fn extract_zip_member(
     entry_name: &str,
 ) -> Result<std::path::PathBuf> {
     let file = File::open(archive_path)?;
-    let mut zip = ZipArchive::new(file)?;
+    let mut zip = ZipArchive::new(std::io::BufReader::with_capacity(64 * 1024, file))?;
     let bytes = read_zip_entry_bounded(&mut zip, entry_name, 16 * 1024 * 1024)?;
     let leaf = entry_name.rsplit('/').next().unwrap_or("entry.bin");
     write_preview_temp_file("pkg", leaf, &bytes)

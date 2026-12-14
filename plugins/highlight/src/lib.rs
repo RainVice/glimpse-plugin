@@ -223,7 +223,7 @@ fn highlight_with_two_face(
     let ss = syntax_set();
     let theme = highlight_theme(dark_mode);
     let mut highlighter = HighlightLines::new(syntax, theme);
-    let mut lines = Vec::new();
+    let mut lines = Vec::with_capacity(max_lines.min(256));
 
     for raw_line in LinesWithEndings::from(content).take(max_lines) {
         if cancel.is_cancelled() {

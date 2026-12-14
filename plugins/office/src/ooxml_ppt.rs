@@ -1,9 +1,12 @@
-use std::{fs::File, path::Path};
+use std::{
+    io::{Read, Seek},
+    path::Path,
+};
 
 use anyhow::{Context, Result};
 use glimpse_plugin_common::{
     io::natural_cmp,
-    zip_util::{read_zip_entry_bounded, zip_entry_name},
+    zip_util::{open_zip_buffered, read_zip_entry_bounded, zip_entry_name},
 };
 use quick_xml::{Reader, events::Event};
 use zip::ZipArchive;
@@ -19,8 +22,7 @@ use crate::{
 const MAX_SLIDES: usize = 300;
 
 pub fn parse_pptx(path: &Path) -> Result<OfficeDoc> {
-    let file = File::open(path).context("failed to open PPTX archive")?;
-    let mut zip = ZipArchive::new(file).context("invalid PPTX ZIP container")?;
+    let mut zip = open_zip_buffered(path).context("invalid PPTX ZIP container")?;
 
     let mut doc = OfficeDoc {
         format_label: "PowerPoint Presentation",
@@ -94,7 +96,7 @@ fn slide_rels_path(slide_path: &str) -> String {
     }
 }
 
-fn ordered_slide_paths(zip: &mut ZipArchive<File>) -> Result<Vec<String>> {
+fn ordered_slide_paths<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Vec<String>> {
     // Prefer exact slide order from ppt/presentation.xml + ppt/_rels/presentation.xml.rels.
     if let (Ok(pres_bytes), Ok(rels_bytes)) = (
         read_zip_entry_bounded(zip, "ppt/presentation.xml", 1024 * 1024),

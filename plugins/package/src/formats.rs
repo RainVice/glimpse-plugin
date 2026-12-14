@@ -59,7 +59,7 @@ fn detect_img(bytes: &[u8]) -> Option<ImageFormatKind> {
     }
 }
 
-fn list_zip_files(zip: &mut ZipArchive<File>, info: &mut PackageInfo) {
+fn list_zip_files<R: Read + std::io::Seek>(zip: &mut ZipArchive<R>, info: &mut PackageInfo) {
     info.is_zip_extractable = true;
     info.total_entries = zip.len();
     for i in 0..zip.len().min(MAX_FILES_LIST) {
@@ -73,7 +73,8 @@ fn list_zip_files(zip: &mut ZipArchive<File>, info: &mut PackageInfo) {
 
 fn parse_apk_aab(path: &Path, is_aab: bool) -> Result<PackageInfo> {
     let file = File::open(path).context("failed to open Android package")?;
-    let mut zip = ZipArchive::new(file).context("invalid APK/AAB ZIP container")?;
+    let mut zip = ZipArchive::new(std::io::BufReader::with_capacity(64 * 1024, file))
+        .context("invalid APK/AAB ZIP container")?;
 
     let mut info = PackageInfo {
         platform_label: if is_aab {
@@ -146,7 +147,8 @@ fn parse_apk_aab(path: &Path, is_aab: bool) -> Result<PackageInfo> {
 
 fn parse_ipa(path: &Path) -> Result<PackageInfo> {
     let file = File::open(path).context("failed to open IPA archive")?;
-    let mut zip = ZipArchive::new(file).context("invalid IPA ZIP container")?;
+    let mut zip = ZipArchive::new(std::io::BufReader::with_capacity(64 * 1024, file))
+        .context("invalid IPA ZIP container")?;
 
     let mut info = PackageInfo {
         platform_label: "iOS App Archive (IPA)",
@@ -224,7 +226,8 @@ fn parse_ipa(path: &Path) -> Result<PackageInfo> {
 
 fn parse_msix(path: &Path) -> Result<PackageInfo> {
     let file = File::open(path).context("failed to open MSIX/APPX package")?;
-    let mut zip = ZipArchive::new(file).context("invalid MSIX/APPX ZIP container")?;
+    let mut zip = ZipArchive::new(std::io::BufReader::with_capacity(64 * 1024, file))
+        .context("invalid MSIX/APPX ZIP container")?;
 
     let mut info = PackageInfo {
         platform_label: "Windows App Package (MSIX/APPX)",
@@ -389,7 +392,7 @@ fn parse_ole_summary_info(buf: &[u8], info: &mut PackageInfo) {
 
 fn parse_deb(path: &Path) -> Result<PackageInfo> {
     let file = File::open(path).context("failed to open DEB package")?;
-    let mut archive = ar::Archive::new(file);
+    let mut archive = ar::Archive::new(std::io::BufReader::with_capacity(64 * 1024, file));
     let mut info = PackageInfo {
         platform_label: "Debian Package (DEB)",
         ..Default::default()

@@ -12,7 +12,8 @@ const MAX_ATTACHMENT_BYTES: usize = 16 * 1024 * 1024;
 pub struct EmailAttachment {
     pub name: String,
     pub content_type: String,
-    pub bytes: Vec<u8>,
+    pub size: usize,
+    pub bytes: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Default)]
@@ -28,11 +29,16 @@ pub struct ParsedEmail {
     pub attachments: Vec<EmailAttachment>,
 }
 
-pub fn parse_email(path: &Path, ext: &str, cancel: &CancelToken) -> Result<ParsedEmail> {
+pub fn parse_email(
+    path: &Path,
+    ext: &str,
+    load_attachment: Option<usize>,
+    cancel: &CancelToken,
+) -> Result<ParsedEmail> {
     if ext == "msg" {
-        parse_msg(path)
+        parse_msg(path, load_attachment)
     } else {
-        parse_eml(path, cancel)
+        parse_eml(path, load_attachment, cancel)
     }
 }
 
@@ -54,7 +60,11 @@ fn format_addr(addr: Option<AddressList<'_>>) -> String {
     parts.join(", ")
 }
 
-fn parse_eml(path: &Path, cancel: &CancelToken) -> Result<ParsedEmail> {
+fn parse_eml(
+    path: &Path,
+    load_attachment: Option<usize>,
+    cancel: &CancelToken,
+) -> Result<ParsedEmail> {
     let (bytes, _) = read_bounded(path, MAX_EMAIL_BYTES, cancel)?;
     let msg = MessageParser::default()
         .parse(&bytes)
@@ -72,18 +82,22 @@ fn parse_eml(path: &Path, cancel: &CancelToken) -> Result<ParsedEmail> {
         .filter(|s| !s.trim().is_empty());
 
     let mut attachments = Vec::new();
-    for (idx, part) in msg.attachments().enumerate() {
+    for part in msg.attachments() {
         if attachments.len() >= 50 {
             break;
         }
-        if part.decoded_len() > MAX_ATTACHMENT_BYTES {
+        let decoded_len = part.decoded_len();
+        if decoded_len > MAX_ATTACHMENT_BYTES {
             continue;
         }
-        let raw = part.decoded();
+        let att_idx = attachments.len();
+        // Only copy/materialize decoded attachment bytes for the explicitly selected attachment
+        // (avoids allocating up to 50 × 16 MiB on initial email open).
+        let bytes = (load_attachment == Some(att_idx)).then(|| part.decoded().into_owned());
         let name = part
             .attachment_name()
             .map(ToString::to_string)
-            .unwrap_or_else(|| format!("attachment_{}.bin", idx + 1));
+            .unwrap_or_else(|| format!("attachment_{}.bin", att_idx + 1));
         let content_type = part
             .content_type()
             .map(|ct| {
@@ -95,7 +109,8 @@ fn parse_eml(path: &Path, cancel: &CancelToken) -> Result<ParsedEmail> {
         attachments.push(EmailAttachment {
             name,
             content_type,
-            bytes: raw.into_owned(),
+            size: bytes.as_ref().map_or(decoded_len, Vec::len),
+            bytes,
         });
     }
 
@@ -112,7 +127,7 @@ fn parse_eml(path: &Path, cancel: &CancelToken) -> Result<ParsedEmail> {
     })
 }
 
-fn parse_msg(path: &Path) -> Result<ParsedEmail> {
+fn parse_msg(path: &Path, load_attachment: Option<usize>) -> Result<ParsedEmail> {
     let mut comp = cfb::open(path).context("invalid Outlook MSG OLE2 compound file")?;
 
     let read_prop_str =
@@ -164,23 +179,34 @@ fn parse_msg(path: &Path) -> Result<ParsedEmail> {
     }
 
     let mut attachments = Vec::new();
-    for (idx, prefix) in attach_dirs.into_iter().take(50).enumerate() {
-        let Ok(data) = read_cfb_stream(
-            &mut comp,
-            &format!("{prefix}__substg1.0_37010102"),
-            MAX_ATTACHMENT_BYTES,
-        ) else {
+    for prefix in attach_dirs.into_iter().take(50) {
+        let stream_path = format!("{prefix}__substg1.0_37010102");
+        let Ok(entry) = comp.entry(&stream_path) else {
             continue;
+        };
+        let stream_len = entry.len() as usize;
+        if stream_len > MAX_ATTACHMENT_BYTES {
+            continue;
+        }
+        let att_idx = attachments.len();
+        let data = if load_attachment == Some(att_idx) {
+            match read_cfb_stream(&mut comp, &stream_path, MAX_ATTACHMENT_BYTES) {
+                Ok(b) => Some(b),
+                Err(_) => continue,
+            }
+        } else {
+            None
         };
         let name = read_prop_str(&mut comp, &prefix, "3707")
             .or_else(|| read_prop_str(&mut comp, &prefix, "3704"))
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| format!("attachment_{}.bin", idx + 1));
+            .unwrap_or_else(|| format!("attachment_{}.bin", att_idx + 1));
         let content_type = read_prop_str(&mut comp, &prefix, "370E")
             .unwrap_or_else(|| "application/octet-stream".to_string());
         attachments.push(EmailAttachment {
             name,
             content_type,
+            size: data.as_ref().map_or(stream_len, Vec::len),
             bytes: data,
         });
     }

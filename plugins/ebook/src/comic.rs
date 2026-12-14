@@ -1,23 +1,22 @@
 use std::{
     fs::File,
-    io::{Cursor, Read},
+    io::{BufReader, Read},
     path::Path,
 };
 
 use anyhow::{Context, Result};
 use glimpse_plugin_common::{
     CommonKey, common_str,
-    io::natural_cmp,
+    io::{natural_cmp, sniff_image_dimensions},
     tr,
     ui::{kv_section, notice_card, pagination_header_stepper},
-    zip_util::{read_zip_index_bounded, zip_entry_name},
+    zip_util::{open_zip_buffered, read_zip_index_bounded, zip_entry_name},
 };
 use glimpse_plugin_sdk::{
     Align, Direction, EventTarget, FileProbe, HeaderItem, HostEffect, IconToken, ImageFormatKind,
     Justify, ListItem, Locale, MediaSource, PageFitMode, PageFlowItem, PluginView, SidebarSlot,
     StatusItem, SurfaceStyle, TextSize, TextWeight, UiNode, UiTone, format_bytes,
 };
-use zip::ZipArchive;
 
 use crate::html_blocks::detect_image_format;
 
@@ -277,11 +276,7 @@ pub fn open_comic(
 
 fn measure_page(name: String, bytes: Vec<u8>) -> Option<ComicPage> {
     let format = detect_image_format(&bytes)?;
-    let (width, height) = image::ImageReader::new(Cursor::new(&bytes))
-        .with_guessed_format()
-        .ok()
-        .and_then(|r| r.into_dimensions().ok())
-        .unwrap_or((1200, 1600));
+    let (width, height) = sniff_image_dimensions(&bytes).unwrap_or((1200, 1600));
     Some(ComicPage {
         name,
         bytes,
@@ -295,8 +290,7 @@ fn load_cbz_window(
     path: &Path,
     window_idx: usize,
 ) -> Result<(&'static str, usize, Vec<ComicPage>)> {
-    let file = File::open(path).context("failed to open CBZ archive")?;
-    let mut zip = ZipArchive::new(file).context("invalid CBZ ZIP archive")?;
+    let mut zip = open_zip_buffered(path).context("invalid CBZ ZIP archive")?;
 
     let mut image_entries: Vec<(usize, String)> = Vec::new();
     for i in 0..zip.len() {
@@ -331,7 +325,7 @@ fn load_cbt_window(
 ) -> Result<(&'static str, usize, Vec<ComicPage>)> {
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
     let file = File::open(path).context("failed to open CBT archive")?;
-    let mut archive = tar::Archive::new(file);
+    let mut archive = tar::Archive::new(BufReader::with_capacity(64 * 1024, file));
     for entry_res in archive.entries()? {
         let Ok(mut entry) = entry_res else {
             continue;

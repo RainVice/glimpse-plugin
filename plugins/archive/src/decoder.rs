@@ -706,7 +706,7 @@ fn read_single_compressed(probe: &FileProbe, label: &str, suffix: &str) -> Archi
 
 fn read_zip(probe: &FileProbe, cancel: &CancelToken) -> Result<(ArchiveScanResult, bool)> {
     let file = File::open(&probe.path)?;
-    let mut archive = zip::ZipArchive::new(file)?;
+    let mut archive = zip::ZipArchive::new(BufReader::with_capacity(64 * 1024, file))?;
     let total_entries = archive.len();
     let mut entries = Vec::with_capacity(total_entries.min(MAX_ARCHIVE_ENTRIES));
     let mut total_uncompressed = 0u64;
@@ -1170,7 +1170,7 @@ pub fn extract_archive_entry_to_temp(archive_path: &Path, entry_path: &str) -> R
     match kind {
         ArchiveKind::Zip => {
             let file = File::open(archive_path)?;
-            let mut archive = zip::ZipArchive::new(file)?;
+            let mut archive = zip::ZipArchive::new(BufReader::with_capacity(64 * 1024, file))?;
             let item = archive.by_name(entry_path)?;
             if item.is_dir() {
                 bail!("cannot preview directory entry");

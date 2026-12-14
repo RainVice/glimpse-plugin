@@ -1,5 +1,4 @@
-use std::io::Cursor;
-
+use glimpse_plugin_common::io::sniff_image_dimensions;
 use glimpse_plugin_sdk::ImageFormatKind;
 
 #[derive(Debug, Default)]
@@ -11,7 +10,8 @@ pub struct PostScriptInfo {
     pub bounding_box: Option<String>,
     pub pages: Option<String>,
     pub language_level: Option<String>,
-    pub preview_png: Option<(Vec<u8>, u32, u32)>,
+    /// Embedded DOS EPS TIFF preview bytes passed zero-transcode directly to GPUI `MediaStage`.
+    pub preview_image: Option<(Vec<u8>, u32, u32, ImageFormatKind)>,
 }
 
 pub fn parse_postscript(bytes: &[u8], ext: &str) -> PostScriptInfo {
@@ -42,16 +42,8 @@ pub fn parse_postscript(bytes: &[u8], ext: &str) -> PostScriptInfo {
             && tiff_off.saturating_add(tiff_len) <= bytes.len()
         {
             let tiff_bytes = &bytes[tiff_off..tiff_off + tiff_len];
-            if let Ok(img) = image::load_from_memory(tiff_bytes) {
-                let w = img.width();
-                let h = img.height();
-                let mut png_out = Vec::new();
-                if img
-                    .write_to(&mut Cursor::new(&mut png_out), image::ImageFormat::Png)
-                    .is_ok()
-                {
-                    info.preview_png = Some((png_out, w, h));
-                }
+            if let Some((w, h)) = sniff_image_dimensions(tiff_bytes) {
+                info.preview_image = Some((tiff_bytes.to_vec(), w, h, ImageFormatKind::Tiff));
             }
         }
     }
@@ -87,8 +79,4 @@ pub fn parse_postscript(bytes: &[u8], ext: &str) -> PostScriptInfo {
     }
 
     info
-}
-
-pub const fn png_format() -> ImageFormatKind {
-    ImageFormatKind::Png
 }
