@@ -373,11 +373,18 @@ fn build_book_view(
     }
 
     if chapter_count > 1 {
+        let ch_label = match locale {
+            Locale::ZhCn | Locale::ZhTw => {
+                format!("第 {}/{chapter_count} 章", data.active_chapter + 1)
+            }
+            Locale::Ja => format!("第{}/{chapter_count}章", data.active_chapter + 1),
+            Locale::En => format!("Ch {}/{chapter_count}", data.active_chapter + 1),
+        };
         view.header_items.push(pagination_header_stepper(
             "ebook-chapter",
             data.active_chapter,
             chapter_count,
-            format!("Ch {}/{chapter_count}", data.active_chapter + 1),
+            ch_label,
             "chapter",
             None,
         ));

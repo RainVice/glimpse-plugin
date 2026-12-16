@@ -80,7 +80,11 @@ pub fn open_sqlite(probe: &FileProbe, session: &DbSession, locale: Locale) -> Re
             );
             let mut view = PluginView::new("dev.glimpse.database", probe.file_name.clone(), body);
             view.title_icon = Some(IconToken::Table);
-            view.subtitle = Some(format!("Database · {}", format_bytes(probe.file_size)));
+            view.subtitle = Some(format!(
+                "{} · {}",
+                tr(locale, "数据库", "資料庫", "データベース", "Database"),
+                format_bytes(probe.file_size)
+            ));
             return Ok(view);
         }
     };
@@ -125,6 +129,7 @@ pub fn open_sqlite(probe: &FileProbe, session: &DbSession, locale: Locale) -> Re
         }
     }
 
+    let tables_unit = tr(locale, "张表", "張表", "テーブル", "tables");
     if tables.is_empty() {
         let body = notice_card(
             IconToken::Table,
@@ -147,7 +152,7 @@ pub fn open_sqlite(probe: &FileProbe, session: &DbSession, locale: Locale) -> Re
         let mut view = PluginView::new("dev.glimpse.database", probe.file_name.clone(), body);
         view.title_icon = Some(IconToken::Table);
         view.subtitle = Some(format!(
-            "SQLite · 0 tables · {}",
+            "SQLite · 0 {tables_unit} · {}",
             format_bytes(probe.file_size)
         ));
         return Ok(view);
@@ -185,12 +190,13 @@ pub fn open_sqlite(probe: &FileProbe, session: &DbSession, locale: Locale) -> Re
         build_data_tab(&conn, active_table, session, total_rows_est, locale)?
     };
 
+    let view_tag = tr(locale, "视图", "檢視", "ビュー", "view");
     let sidebar_items: Vec<ListItem> = tables
         .iter()
         .map(|t| {
             let selected = t.name == active_table.name;
             let label = if t.kind != "table" {
-                format!("{} [view]", t.name)
+                format!("{} [{view_tag}]", t.name)
             } else if let Some(n) = t.row_count {
                 if !eager_count_all && n > BOUNDED_COUNT_CAP {
                     format!("{} ({BOUNDED_COUNT_CAP}+)", t.name)
@@ -231,13 +237,19 @@ pub fn open_sqlite(probe: &FileProbe, session: &DbSession, locale: Locale) -> Re
     let format_label = match probe.extension.as_deref() {
         Some("gpkg") => "GeoPackage (SQLite)",
         Some("mbtiles") => "MBTiles (SQLite)",
-        _ => "SQLite Database",
+        _ => tr(
+            locale,
+            "SQLite 数据库",
+            "SQLite 資料庫",
+            "SQLite データベース",
+            "SQLite Database",
+        ),
     };
 
     let mut view = PluginView::new("dev.glimpse.database", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::Table);
     view.subtitle = Some(format!(
-        "{format_label} · {} · {} tables · {}",
+        "{format_label} · {} · {} {tables_unit} · {}",
         active_table.name,
         tables.len(),
         format_bytes(probe.file_size)
@@ -306,7 +318,8 @@ pub fn open_sqlite(probe: &FileProbe, session: &DbSession, locale: Locale) -> Re
     st_tbl.priority = 20;
     view.status_items.extend([st_fmt, st_tbl]);
     if let Some(cnt) = active_table.row_count {
-        let mut st_rows = StatusItem::left("db-rows", format!("{cnt} rows"));
+        let rows_unit = tr(locale, "行", "列", "行", "rows");
+        let mut st_rows = StatusItem::left("db-rows", format!("{cnt} {rows_unit}"));
         st_rows.priority = 30;
         view.status_items.push(st_rows);
     }
@@ -336,7 +349,10 @@ pub fn open_sqlite(probe: &FileProbe, session: &DbSession, locale: Locale) -> Re
             ),
             (
                 "SQLite".to_string(),
-                format!("v{sqlite_ver} (page {page_size_db} B)"),
+                format!(
+                    "v{sqlite_ver} ({} {page_size_db} B)",
+                    tr(locale, "页大小", "頁大小", "ページ", "page")
+                ),
             ),
             (
                 tr(
@@ -431,7 +447,14 @@ fn build_data_tab(
         let cur_page = session.page.min(total_pages.saturating_sub(1));
         let start = cur_page * PAGE_SIZE;
         all_rows = matched.into_iter().skip(start).take(PAGE_SIZE).collect();
-        (cur_page, total_pages, format!("{total_matched} matches"))
+        (
+            cur_page,
+            total_pages,
+            format!(
+                "{total_matched} {}",
+                tr(locale, "条匹配", "筆相符", "件一致", "matches")
+            ),
+        )
     };
 
     let columns: Vec<GridColumn> = col_names
@@ -613,7 +636,7 @@ fn build_schema_tab(conn: &Connection, table: &TableMeta, locale: Locale) -> Res
         },
         GridColumn {
             id: "null".into(),
-            label: "Null".into(),
+            label: tr(locale, "可空", "可空", "Null", "Null").into(),
             width_weight: 0.8,
             min_width: 84.0,
             max_width: None,
@@ -631,7 +654,7 @@ fn build_schema_tab(conn: &Connection, table: &TableMeta, locale: Locale) -> Res
         },
         GridColumn {
             id: "pk".into(),
-            label: "PK".into(),
+            label: tr(locale, "主键", "主鍵", "主キー", "PK").into(),
             width_weight: 0.6,
             min_width: 64.0,
             max_width: None,

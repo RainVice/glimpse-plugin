@@ -409,9 +409,10 @@ blockquote { border-left: 3px solid var(--border); margin: 8px 0; padding-left: 
     let mut view = PluginView::new("dev.glimpse.mail", subject.clone(), body);
     view.title_icon = Some(IconToken::File);
     view.subtitle = Some(format!(
-        "{} · {} attachments · {}",
+        "{} · {} {} · {}",
         email.format_label,
         email.attachments.len(),
+        tr(locale, "个附件", "個附件", "件の添付", "attachments"),
         format_bytes(probe.file_size)
     ));
     view.session_state = serde_json::to_string(session).ok();

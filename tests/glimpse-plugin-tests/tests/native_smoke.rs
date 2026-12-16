@@ -492,5 +492,59 @@ fn loads_and_executes_all_13_v2_native_plugins_with_capability_bus_end_to_end() 
         }
     ));
 
+    // 13. Localized zh-CN smoke check across compiled native plugins
+    let zh_ctx = RenderContext {
+        locale: "zh-CN".to_string(),
+        ..RenderContext::default()
+    };
+    let (_, m3d_zh) = registry
+        .open_with_fallback(&host, &stl_path, 4, &zh_ctx, &cancel)
+        .unwrap();
+    assert!(
+        m3d_zh
+            .subtitle
+            .as_deref()
+            .unwrap_or("")
+            .contains("1 三角面"),
+        "expected zh-CN triangle suffix, got {:?}",
+        m3d_zh.subtitle
+    );
+    assert!(
+        m3d_zh.header_items.iter().any(|h| matches!(
+            h,
+            HeaderItem::Button { id, tooltip: Some(tip), .. }
+                if id == "m3d-wire" && tip.contains("线框")
+        )),
+        "expected zh-CN tooltip on m3d-wire"
+    );
+    let (_, db_zh) = registry
+        .open_with_fallback(&host, &db_path, 4, &zh_ctx, &cancel)
+        .unwrap();
+    assert!(
+        db_zh.subtitle.as_deref().unwrap_or("").contains("张表"),
+        "expected zh-CN table count, got {:?}",
+        db_zh.subtitle
+    );
+    let (_, util_zh) = registry
+        .open_with_fallback(&host, &srt_path, 4, &zh_ctx, &cancel)
+        .unwrap();
+    assert!(
+        util_zh
+            .subtitle
+            .as_deref()
+            .unwrap_or("")
+            .contains("1 条字幕"),
+        "expected zh-CN subtitle cue suffix, got {:?}",
+        util_zh.subtitle
+    );
+    let (_, bin_zh) = registry
+        .open_with_fallback(&host, &wasm_path, 4, &zh_ctx, &cancel)
+        .unwrap();
+    assert!(
+        bin_zh.subtitle.as_deref().unwrap_or("").contains("个节区"),
+        "expected zh-CN binary section suffix, got {:?}",
+        bin_zh.subtitle
+    );
+
     let _ = fs::remove_dir_all(&tmp);
 }

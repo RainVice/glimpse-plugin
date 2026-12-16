@@ -113,13 +113,20 @@ canvas { display: block; width: 100%; height: 100%; }
         "Drag: Orbit · Scroll: Zoom · Right-Drag: Pan · W: Wireframe · G: Grid · R: Reset",
     );
 
+    let loading_text = tr(
+        locale,
+        "正在加载 3D 场景…",
+        "正在載入 3D 場景…",
+        "3D シーンを読み込み中…",
+        "Loading 3D scene…",
+    );
     let body_html = format!(
         r#"<div id="viewport">
   <div class="hud-bar">
     <span id="hud" class="pill">{}</span>
     <span id="anim-pill" class="pill"></span>
   </div>
-  <div id="status">Loading 3D scene…</div>
+  <div id="status">{loading_text}</div>
   <div id="err"></div>
   <div class="hint">{hint_text}</div>
 </div>"#,
@@ -177,12 +184,14 @@ window.__glimpseSaveScreenshot = function() {{
         wait_ipc_ready: true,
     };
 
+    let tris_unit = tr(locale, "三角面", "三角面", "三角", "tris");
+    let anims_unit = tr(locale, "个动画", "個動畫", "アニメ", "anims");
     let mut sub_parts = vec![meta.format_label.clone()];
     if let Some(t) = meta.triangles {
-        sub_parts.push(format!("{t} tris"));
+        sub_parts.push(format!("{t} {tris_unit}"));
     }
     if !meta.animations.is_empty() {
-        sub_parts.push(format!("{} anims", meta.animations.len()));
+        sub_parts.push(format!("{} {anims_unit}", meta.animations.len()));
     }
     sub_parts.push(format_bytes(probe.file_size));
 
@@ -201,7 +210,16 @@ window.__glimpseSaveScreenshot = function() {{
         id: "m3d-wire".to_string(),
         icon: Some(IconToken::Grid2x2),
         label: Some(tr(locale, "线框", "線框", "ワイヤー", "Wireframe").to_string()),
-        tooltip: Some("Toggle Wireframe (W)".to_string()),
+        tooltip: Some(
+            tr(
+                locale,
+                "切换线框模式 (W)",
+                "切換線框模式 (W)",
+                "ワイヤーフレーム切替 (W)",
+                "Toggle Wireframe (W)",
+            )
+            .to_string(),
+        ),
         active: false,
         primary: false,
         disabled: false,
@@ -212,7 +230,16 @@ window.__glimpseSaveScreenshot = function() {{
         id: "m3d-grid".to_string(),
         icon: Some(IconToken::LayoutGrid),
         label: Some(tr(locale, "网格", "網格", "グリッド", "Grid").to_string()),
-        tooltip: Some("Toggle Ground Grid (G)".to_string()),
+        tooltip: Some(
+            tr(
+                locale,
+                "切换地面网格 (G)",
+                "切換地面網格 (G)",
+                "グリッド切替 (G)",
+                "Toggle Ground Grid (G)",
+            )
+            .to_string(),
+        ),
         active: false,
         primary: false,
         disabled: false,
@@ -237,7 +264,16 @@ window.__glimpseSaveScreenshot = function() {{
             id: "m3d-play".to_string(),
             icon: Some(IconToken::Play),
             label: Some(tr(locale, "动画", "動畫", "再生", "Anim").to_string()),
-            tooltip: Some("Play / Pause Animation (Space)".to_string()),
+            tooltip: Some(
+                tr(
+                    locale,
+                    "播放 / 暂停动画 (Space)",
+                    "播放 / 暫停動畫 (Space)",
+                    "アニメーション再生 / 一時停止 (Space)",
+                    "Play / Pause Animation (Space)",
+                )
+                .to_string(),
+            ),
             active: false,
             primary: false,
             disabled: false,
@@ -248,7 +284,13 @@ window.__glimpseSaveScreenshot = function() {{
             view.header_items.push(HeaderItem::icon_btn(
                 "m3d-next",
                 IconToken::ChevronRight,
-                "Next Animation Clip",
+                tr(
+                    locale,
+                    "下一个动画片段",
+                    "下一個動畫片段",
+                    "次のアニメーションクリップ",
+                    "Next Animation Clip",
+                ),
                 false,
                 eval("window.__glimpse3d && window.__glimpse3d.nextClip()"),
             ));
@@ -270,7 +312,13 @@ window.__glimpseSaveScreenshot = function() {{
     view.header_items.push(HeaderItem::icon_btn(
         "m3d-reset",
         IconToken::Refresh,
-        "Reset Camera (R)",
+        tr(
+            locale,
+            "重置视角 (R)",
+            "重設視角 (R)",
+            "カメラをリセット (R)",
+            "Reset Camera (R)",
+        ),
         false,
         eval("window.__glimpse3d && window.__glimpse3d.resetCamera()"),
     ));
@@ -289,7 +337,8 @@ fn populate_common_chrome(
     st_fmt.priority = 10;
     view.status_items.push(st_fmt);
     if let Some(tris) = meta.triangles {
-        let mut st_tris = StatusItem::left("m3d-tris", format!("{tris} tris"));
+        let tris_unit = tr(locale, "三角面", "三角面", "三角", "tris");
+        let mut st_tris = StatusItem::left("m3d-tris", format!("{tris} {tris_unit}"));
         st_tris.priority = 20;
         view.status_items.push(st_tris);
     }

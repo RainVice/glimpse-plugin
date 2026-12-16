@@ -73,7 +73,11 @@ pub fn open_comic(
             );
             let mut view = PluginView::new("dev.glimpse.ebook", probe.file_name.clone(), body);
             view.title_icon = Some(IconToken::Image);
-            view.subtitle = Some(format!("CBR Comic · {}", format_bytes(probe.file_size)));
+            view.subtitle = Some(format!(
+                "{} · {}",
+                tr(locale, "CBR 漫画", "CBR 漫畫", "CBR コミック", "CBR Comic"),
+                format_bytes(probe.file_size)
+            ));
             return Ok(view);
         }
         _ => anyhow::bail!("unsupported comic archive `.{ext}`"),

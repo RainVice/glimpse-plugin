@@ -149,8 +149,20 @@ fn render_exec_view(
                 })
                 .collect();
             let cols = vec![
-                col("lib", "Library", 1.5, 160.0, TableAlignment::Left),
-                col("sym", "Symbol", 2.5, 200.0, TableAlignment::Left),
+                col(
+                    "lib",
+                    tr(locale, "依赖库", "相依函式庫", "ライブラリ", "Library"),
+                    1.5,
+                    160.0,
+                    TableAlignment::Left,
+                ),
+                col(
+                    "sym",
+                    tr(locale, "符号名", "符號名稱", "シンボル", "Symbol"),
+                    2.5,
+                    200.0,
+                    TableAlignment::Left,
+                ),
             ];
             let rows = filtered
                 .iter()
@@ -181,7 +193,19 @@ fn render_exec_view(
                 .collect();
             let cols = vec![
                 col("idx", "#", 0.4, 52.0, TableAlignment::Right),
-                col("sym", "Exported Symbol", 3.5, 260.0, TableAlignment::Left),
+                col(
+                    "sym",
+                    tr(
+                        locale,
+                        "导出符号",
+                        "匯出符號",
+                        "エクスポートシンボル",
+                        "Exported Symbol",
+                    ),
+                    3.5,
+                    260.0,
+                    TableAlignment::Left,
+                ),
             ];
             let rows = filtered
                 .iter()
@@ -215,11 +239,47 @@ fn render_exec_view(
                 .filter(|s| needle.is_empty() || s.name.to_ascii_lowercase().contains(&needle))
                 .collect();
             let cols = vec![
-                col("name", "Section", 1.8, 130.0, TableAlignment::Left),
-                col("vaddr", "Virtual Addr", 1.2, 110.0, TableAlignment::Left),
-                col("vsize", "Virtual Size", 1.0, 96.0, TableAlignment::Right),
-                col("raw", "Raw Size", 1.0, 96.0, TableAlignment::Right),
-                col("flags", "Flags", 0.8, 72.0, TableAlignment::Center),
+                col(
+                    "name",
+                    tr(locale, "节区", "區段", "セクション", "Section"),
+                    1.8,
+                    130.0,
+                    TableAlignment::Left,
+                ),
+                col(
+                    "vaddr",
+                    tr(
+                        locale,
+                        "虚拟地址",
+                        "虛擬位址",
+                        "仮想アドレス",
+                        "Virtual Addr",
+                    ),
+                    1.2,
+                    110.0,
+                    TableAlignment::Left,
+                ),
+                col(
+                    "vsize",
+                    tr(locale, "虚拟大小", "虛擬大小", "仮想サイズ", "Virtual Size"),
+                    1.0,
+                    96.0,
+                    TableAlignment::Right,
+                ),
+                col(
+                    "raw",
+                    tr(locale, "原始大小", "原始大小", "生サイズ", "Raw Size"),
+                    1.0,
+                    96.0,
+                    TableAlignment::Right,
+                ),
+                col(
+                    "flags",
+                    tr(locale, "属性标志", "屬性旗標", "フラグ", "Flags"),
+                    0.8,
+                    72.0,
+                    TableAlignment::Center,
+                ),
             ];
             let rows = filtered
                 .iter()
@@ -321,13 +381,18 @@ fn render_exec_view(
         ],
     };
 
+    let sections_lbl = tr(locale, "节区", "區段", "セクション", "Sections");
+    let imports_lbl = tr(locale, "导入", "匯入", "インポート", "Imports");
+    let exports_lbl = tr(locale, "导出", "匯出", "エクスポート", "Exports");
+
     let mut view = PluginView::new("dev.glimpse.binary", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::Code);
     view.subtitle = Some(format!(
-        "{} · {} · {} sections · {}",
+        "{} · {} · {} {} · {}",
         info.format,
         info.arch,
         info.sections.len(),
+        tr(locale, "个节区", "個區段", "セクション", "sections"),
         format_bytes(probe.file_size)
     ));
     view.session_state = serde_json::to_string(session).ok();
@@ -335,7 +400,7 @@ fn render_exec_view(
     let mut options = vec![SegmentOption {
         value: "sections".into(),
         icon: Some(IconToken::Table),
-        label: format!("Sections ({})", info.sections.len()),
+        label: format!("{sections_lbl} ({})", info.sections.len()),
         tooltip: None,
         action: EventTarget::plugin_with("tab", "sections"),
     }];
@@ -343,7 +408,7 @@ fn render_exec_view(
         options.push(SegmentOption {
             value: "imports".into(),
             icon: Some(IconToken::Download),
-            label: format!("Imports ({})", info.imports.len()),
+            label: format!("{imports_lbl} ({})", info.imports.len()),
             tooltip: None,
             action: EventTarget::plugin_with("tab", "imports"),
         });
@@ -352,7 +417,7 @@ fn render_exec_view(
         options.push(SegmentOption {
             value: "exports".into(),
             icon: Some(IconToken::ExternalLink),
-            label: format!("Exports ({})", info.exports.len()),
+            label: format!("{exports_lbl} ({})", info.exports.len()),
             tooltip: None,
             action: EventTarget::plugin_with("tab", "exports"),
         });
@@ -376,18 +441,34 @@ fn render_exec_view(
             common_str(locale, CommonKey::Format).to_string(),
             info.format,
         ),
-        ("Architecture".to_string(), info.arch),
-        ("Entry Point".to_string(), info.entry_point),
-        ("Sections".to_string(), info.sections.len().to_string()),
-        ("Imports".to_string(), info.imports.len().to_string()),
-        ("Exports".to_string(), info.exports.len().to_string()),
+        (
+            tr(locale, "架构", "架構", "アーキテクチャ", "Architecture").to_string(),
+            info.arch,
+        ),
+        (
+            tr(
+                locale,
+                "入口点",
+                "進入點",
+                "エントリポイント",
+                "Entry Point",
+            )
+            .to_string(),
+            info.entry_point,
+        ),
+        (sections_lbl.to_string(), info.sections.len().to_string()),
+        (imports_lbl.to_string(), info.imports.len().to_string()),
+        (exports_lbl.to_string(), info.exports.len().to_string()),
         (
             common_str(locale, CommonKey::FileSize).to_string(),
             format_bytes(probe.file_size),
         ),
     ];
     if !info.security_flags.is_empty() {
-        kv.push(("Security".to_string(), info.security_flags.join(", ")));
+        kv.push((
+            tr(locale, "安全特性", "安全特性", "セキュリティ", "Security").to_string(),
+            info.security_flags.join(", "),
+        ));
     }
     kv.extend(info.details);
     view.inspector_sections.push(kv_section(
@@ -412,7 +493,7 @@ fn render_certificate_view(
     ext: &str,
     locale: Locale,
 ) -> Result<PluginView> {
-    let bundle = match cert::parse_cert_or_profile(bytes, ext) {
+    let bundle = match cert::parse_cert_or_profile(bytes, ext, locale) {
         Ok(b) => b,
         Err(err) => {
             let body = notice_card(
@@ -459,7 +540,24 @@ fn render_certificate_view(
                 tone: c.status_tone,
             },
             UiNode::Badge {
-                text: if c.is_ca { "CA" } else { "Leaf / End-Entity" }.to_string(),
+                text: if c.is_ca {
+                    tr(
+                        locale,
+                        "CA 根/中间证书",
+                        "CA 根/中繼憑證",
+                        "CA 証明書",
+                        "CA",
+                    )
+                } else {
+                    tr(
+                        locale,
+                        "终端实体证书",
+                        "終端實體憑證",
+                        "エンドエンティティ証明書",
+                        "Leaf / End-Entity",
+                    )
+                }
+                .to_string(),
                 tone: UiTone::Muted,
             },
         ];
@@ -467,24 +565,59 @@ fn render_certificate_view(
             badges.insert(
                 0,
                 UiNode::Badge {
-                    text: format!("Cert #{}/{}", idx + 1, bundle.certs.len()),
+                    text: format!(
+                        "{} #{}/{}",
+                        tr(locale, "证书", "憑證", "証明書", "Cert"),
+                        idx + 1,
+                        bundle.certs.len()
+                    ),
                     tone: UiTone::Default,
                 },
             );
         }
         let mut rows = vec![
             UiNode::row(8.0, badges),
-            kv_row("Subject", &c.subject),
-            kv_row("Issuer", &c.issuer),
-            kv_row("Not Before", &c.not_before),
-            kv_row("Not After", &c.not_after),
-            kv_row("Serial", &c.serial),
-            kv_row("Public Key", &c.pubkey_info),
-            kv_row("Signature", &c.sig_alg),
+            kv_row(
+                tr(locale, "使用者", "主體", "サブジェクト", "Subject"),
+                &c.subject,
+            ),
+            kv_row(
+                tr(locale, "颁发者", "簽發者", "発行者", "Issuer"),
+                &c.issuer,
+            ),
+            kv_row(
+                tr(locale, "生效时间", "生效時間", "有効開始", "Not Before"),
+                &c.not_before,
+            ),
+            kv_row(
+                tr(locale, "过期时间", "過期時間", "有効期限", "Not After"),
+                &c.not_after,
+            ),
+            kv_row(
+                tr(locale, "序列号", "序號", "シリアル番号", "Serial"),
+                &c.serial,
+            ),
+            kv_row(
+                tr(locale, "公钥", "公鑰", "公開鍵", "Public Key"),
+                &c.pubkey_info,
+            ),
+            kv_row(
+                tr(
+                    locale,
+                    "签名算法",
+                    "簽章演算法",
+                    "署名アルゴリズム",
+                    "Signature",
+                ),
+                &c.sig_alg,
+            ),
             kv_row("SHA-256", &c.sha256_fp),
         ];
         if !c.sans.is_empty() {
-            rows.push(kv_row("SANs", &c.sans.join(", ")));
+            rows.push(kv_row(
+                tr(locale, "备用名称 (SAN)", "備用名稱 (SAN)", "SANs", "SANs"),
+                &c.sans.join(", "),
+            ));
         }
         cards.push(card_box(rows));
     }
@@ -542,7 +675,10 @@ fn render_certificate_view(
         ),
     ];
     if let Some(first) = bundle.certs.first() {
-        kv.push(("Status".to_string(), first.status_label.clone()));
+        kv.push((
+            tr(locale, "状态", "狀態", "状態", "Status").to_string(),
+            first.status_label.clone(),
+        ));
         kv.push(("SHA-256".to_string(), first.sha256_fp.clone()));
     }
     kv.extend(bundle.extra_fields);
@@ -573,7 +709,13 @@ fn render_dump_view(
         Err(err) => {
             let body = notice_card(
                 IconToken::Info,
-                "Invalid Crash Dump",
+                tr(
+                    locale,
+                    "无效的崩溃转储文件",
+                    "無效的當機傾印檔案",
+                    "無効なクラッシュダンプ",
+                    "Invalid Crash Dump",
+                ),
                 format!("{err}"),
                 UiTone::Warning,
             );
@@ -591,10 +733,40 @@ fn render_dump_view(
         .collect();
 
     let columns = vec![
-        col("mod", "Loaded Module", 2.8, 220.0, TableAlignment::Left),
-        col("base", "Base Address", 1.4, 140.0, TableAlignment::Left),
-        col("size", "Size", 0.9, 88.0, TableAlignment::Right),
-        col("ver", "Version", 1.1, 110.0, TableAlignment::Left),
+        col(
+            "mod",
+            tr(
+                locale,
+                "已加载模块",
+                "已載入模組",
+                "モジュール",
+                "Loaded Module",
+            ),
+            2.8,
+            220.0,
+            TableAlignment::Left,
+        ),
+        col(
+            "base",
+            tr(locale, "基址", "基底位址", "ベースアドレス", "Base Address"),
+            1.4,
+            140.0,
+            TableAlignment::Left,
+        ),
+        col(
+            "size",
+            tr(locale, "大小", "大小", "サイズ", "Size"),
+            0.9,
+            88.0,
+            TableAlignment::Right,
+        ),
+        col(
+            "ver",
+            tr(locale, "版本", "版本", "バージョン", "Version"),
+            1.1,
+            110.0,
+            TableAlignment::Left,
+        ),
     ];
     let rows: Vec<GridRow> = filtered
         .iter()
@@ -639,6 +811,7 @@ fn render_dump_view(
         });
     }
 
+    let modules_unit = tr(locale, "个模块", "個模組", "モジュール", "modules");
     let body = UiNode::Stack {
         direction: Direction::Column,
         gap: 0.0,
@@ -669,7 +842,11 @@ fn render_dump_view(
                 session.filter.clone(),
                 common_str(locale, CommonKey::FilterPlaceholder),
                 "filter",
-                Some(format!("{}/{} modules", filtered.len(), info.modules.len())),
+                Some(format!(
+                    "{}/{} {modules_unit}",
+                    filtered.len(),
+                    info.modules.len()
+                )),
             ),
             UiNode::DataGrid {
                 id: "dmp-modules".to_string(),
@@ -681,7 +858,16 @@ fn render_dump_view(
                 compact: false,
                 show_header: true,
                 on_sort: None,
-                empty_message: Some("No loaded modules".to_string()),
+                empty_message: Some(
+                    tr(
+                        locale,
+                        "无已加载模块",
+                        "無已載入模組",
+                        "読み込まれたモジュールはありません",
+                        "No loaded modules",
+                    )
+                    .to_string(),
+                ),
             },
         ],
     };
@@ -689,7 +875,7 @@ fn render_dump_view(
     let mut view = PluginView::new("dev.glimpse.binary", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::Code);
     view.subtitle = Some(format!(
-        "Minidump · {} · {} modules · {}",
+        "Minidump · {} · {} {modules_unit} · {}",
         info.architecture,
         info.modules.len(),
         format_bytes(probe.file_size)
@@ -698,28 +884,69 @@ fn render_dump_view(
 
     let mut kv = vec![
         (
-            "Format".to_string(),
+            common_str(locale, CommonKey::Format).to_string(),
             format!("Windows Minidump ({})", info.version),
         ),
-        ("Architecture".to_string(), info.architecture),
-        ("OS".to_string(), info.os_version),
-        ("Streams".to_string(), info.stream_count.to_string()),
-        ("Modules".to_string(), info.modules.len().to_string()),
+        (
+            tr(locale, "架构", "架構", "アーキテクチャ", "Architecture").to_string(),
+            info.architecture,
+        ),
+        (
+            tr(locale, "操作系统", "作業系統", "OS", "OS").to_string(),
+            info.os_version,
+        ),
+        (
+            tr(locale, "数据流数", "串流數", "ストリーム数", "Streams").to_string(),
+            info.stream_count.to_string(),
+        ),
+        (
+            tr(locale, "模块数", "模組數", "モジュール数", "Modules").to_string(),
+            info.modules.len().to_string(),
+        ),
     ];
     if info.processors > 0 {
-        kv.push(("CPUs".to_string(), info.processors.to_string()));
+        kv.push((
+            tr(locale, "CPU 核心数", "CPU 核心數", "CPU 数", "CPUs").to_string(),
+            info.processors.to_string(),
+        ));
     }
     if let Some(t) = info.thread_count {
-        kv.push(("Threads".to_string(), t.to_string()));
+        kv.push((
+            tr(locale, "线程数", "執行緒數", "スレッド数", "Threads").to_string(),
+            t.to_string(),
+        ));
     }
     if let Some(ec) = info.exception_code {
-        kv.push(("Exception".to_string(), ec));
+        kv.push((
+            tr(locale, "异常代码", "例外代碼", "例外コード", "Exception").to_string(),
+            ec,
+        ));
     }
     if let Some(ea) = info.exception_addr {
-        kv.push(("Fault Address".to_string(), ea));
+        kv.push((
+            tr(
+                locale,
+                "异常地址",
+                "例外位址",
+                "例外アドレス",
+                "Fault Address",
+            )
+            .to_string(),
+            ea,
+        ));
     }
-    view.inspector_sections
-        .push(kv_section("dmp-meta", "Crash Dump", 20, kv));
+    view.inspector_sections.push(kv_section(
+        "dmp-meta",
+        tr(
+            locale,
+            "崩溃转储",
+            "當機傾印",
+            "クラッシュダンプ",
+            "Crash Dump",
+        ),
+        20,
+        kv,
+    ));
 
     Ok(view)
 }

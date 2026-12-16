@@ -145,10 +145,14 @@ pub fn open_parquet(probe: &FileProbe, locale: Locale) -> Result<PluginView> {
         ),
     };
 
+    let rows_u = tr(locale, "行", "列", "行", "rows");
+    let cols_u = tr(locale, "列", "欄", "列", "cols");
+    let groups_u = tr(locale, "行组", "列群組", "グループ", "groups");
+
     let mut view = PluginView::new("dev.glimpse.database", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::Table);
     view.subtitle = Some(format!(
-        "Apache Parquet v{} · {} rows · {} cols · {} groups · {}",
+        "Apache Parquet v{} · {} {rows_u} · {} {cols_u} · {} {groups_u} · {}",
         meta.version,
         meta.num_rows,
         leaf_cols.len(),
@@ -158,9 +162,9 @@ pub fn open_parquet(probe: &FileProbe, locale: Locale) -> Result<PluginView> {
 
     let mut st_fmt = StatusItem::left("pq-fmt", format!("Parquet v{}", meta.version));
     st_fmt.priority = 10;
-    let mut st_rows = StatusItem::left("pq-rows", format!("{} rows", meta.num_rows));
+    let mut st_rows = StatusItem::left("pq-rows", format!("{} {rows_u}", meta.num_rows));
     st_rows.priority = 20;
-    let mut st_cols = StatusItem::left("pq-cols", format!("{} cols", leaf_cols.len()));
+    let mut st_cols = StatusItem::left("pq-cols", format!("{} {cols_u}", leaf_cols.len()));
     st_cols.priority = 30;
     view.status_items.extend([st_fmt, st_rows, st_cols]);
 
@@ -205,8 +209,18 @@ pub fn open_parquet(probe: &FileProbe, locale: Locale) -> Result<PluginView> {
             creator,
         ));
     }
-    view.inspector_sections
-        .push(kv_section("parquet-meta", "Parquet Metadata", 20, kv));
+    view.inspector_sections.push(kv_section(
+        "parquet-meta",
+        tr(
+            locale,
+            "Parquet 元数据",
+            "Parquet 中繼資料",
+            "Parquet メタデータ",
+            "Parquet Metadata",
+        ),
+        20,
+        kv,
+    ));
 
     Ok(view)
 }

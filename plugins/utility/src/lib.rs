@@ -82,7 +82,13 @@ fn render_torrent(
         Err(err) => {
             let body = notice_card(
                 IconToken::Info,
-                "Invalid Torrent File",
+                tr(
+                    locale,
+                    "无效的种子文件",
+                    "無效的種子檔案",
+                    "無効な Torrent ファイル",
+                    "Invalid Torrent File",
+                ),
                 format!("{err}"),
                 UiTone::Warning,
             );
@@ -135,19 +141,20 @@ fn render_torrent(
         })
         .collect();
 
+    let files_unit = tr(locale, "个文件", "個檔案", "ファイル", "files");
     let mut badges = vec![
         UiNode::Badge {
             text: format!("BitTorrent · {}", format_bytes(info.total_size)),
             tone: UiTone::Accent,
         },
         UiNode::Badge {
-            text: format!("{} files", info.files.len()),
+            text: format!("{} {files_unit}", info.files.len()),
             tone: UiTone::Default,
         },
     ];
     if info.is_private {
         badges.push(UiNode::Badge {
-            text: "Private".to_string(),
+            text: tr(locale, "私有种子", "私有種子", "プライベート", "Private").to_string(),
             tone: UiTone::Warning,
         });
     }
@@ -202,7 +209,7 @@ fn render_torrent(
     let mut view = PluginView::new("dev.glimpse.utility", info.name.clone(), body);
     view.title_icon = Some(IconToken::Download);
     view.subtitle = Some(format!(
-        "BitTorrent · {} · {} files · {}",
+        "BitTorrent · {} · {} {files_unit} · {}",
         format_bytes(info.total_size),
         info.files.len(),
         &info.info_hash[..12.min(info.info_hash.len())]
@@ -259,29 +266,65 @@ fn render_torrent(
     st.priority = 10;
     view.status_items.push(st);
 
+    let pieces_unit = tr(locale, "块", "塊", "ピース", "pieces");
     let mut kv = vec![
-        ("Name".to_string(), info.name),
-        ("InfoHash (SHA-1)".to_string(), info.info_hash),
-        ("Total Size".to_string(), format_bytes(info.total_size)),
-        ("Files".to_string(), info.files.len().to_string()),
         (
-            "Piece Size".to_string(),
+            tr(locale, "名称", "名稱", "名前", "Name").to_string(),
+            info.name,
+        ),
+        ("InfoHash (SHA-1)".to_string(), info.info_hash),
+        (
+            tr(locale, "总大小", "總大小", "合計サイズ", "Total Size").to_string(),
+            format_bytes(info.total_size),
+        ),
+        (
+            tr(locale, "文件数", "檔案數", "ファイル数", "Files").to_string(),
+            info.files.len().to_string(),
+        ),
+        (
+            tr(locale, "分块大小", "分塊大小", "ピースサイズ", "Piece Size").to_string(),
             format!(
-                "{} × {} pieces",
+                "{} × {} {pieces_unit}",
                 format_bytes(info.piece_length),
                 info.piece_count
             ),
         ),
-        ("Trackers".to_string(), info.trackers.len().to_string()),
+        (
+            tr(
+                locale,
+                "Tracker 服务器",
+                "Tracker 伺服器",
+                "トラッカー",
+                "Trackers",
+            )
+            .to_string(),
+            info.trackers.len().to_string(),
+        ),
     ];
     if let Some(c) = info.comment {
-        kv.push(("Comment".to_string(), c));
+        kv.push((
+            tr(locale, "备注", "備註", "コメント", "Comment").to_string(),
+            c,
+        ));
     }
     if let Some(cb) = info.created_by {
-        kv.push(("Created By".to_string(), cb));
+        kv.push((
+            tr(locale, "创建工具", "建立工具", "作成ツール", "Created By").to_string(),
+            cb,
+        ));
     }
-    view.inspector_sections
-        .push(kv_section("tor-meta", "BitTorrent Info", 20, kv));
+    view.inspector_sections.push(kv_section(
+        "tor-meta",
+        tr(
+            locale,
+            "BitTorrent 信息",
+            "BitTorrent 資訊",
+            "BitTorrent 情報",
+            "BitTorrent Info",
+        ),
+        20,
+        kv,
+    ));
 
     Ok(view)
 }
@@ -374,6 +417,7 @@ fn render_subtitles(
         .collect::<Vec<_>>()
         .join("\n");
 
+    let cues_unit = tr(locale, "条字幕", "條字幕", "件の字幕", "cues");
     let body = UiNode::Stack {
         direction: Direction::Column,
         gap: 0.0,
@@ -391,7 +435,7 @@ fn render_subtitles(
                 session.filter.clone(),
                 common_str(locale, CommonKey::FilterPlaceholder),
                 "filter",
-                Some(format!("{}/{} cues", filtered.len(), cues.len())),
+                Some(format!("{}/{} {cues_unit}", filtered.len(), cues.len())),
             ),
             UiNode::DataGrid {
                 id: "sub-grid".to_string(),
@@ -411,7 +455,7 @@ fn render_subtitles(
     let mut view = PluginView::new("dev.glimpse.utility", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::Type);
     view.subtitle = Some(format!(
-        "{format_label} · {} cues · {encoding} · {}",
+        "{format_label} · {} {cues_unit} · {encoding} · {}",
         cues.len(),
         format_bytes(probe.file_size)
     ));
@@ -421,7 +465,7 @@ fn render_subtitles(
         toast: None,
     });
 
-    let mut st = StatusItem::left("sub-cnt", format!("{} cues", cues.len()));
+    let mut st = StatusItem::left("sub-cnt", format!("{} {cues_unit}", cues.len()));
     st.priority = 10;
     view.status_items.push(st);
     if !last_ts.is_empty() {
@@ -439,8 +483,21 @@ fn render_subtitles(
                 common_str(locale, CommonKey::Format).to_string(),
                 format_label.to_string(),
             ),
-            ("Cues".to_string(), cues.len().to_string()),
-            ("End Timestamp".to_string(), last_ts),
+            (
+                tr(locale, "字幕条数", "字幕條數", "字幕数", "Cues").to_string(),
+                cues.len().to_string(),
+            ),
+            (
+                tr(
+                    locale,
+                    "结束时间",
+                    "結束時間",
+                    "終了タイムスタンプ",
+                    "End Timestamp",
+                )
+                .to_string(),
+                last_ts,
+            ),
             (
                 common_str(locale, CommonKey::Encoding).to_string(),
                 encoding.to_string(),
@@ -458,9 +515,27 @@ fn render_subtitles(
 fn render_pim(probe: &FileProbe, bytes: &[u8], ext: &str, locale: Locale) -> Result<PluginView> {
     let (raw, _) = decode_text_auto(bytes);
     let (format_label, cards) = if ext == "ics" {
-        ("iCalendar (ICS)", pim::parse_ics(&raw))
+        (
+            tr(
+                locale,
+                "iCalendar 日历 (ICS)",
+                "iCalendar 行事曆 (ICS)",
+                "iCalendar カレンダー (ICS)",
+                "iCalendar (ICS)",
+            ),
+            pim::parse_ics(&raw),
+        )
     } else {
-        ("vCard Contact (VCF)", pim::parse_vcf(&raw))
+        (
+            tr(
+                locale,
+                "vCard 联系人 (VCF)",
+                "vCard 聯絡人 (VCF)",
+                "vCard 連絡先 (VCF)",
+                "vCard Contact (VCF)",
+            ),
+            pim::parse_vcf(&raw),
+        )
     };
 
     let mut card_nodes = Vec::new();
@@ -569,10 +644,11 @@ fn render_pim(probe: &FileProbe, bytes: &[u8], ext: &str, locale: Locale) -> Res
         }
     };
 
+    let entries_unit = tr(locale, "条记录", "筆記錄", "件", "entries");
     let mut view = PluginView::new("dev.glimpse.utility", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::File);
     view.subtitle = Some(format!(
-        "{format_label} · {} entries · {}",
+        "{format_label} · {} {entries_unit} · {}",
         cards.len(),
         format_bytes(probe.file_size)
     ));
@@ -589,7 +665,10 @@ fn render_pim(probe: &FileProbe, bytes: &[u8], ext: &str, locale: Locale) -> Res
                 common_str(locale, CommonKey::Format).to_string(),
                 format_label.to_string(),
             ),
-            ("Entries".to_string(), cards.len().to_string()),
+            (
+                tr(locale, "条目数", "項目數", "件数", "Entries").to_string(),
+                cards.len().to_string(),
+            ),
             (
                 common_str(locale, CommonKey::FileSize).to_string(),
                 format_bytes(probe.file_size),
@@ -660,25 +739,64 @@ fn render_postscript(
         ),
     ];
     if let Some(t) = info.title {
-        kv.push(("Title".to_string(), t));
+        kv.push((
+            tr(locale, "标题", "標題", "タイトル", "Title").to_string(),
+            t,
+        ));
     }
     if let Some(c) = info.creator {
-        kv.push(("Creator".to_string(), c));
+        kv.push((
+            tr(locale, "创建程序", "建立程式", "作成アプリ", "Creator").to_string(),
+            c,
+        ));
     }
     if let Some(d) = info.creation_date {
-        kv.push(("Created".to_string(), d));
+        kv.push((
+            tr(locale, "创建日期", "建立日期", "作成日", "Created").to_string(),
+            d,
+        ));
     }
     if let Some(bb) = info.bounding_box {
-        kv.push(("BoundingBox".to_string(), bb));
+        kv.push((
+            tr(
+                locale,
+                "边界框",
+                "邊界框",
+                "バウンディングボックス",
+                "BoundingBox",
+            )
+            .to_string(),
+            bb,
+        ));
     }
     if let Some(p) = info.pages {
-        kv.push(("Pages".to_string(), p));
+        kv.push((common_str(locale, CommonKey::Pages).to_string(), p));
     }
     if let Some(l) = info.language_level {
-        kv.push(("PS Level".to_string(), l));
+        kv.push((
+            tr(
+                locale,
+                "PS 语言级别",
+                "PS 語言級別",
+                "PS レベル",
+                "PS Level",
+            )
+            .to_string(),
+            l,
+        ));
     }
-    view.inspector_sections
-        .push(kv_section("ps-meta", "PostScript Metadata", 20, kv));
+    view.inspector_sections.push(kv_section(
+        "ps-meta",
+        tr(
+            locale,
+            "PostScript 元数据",
+            "PostScript 中繼資料",
+            "PostScript メタデータ",
+            "PostScript Metadata",
+        ),
+        20,
+        kv,
+    ));
 
     Ok(view)
 }
@@ -694,7 +812,13 @@ fn render_chm(
         Err(err) => {
             let body = notice_card(
                 IconToken::Info,
-                "Invalid CHM Help File",
+                tr(
+                    locale,
+                    "无效的 CHM 帮助文件",
+                    "無效的 CHM 說明檔案",
+                    "無効な CHM ヘルプファイル",
+                    "Invalid CHM Help File",
+                ),
                 format!("{err}"),
                 UiTone::Warning,
             );
@@ -747,6 +871,7 @@ fn render_chm(
         })
         .collect();
 
+    let entries_unit = tr(locale, "个条目", "個項目", "件", "entries");
     let body = UiNode::Stack {
         direction: Direction::Column,
         gap: 0.0,
@@ -764,7 +889,11 @@ fn render_chm(
                 session.filter.clone(),
                 common_str(locale, CommonKey::FilterPlaceholder),
                 "filter",
-                Some(format!("{}/{} entries", filtered.len(), info.entries.len())),
+                Some(format!(
+                    "{}/{} {entries_unit}",
+                    filtered.len(),
+                    info.entries.len()
+                )),
             ),
             UiNode::DataGrid {
                 id: "chm-grid".to_string(),
@@ -784,7 +913,7 @@ fn render_chm(
     let mut view = PluginView::new("dev.glimpse.utility", probe.file_name.clone(), body);
     view.title_icon = Some(IconToken::Archive);
     view.subtitle = Some(format!(
-        "HTML Help (CHM v{}) · {} entries · {}",
+        "HTML Help (CHM v{}) · {} {entries_unit} · {}",
         info.version,
         info.entries.len(),
         format_bytes(probe.file_size)
@@ -792,18 +921,27 @@ fn render_chm(
     view.session_state = serde_json::to_string(session).ok();
     view.inspector_sections.push(kv_section(
         "chm-meta",
-        "CHM Archive",
+        tr(
+            locale,
+            "CHM 帮助文档",
+            "CHM 說明文件",
+            "CHM アーカイブ",
+            "CHM Archive",
+        ),
         20,
         vec![
             (
-                "Format".to_string(),
+                common_str(locale, CommonKey::Format).to_string(),
                 format!("Microsoft CHM (ITSF v{})", info.version),
             ),
             (
-                "Language ID".to_string(),
+                tr(locale, "语言 ID", "語言 ID", "言語 ID", "Language ID").to_string(),
                 format!("0x{:04X}", info.language_id),
             ),
-            ("Entries".to_string(), info.entries.len().to_string()),
+            (
+                tr(locale, "条目数", "項目數", "エントリ数", "Entries").to_string(),
+                info.entries.len().to_string(),
+            ),
             (
                 common_str(locale, CommonKey::FileSize).to_string(),
                 format_bytes(probe.file_size),

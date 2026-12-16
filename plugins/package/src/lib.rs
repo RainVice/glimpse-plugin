@@ -468,7 +468,11 @@ fn build_package_view(
         sub_parts.push(format!("v{v}"));
     }
     if info.total_entries > 0 {
-        sub_parts.push(format!("{} files", info.total_entries));
+        sub_parts.push(format!(
+            "{} {}",
+            info.total_entries,
+            tr(locale, "个文件", "個檔案", "ファイル", "files")
+        ));
     }
     sub_parts.push(format_bytes(probe.file_size));
 
@@ -576,16 +580,35 @@ fn build_package_view(
         ),
     ];
     if let Some(id) = info.package_id {
-        kv.push(("Package ID".to_string(), id));
+        kv.push((
+            tr(
+                locale,
+                "包标识",
+                "套件識別碼",
+                "パッケージ ID",
+                "Package ID",
+            )
+            .to_string(),
+            id,
+        ));
     }
     if let Some(v) = info.version {
-        kv.push(("Version".to_string(), v));
+        kv.push((
+            tr(locale, "版本", "版本", "バージョン", "Version").to_string(),
+            v,
+        ));
     }
     if let Some(min) = info.min_os {
-        kv.push(("Min OS".to_string(), min));
+        kv.push((
+            tr(locale, "最低系统", "最低系統", "最小 OS", "Min OS").to_string(),
+            min,
+        ));
     }
     if let Some(arch) = info.architecture {
-        kv.push(("Architecture".to_string(), arch));
+        kv.push((
+            tr(locale, "架构", "架構", "アーキテクチャ", "Architecture").to_string(),
+            arch,
+        ));
     }
     for (k, v) in info.details {
         kv.push((k, v));

@@ -19,7 +19,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.0-alpha.11"
+version = "1.0.0-alpha.12"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -31,9 +31,9 @@ serde_json = "1.0"
 glimpse-plugin-common = { path = "crates/glimpse-plugin-common" }
 
 # Core SDK & v2 microkernel plugin host pinned to verified RainVice/glimpse commit
-glimpse-core = { git = "https://github.com/RainVice/glimpse", rev = "ce37b529174c812e3a7519c025583ac5e44d4fa5" }
-glimpse-plugin-sdk = { git = "https://github.com/RainVice/glimpse", rev = "ce37b529174c812e3a7519c025583ac5e44d4fa5" }
-glimpse-plugin = { git = "https://github.com/RainVice/glimpse", rev = "ce37b529174c812e3a7519c025583ac5e44d4fa5" }
+glimpse-core = { git = "https://github.com/RainVice/glimpse", rev = "09ce71b79f2e1f0217045de72d00171cee203820" }
+glimpse-plugin-sdk = { git = "https://github.com/RainVice/glimpse", rev = "09ce71b79f2e1f0217045de72d00171cee203820" }
+glimpse-plugin = { git = "https://github.com/RainVice/glimpse", rev = "09ce71b79f2e1f0217045de72d00171cee203820" }
 
 # Specialized format decoding & optional 200+ language syntax highlighting (ONLY used by plugins/highlight)
 two-face = { version = "0.5", default-features = false, features = ["syntect-default-fancy"] }

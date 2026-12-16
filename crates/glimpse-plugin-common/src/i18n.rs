@@ -5,7 +5,7 @@ pub fn locale_of(ctx: &RenderContext) -> Locale {
     Locale::from_tag(&ctx.locale).unwrap_or(Locale::En)
 }
 
-/// Concise 4-locale selector (`zh-CN`, `zh-TW`, `ja`, `en`) replacing per-plugin 100-line i18n structs.
+/// Concise 4-locale selector (`zh-CN`, `zh-TW`, `ja`, `en`) delegating to [`Locale::tr`].
 #[inline]
 pub const fn tr(
     locale: Locale,
@@ -14,12 +14,7 @@ pub const fn tr(
     ja: &'static str,
     en: &'static str,
 ) -> &'static str {
-    match locale {
-        Locale::ZhCn => zh_cn,
-        Locale::ZhTw => zh_tw,
-        Locale::Ja => ja,
-        Locale::En => en,
-    }
+    locale.tr(zh_cn, zh_tw, ja, en)
 }
 
 /// Frequently shared UI labels across all official Glimpse plugins.
