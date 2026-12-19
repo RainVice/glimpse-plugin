@@ -1,0 +1,631 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-19T16:36:41Z",
+  "plugins": [
+    {
+      "id": "dev.glimpse.office",
+      "name": "Office & Spreadsheet Viewer",
+      "name_i18n": {
+        "zh-CN": "Office 文档与表格",
+        "zh-TW": "Office 文件與試算表",
+        "ja": "Office・スプレッドシートビューアー",
+        "en": "Office & Spreadsheet Viewer"
+      },
+      "description": "Unified dual-engine preview for Word (DOC/DOCX/ODT/RTF), PowerPoint (PPT/PPTX/ODP), Excel (XLSX/XLS/XLSM/XLSB/ODS), and CSV/TSV with native OS layout rendering and pure-Rust fallback",
+      "description_i18n": {
+        "zh-CN": "统一双引擎 Office 与表格预览（Word/PPT/Excel/ODF/RTF/CSV/TSV）：自动调用 Windows/macOS 系统原版排版渲染，支持一键切换纯 Rust 速览/虚拟数据表格与自动兜底",
+        "zh-TW": "統一雙引擎 Office 與試算表預覽（Word/PPT/Excel/ODF/RTF/CSV/TSV）：自動呼叫 Windows/macOS 系統原版排版算繪，支援一鍵切換純 Rust 速覽/資料表格與自動備援",
+        "ja": "Word/PowerPoint/Excel/ODF/RTF/CSV/TSV 統合デュアルエンジンプレビュー（OS ネイティブ原版レイアウト＋純 Rust 高速フォールバック切替）",
+        "en": "Unified dual-engine preview for Word (DOC/DOCX/ODT/RTF), PowerPoint (PPT/PPTX/ODP), Excel (XLSX/XLS/XLSM/XLSB/ODS), and CSV/TSV with native OS layout rendering and pure-Rust fallback"
+      },
+      "category": "office",
+      "extensions": [
+        "doc",
+        "docx",
+        "docm",
+        "odt",
+        "rtf",
+        "ppt",
+        "pptx",
+        "pptm",
+        "odp",
+        "xlsx",
+        "xlsm",
+        "xlsb"
+      ],
+      "bundled": true,
+      "repo": "RainVice/glimpse-plugin",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/office",
+      "latest_version": "1.0.0-alpha.12",
+      "release_tag": "v1.0.0-alpha.12",
+      "published_at": "2026-12-16T03:17:48Z",
+      "min_glimpse_version": null,
+      "targets": {
+        "macos-arm64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.office-v1.0.0-alpha.12-macos-arm64.glimpseplugin",
+          "size": 956048,
+          "sha256": "76d4379c7f4624c944fe818b5e0bdcc58167ffe8753551f27a65a9358afc544c"
+        },
+        "windows-x64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.office-v1.0.0-alpha.12-windows-x64.glimpseplugin",
+          "size": 971861,
+          "sha256": "826d2d980ca650f4f49ee847deb9fcea98682d89da3b4522f4634454315dc254"
+        }
+      }
+    },
+    {
+      "id": "dev.glimpse.media",
+      "name": "Media Player",
+      "name_i18n": {
+        "zh-CN": "全格式音视频播放器",
+        "zh-TW": "全格式影音播放器",
+        "ja": "メディアプレーヤー",
+        "en": "Media Player"
+      },
+      "description": "Unified hardware-accelerated video & audio player powered by bundled libmpv (4K/HEVC/AV1/MKV/FLAC/APE/Opus), multi-track audio & subtitle switching, album art/waveform card, and WebFrame fallback",
+      "description_i18n": {
+        "zh-CN": "内置 libmpv 的全格式硬件加速音视频播放器（支持 4K/HEVC/AV1/MKV/FLAC/APE/Opus），原生 GPUI 播控栏、多音轨/字幕切换、专辑封面/波形卡片与自动降级兜底",
+        "zh-TW": "內建 libmpv 的全格式硬體加速影音播放器（支援 4K/HEVC/AV1/MKV/FLAC/APE/Opus），原生 GPUI 播控列、多音軌/字幕切換、專輯封面/波形卡片與自動降级兜底",
+        "ja": "libmpv 内蔵のハードウェア加速動画・音声プレーヤー（4K/HEVC/AV1/MKV/FLAC/APE/Opus）、音声・字幕トラック切替、ジャケット・波形表示対応",
+        "en": "Unified hardware-accelerated video & audio player powered by bundled libmpv (4K/HEVC/AV1/MKV/FLAC/APE/Opus), multi-track audio & subtitle switching, album art/waveform card, and WebFrame fallback"
+      },
+      "category": "media",
+      "extensions": [
+        "mp4",
+        "m4v",
+        "mkv",
+        "mov",
+        "webm",
+        "avi",
+        "flv",
+        "ts",
+        "m2ts",
+        "ogv",
+        "wmv",
+        "mpg"
+      ],
+      "bundled": true,
+      "repo": "RainVice/glimpse-plugin",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/media",
+      "latest_version": "1.0.0-alpha.12",
+      "release_tag": "v1.0.0-alpha.12",
+      "published_at": "2026-12-16T03:17:48Z",
+      "min_glimpse_version": null,
+      "targets": {
+        "macos-arm64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.media-v1.0.0-alpha.12-macos-arm64.glimpseplugin",
+          "size": 15071115,
+          "sha256": "a60becb451ed5e9a3ba476e418adc7d3f3ce2e5cbdb9526dc4b7b4ab24e7d5a6"
+        },
+        "windows-x64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.media-v1.0.0-alpha.12-windows-x64.glimpseplugin",
+          "size": 49626376,
+          "sha256": "1995a1291230a3558a4b2a6443ea5c558c7649acf9d8f8c7a7012d242c38a4f7"
+        }
+      }
+    },
+    {
+      "id": "dev.glimpse.mediainfo",
+      "name": "MediaInfo Inspector",
+      "name_i18n": {
+        "zh-CN": "媒体编码信息探针",
+        "zh-TW": "媒體編碼資訊探針",
+        "ja": "MediaInfo インスペクター",
+        "en": "MediaInfo Inspector"
+      },
+      "description": "Pure-Rust media stream inspector injecting codec, resolution, frame rate, bitrate, sample rate & channels into the Inspector panel",
+      "description_i18n": {
+        "zh-CN": "纯 Rust 媒体容器与流编码探针，自动向音视频和图片右侧信息面板注入编码、分辨率、帧率、码率、采样率与声道信息",
+        "zh-TW": "純 Rust 媒體容器與串流編碼探針，自動向音影片與圖片右側資訊面板注入編碼、解析度、影格率、位元率與取樣率",
+        "ja": "動画・音声・画像のコーデック・解像度・FPS・ビットレートをインスペクターへ自動表示",
+        "en": "Pure-Rust media stream inspector injecting codec, resolution, frame rate, bitrate, sample rate & channels into the Inspector panel"
+      },
+      "category": "media",
+      "extensions": [
+        "mp4",
+        "mkv",
+        "mov",
+        "webm",
+        "avi",
+        "m4v",
+        "flv",
+        "ts",
+        "ogv",
+        "wmv",
+        "wav",
+        "flac"
+      ],
+      "bundled": true,
+      "repo": "RainVice/glimpse-plugin",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/mediainfo",
+      "latest_version": "1.0.0-alpha.12",
+      "release_tag": "v1.0.0-alpha.12",
+      "published_at": "2026-12-16T03:17:48Z",
+      "min_glimpse_version": null,
+      "targets": {
+        "macos-arm64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.mediainfo-v1.0.0-alpha.12-macos-arm64.glimpseplugin",
+          "size": 267203,
+          "sha256": "c93f27f724fa5dec94ab55b525f446d45f5313df5c1d58eba85f58616d130c0d"
+        },
+        "windows-x64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.mediainfo-v1.0.0-alpha.12-windows-x64.glimpseplugin",
+          "size": 211441,
+          "sha256": "13a5922ae417e575bc836775e748271f4e39c22ae8a436746dfc31ff3db8985e"
+        }
+      }
+    },
+    {
+      "id": "dev.glimpse.archive",
+      "name": "Extended Archive & Image Viewer",
+      "name_i18n": {
+        "zh-CN": "全格式压缩包与镜像预览",
+        "zh-TW": "全格式壓縮檔與映像預覽",
+        "ja": "拡張アーカイブ・イメージビューアー",
+        "en": "Extended Archive & Image Viewer"
+      },
+      "description": "Browse 7Z, RAR, ISO 9660, Electron ASAR, BZ2, XZ, ZST, ZIP, TAR & GZ trees with live filtering and inner split preview",
+      "description_i18n": {
+        "zh-CN": "免解压浏览 7Z/RAR/ISO 光盘镜像/Electron ASAR/BZ2/XZ/ZST/ZIP/TAR 目录树，支持过滤与内部文件分栏预览",
+        "zh-TW": "免解壓瀏覽 7Z/RAR/ISO 映像/Electron ASAR/BZ2/XZ/ZST/ZIP/TAR 目錄樹，支援過濾與內部檔案分欄預覽",
+        "ja": "7Z/RAR・ISO 9660・Electron ASAR・BZ2/XZ/ZST・ZIP/TAR の中身を解凍せずにフィルタ閲覧・分割プレビュー",
+        "en": "Browse 7Z, RAR, ISO 9660, Electron ASAR, BZ2, XZ, ZST, ZIP, TAR & GZ trees with live filtering and inner split preview"
+      },
+      "category": "archive",
+      "extensions": [
+        "zip",
+        "jar",
+        "whl",
+        "epub",
+        "apk",
+        "ipa",
+        "nupkg",
+        "qlplugin",
+        "7z",
+        "tar",
+        "tar.gz",
+        "tgz"
+      ],
+      "bundled": true,
+      "repo": "RainVice/glimpse-plugin",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/archive",
+      "latest_version": "1.0.0-alpha.12",
+      "release_tag": "v1.0.0-alpha.12",
+      "published_at": "2026-12-16T03:17:48Z",
+      "min_glimpse_version": null,
+      "targets": {
+        "macos-arm64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.archive-v1.0.0-alpha.12-macos-arm64.glimpseplugin",
+          "size": 694708,
+          "sha256": "4b5ab8e1837d76569af974f23c9c0c28571acd5cba549c6188936264773052a1"
+        },
+        "windows-x64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.archive-v1.0.0-alpha.12-windows-x64.glimpseplugin",
+          "size": 715269,
+          "sha256": "f955b2dcb82f1002629b00af0ec1a1c040d9aaf90043cd91531d45cf008c70ca"
+        }
+      }
+    },
+    {
+      "id": "dev.glimpse.ebook",
+      "name": "eBook & Comic Reader",
+      "name_i18n": {
+        "zh-CN": "电子书与漫画阅读器",
+        "zh-TW": "電子書與漫畫閱讀器",
+        "ja": "電子書籍・コミックリーダー",
+        "en": "eBook & Comic Reader"
+      },
+      "description": "Native eBook reader (EPUB, MOBI, AZW3, FB2) with chapter TOC & typography, plus Comic Book viewer (CBZ, CBR, CB7, CBT) on PageFlow",
+      "description_i18n": {
+        "zh-CN": "原生电子书阅读器（EPUB/MOBI/AZW3/FB2）含章节目录与封面，以及漫画包（CBZ/CBR/CB7/CBT）连续滚页缩放阅读",
+        "zh-TW": "原生電子書閱讀器（EPUB/MOBI/AZW3/FB2）含章節目錄與封面，以及漫畫檔（CBZ/CBR/CB7/CBT）連續捲頁縮放閱讀",
+        "ja": "EPUB・MOBI・AZW3・FB2 電子書籍と CBZ・CBR・CB7・CBT コミックのネイティブ高速リーダー",
+        "en": "Native eBook reader (EPUB, MOBI, AZW3, FB2) with chapter TOC & typography, plus Comic Book viewer (CBZ, CBR, CB7, CBT) on PageFlow"
+      },
+      "category": "document",
+      "extensions": [
+        "epub",
+        "mobi",
+        "azw3",
+        "fb2",
+        "cbz",
+        "cbr",
+        "cb7",
+        "cbt"
+      ],
+      "bundled": true,
+      "repo": "RainVice/glimpse-plugin",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/ebook",
+      "latest_version": "1.0.0-alpha.12",
+      "release_tag": "v1.0.0-alpha.12",
+      "published_at": "2026-12-16T03:17:48Z",
+      "min_glimpse_version": null,
+      "targets": {
+        "macos-arm64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.ebook-v1.0.0-alpha.12-macos-arm64.glimpseplugin",
+          "size": 823942,
+          "sha256": "6cea30c49daf1766669ca0d4224d90759650928e4c72b86fcd29b836068b5e79"
+        },
+        "windows-x64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.ebook-v1.0.0-alpha.12-windows-x64.glimpseplugin",
+          "size": 825349,
+          "sha256": "4826713b8b78488c9743ad4b32c74f4c8f2d76c29fb661fa6368ffcd6a632c8f"
+        }
+      }
+    },
+    {
+      "id": "dev.glimpse.highlight",
+      "name": "Extended Syntax Highlighter (200+ Languages)",
+      "name_i18n": {
+        "zh-CN": "全语言语法高亮扩展（200+ 语言）",
+        "zh-TW": "全語言語法高亮擴充（200+ 語言）",
+        "ja": "拡張シンタックスハイライト（200+ 言語）",
+        "en": "Extended Syntax Highlighter (200+ Languages)"
+      },
+      "description": "Optional TextMate/syntect upgrade overriding Glimpse's built-in 30-language lexer with full 200+ language grammars and 3-tier auto-detection",
+      "description_i18n": {
+        "zh-CN": "可选增强包：以 200+ 完整 TextMate 语法库与三层自动语言检测接管内置 30 语言轻量高亮器",
+        "zh-TW": "可選增強包：以 200+ 完整 TextMate 語法庫與三層自動語言偵測接管內建 30 語言輕量高亮器",
+        "ja": "内蔵 30 言語レキサーを 200 以上の TextMate 文法＋3 段階自動検出へアップグレードするオプションプラグイン",
+        "en": "Optional TextMate/syntect upgrade overriding Glimpse's built-in 30-language lexer with full 200+ language grammars and 3-tier auto-detection"
+      },
+      "category": "developer",
+      "extensions": [],
+      "bundled": false,
+      "repo": "RainVice/glimpse-plugin",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/highlight",
+      "latest_version": "1.0.0-alpha.12",
+      "release_tag": "v1.0.0-alpha.12",
+      "published_at": "2026-12-16T03:17:48Z",
+      "min_glimpse_version": null,
+      "targets": {
+        "macos-arm64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.highlight-v1.0.0-alpha.12-macos-arm64.glimpseplugin",
+          "size": 1861971,
+          "sha256": "f5c66a5ba0e263d9c0f9174ccd89a84c16b54ba58b1d4711000159b92f3937d1"
+        },
+        "windows-x64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.highlight-v1.0.0-alpha.12-windows-x64.glimpseplugin",
+          "size": 1903472,
+          "sha256": "271cc7e640fa318720cd91f9d27f4599d3a5d0004fab034fff688f94c7b0de8e"
+        }
+      }
+    },
+    {
+      "id": "dev.glimpse.design",
+      "name": "Design & Creative Suite Viewer",
+      "name_i18n": {
+        "zh-CN": "设计稿与创意文件预览",
+        "zh-TW": "設計稿與創意檔案預覽",
+        "ja": "デザイン・クリエイティブビューアー",
+        "en": "Design & Creative Suite Viewer"
+      },
+      "description": "Instant preview for Figma, Sketch, XMind, Krita, Adobe XD, Illustrator (.ai), Blender (.blend), Affinity, Clip Studio, Paint.NET, CDR & Lottie",
+      "description_i18n": {
+        "zh-CN": "支持 Figma/Sketch/XMind/Krita/Adobe XD/AI/Blender/Affinity/CLIP/Paint.NET/CDR 与 Lottie 动效的即时预览与属性检测",
+        "zh-TW": "支援 Figma/Sketch/XMind/Krita/Adobe XD/AI/Blender/Affinity/CLIP/Paint.NET/CDR 與 Lottie 動效即時預覽",
+        "ja": "Figma・Sketch・XMind・Krita・XD・AI・Blender・Affinity・CLIP・Paint.NET・CDR・Lottie の高速プレビュー",
+        "en": "Instant preview for Figma, Sketch, XMind, Krita, Adobe XD, Illustrator (.ai), Blender (.blend), Affinity, Clip Studio, Paint.NET, CDR & Lottie"
+      },
+      "category": "office",
+      "extensions": [
+        "fig",
+        "sketch",
+        "xmind",
+        "kra",
+        "xd",
+        "pdn",
+        "pip",
+        "pix",
+        "cdr",
+        "afdesign",
+        "afphoto",
+        "clip"
+      ],
+      "bundled": false,
+      "repo": "RainVice/glimpse-plugin",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/design",
+      "latest_version": "1.0.0-alpha.12",
+      "release_tag": "v1.0.0-alpha.12",
+      "published_at": "2026-12-16T03:17:48Z",
+      "min_glimpse_version": null,
+      "targets": {
+        "macos-arm64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.design-v1.0.0-alpha.12-macos-arm64.glimpseplugin",
+          "size": 1893017,
+          "sha256": "91209b4c5d9de6a24e627913f484fea8c6888e7b2f4ebe55ee50e2f2e5034178"
+        },
+        "windows-x64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.design-v1.0.0-alpha.12-windows-x64.glimpseplugin",
+          "size": 2287503,
+          "sha256": "d32c63e5aff31b6e76bf9d06b54efa53e05034bd1771687dc78b85d04271dc14"
+        }
+      }
+    },
+    {
+      "id": "dev.glimpse.database",
+      "name": "Database & Parquet Viewer",
+      "name_i18n": {
+        "zh-CN": "数据库与 Parquet 预览",
+        "zh-TW": "資料庫與 Parquet 預覽",
+        "ja": "データベース・Parquet ビューアー",
+        "en": "Database & Parquet Viewer"
+      },
+      "description": "Read-only SQLite/DB/GPKG/MBTiles browser with table sidebar, paginated/filterable DataGrid & Schema DDL, plus Apache Parquet schema inspector",
+      "description_i18n": {
+        "zh-CN": "零污染只读 SQLite/DB/GPKG/MBTiles 浏览器（表目录、200 行分页过滤、Schema DDL）及轻量 Apache Parquet 结构探针",
+        "zh-TW": "唯讀 SQLite/DB/GPKG/MBTiles 瀏覽器（資料表目錄、分頁過濾、Schema DDL）與 Apache Parquet 結構檢視",
+        "ja": "読み取り専用 SQLite/GPKG/MBTiles ブラウザ（テーブル一覧・ページング・DDL）と Apache Parquet スキーマ表示",
+        "en": "Read-only SQLite/DB/GPKG/MBTiles browser with table sidebar, paginated/filterable DataGrid & Schema DDL, plus Apache Parquet schema inspector"
+      },
+      "category": "developer",
+      "extensions": [
+        "sqlite",
+        "sqlite3",
+        "db",
+        "db3",
+        "sdb",
+        "gpkg",
+        "mbtiles",
+        "parquet"
+      ],
+      "bundled": false,
+      "repo": "RainVice/glimpse-plugin",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/database",
+      "latest_version": "1.0.0-alpha.12",
+      "release_tag": "v1.0.0-alpha.12",
+      "published_at": "2026-12-16T03:17:48Z",
+      "min_glimpse_version": null,
+      "targets": {
+        "macos-arm64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.database-v1.0.0-alpha.12-macos-arm64.glimpseplugin",
+          "size": 940506,
+          "sha256": "adb7236981b1e7718d633aebd874004f1f31b8e1c50e42d5b9c4fbad99e40340"
+        },
+        "windows-x64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.database-v1.0.0-alpha.12-windows-x64.glimpseplugin",
+          "size": 936367,
+          "sha256": "227a81e7f78ee71b6e43bf72d13023ab621026c5fd50d166eb104613bf7b0f8d"
+        }
+      }
+    },
+    {
+      "id": "dev.glimpse.mail",
+      "name": "Email Viewer (EML & MSG)",
+      "name_i18n": {
+        "zh-CN": "邮件预览（EML / MSG）",
+        "zh-TW": "郵件預覽（EML / MSG）",
+        "ja": "メールビューアー（EML / MSG）",
+        "en": "Email Viewer (EML & MSG)"
+      },
+      "description": "RFC 5322 EML & Outlook MSG email previewer with header card, safe HTML/Text toggle, and clickable inline attachment split preview",
+      "description_i18n": {
+        "zh-CN": "支持 RFC 5322 EML 与 Outlook MSG 邮件，提供邮件头卡片、安全 HTML/纯文本切换与附件一键分栏预览",
+        "zh-TW": "支援 RFC 5322 EML 與 Outlook MSG 郵件，提供郵件標頭卡、安全 HTML/純文字切換與附件分欄預覽",
+        "ja": "EML・Outlook MSG メールのヘッダー表示・安全な HTML/テキスト切替・添付ファイル分割プレビュー",
+        "en": "RFC 5322 EML & Outlook MSG email previewer with header card, safe HTML/Text toggle, and clickable inline attachment split preview"
+      },
+      "category": "document",
+      "extensions": [
+        "eml",
+        "msg"
+      ],
+      "bundled": false,
+      "repo": "RainVice/glimpse-plugin",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/mail",
+      "latest_version": "1.0.0-alpha.12",
+      "release_tag": "v1.0.0-alpha.12",
+      "published_at": "2026-12-16T03:17:48Z",
+      "min_glimpse_version": null,
+      "targets": {
+        "macos-arm64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.mail-v1.0.0-alpha.12-macos-arm64.glimpseplugin",
+          "size": 494381,
+          "sha256": "ab601aa9f569f8cd345e0d2d303d5dd4db7975038394bd42d90a2170148bcd0c"
+        },
+        "windows-x64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.mail-v1.0.0-alpha.12-windows-x64.glimpseplugin",
+          "size": 458138,
+          "sha256": "e1710db9cf2af9bd39d8367110ef92c47f7fff40dff5eca7b1b7282f7aa550c0"
+        }
+      }
+    },
+    {
+      "id": "dev.glimpse.model3d",
+      "name": "3D Model & CAD Viewer",
+      "name_i18n": {
+        "zh-CN": "3D 模型与 CAD 预览",
+        "zh-TW": "3D 模型與 CAD 預覽",
+        "ja": "3D モデル・CAD ビューアー",
+        "en": "3D Model & CAD Viewer"
+      },
+      "description": "Offline Three.js PBR & skeletal animation 3D viewer (GLB, GLTF, VRM, OBJ, STL, PLY, 3MF, FBX, DAE) plus pure-Rust DXF CAD projection",
+      "description_i18n": {
+        "zh-CN": "内置离线 Three.js 引擎，支持 GLB/GLTF/VRM/OBJ/STL/PLY/3MF/FBX/DAE PBR 渲染与骨骼动画，以及纯 Rust DXF CAD 投影",
+        "zh-TW": "內建離線 Three.js 引擎，支援 GLB/GLTF/VRM/OBJ/STL/PLY/3MF/FBX/DAE PBR 算繪與骨骼動畫，以及 DXF CAD 投影",
+        "ja": "オフライン Three.js 搭載の PBR・アニメーション 3D ビューアー（GLB/GLTF/VRM/OBJ/STL/PLY/3MF/FBX/DAE）＋ DXF 対応",
+        "en": "Offline Three.js PBR & skeletal animation 3D viewer (GLB, GLTF, VRM, OBJ, STL, PLY, 3MF, FBX, DAE) plus pure-Rust DXF CAD projection"
+      },
+      "category": "media",
+      "extensions": [
+        "glb",
+        "gltf",
+        "obj",
+        "stl",
+        "ply",
+        "3mf",
+        "fbx",
+        "dae",
+        "vrm",
+        "dxf"
+      ],
+      "bundled": false,
+      "repo": "RainVice/glimpse-plugin",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/model3d",
+      "latest_version": "1.0.0-alpha.12",
+      "release_tag": "v1.0.0-alpha.12",
+      "published_at": "2026-12-16T03:17:48Z",
+      "min_glimpse_version": null,
+      "targets": {
+        "macos-arm64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.model3d-v1.0.0-alpha.12-macos-arm64.glimpseplugin",
+          "size": 834945,
+          "sha256": "c505be86f968dec73a04d8148b12d350b406c5c85c0524d5617ccd65fd7a948b"
+        },
+        "windows-x64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.model3d-v1.0.0-alpha.12-windows-x64.glimpseplugin",
+          "size": 794984,
+          "sha256": "86f097715e90b7d10da1e5f4952c6ab4e3ef67f00449470545af8a9ba1a60603"
+        }
+      }
+    },
+    {
+      "id": "dev.glimpse.package",
+      "name": "App & Package Inspector",
+      "name_i18n": {
+        "zh-CN": "安装包与移动应用解析",
+        "zh-TW": "安裝包與行動應用解析",
+        "ja": "アプリ・パッケージインスペクター",
+        "en": "App & Package Inspector"
+      },
+      "description": "Pure-Rust installer inspector for APK/AAB (AXML), IPA (plist), MSI/MSIX/APPX, DEB, RPM, and macOS DMG with permissions, icon & file tree",
+      "description_i18n": {
+        "zh-CN": "纯 Rust 解析 APK/AAB、IPA、MSI/MSIX/APPX、DEB、RPM 与 DMG 安装包元信息、图标、声明权限与内部文件树",
+        "zh-TW": "純 Rust 解析 APK/AAB、IPA、MSI/MSIX/APPX、DEB、RPM 與 DMG 安裝包中繼資料、圖示、權限與檔案樹",
+        "ja": "APK/AAB・IPA・MSI/MSIX・DEB・RPM・DMG のメタデータ・アイコン・権限・ファイル一覧を純 Rust 解析",
+        "en": "Pure-Rust installer inspector for APK/AAB (AXML), IPA (plist), MSI/MSIX/APPX, DEB, RPM, and macOS DMG with permissions, icon & file tree"
+      },
+      "category": "archive",
+      "extensions": [
+        "apk",
+        "aab",
+        "ipa",
+        "msi",
+        "msix",
+        "appx",
+        "deb",
+        "rpm",
+        "dmg"
+      ],
+      "bundled": false,
+      "repo": "RainVice/glimpse-plugin",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/package",
+      "latest_version": "1.0.0-alpha.12",
+      "release_tag": "v1.0.0-alpha.12",
+      "published_at": "2026-12-16T03:17:48Z",
+      "min_glimpse_version": null,
+      "targets": {
+        "macos-arm64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.package-v1.0.0-alpha.12-macos-arm64.glimpseplugin",
+          "size": 676080,
+          "sha256": "93ffa427b425b5a7c3f43d65fd65087cc0ce59a7030fe38f423bffca32d11714"
+        },
+        "windows-x64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.package-v1.0.0-alpha.12-windows-x64.glimpseplugin",
+          "size": 648325,
+          "sha256": "e296dfddeb75498c3bb6ba632560e985c462e27a034d70a40982636fdbb5967a"
+        }
+      }
+    },
+    {
+      "id": "dev.glimpse.binary",
+      "name": "Binary, Certificate & Dump Inspector",
+      "name_i18n": {
+        "zh-CN": "二进制、证书与崩溃转储解析",
+        "zh-TW": "二進位、憑證與傾印解析",
+        "ja": "バイナリ・証明書・ダンプ解析",
+        "en": "Binary, Certificate & Dump Inspector"
+      },
+      "description": "Inspect PE/ELF/Mach-O/WebAssembly binaries (sections, imports, exports, ASLR/DEP/CFG), X.509/PEM/DER/mobileprovision certs & Windows Minidumps",
+      "description_i18n": {
+        "zh-CN": "解析 PE/ELF/Mach-O/Wasm 可执行段表与导入导出、X.509/PEM/DER/mobileprovision 证书有效期及 Windows Minidump 崩溃转储",
+        "zh-TW": "解析 PE/ELF/Mach-O/Wasm 區段與匯入匯出、X.509/PEM/DER/mobileprovision 憑證效期及 Windows Minidump 傾印",
+        "ja": "PE/ELF/Mach-O/Wasm セクション・X.509/PEM/mobileprovision 証明書期限・Windows Minidump の解析",
+        "en": "Inspect PE/ELF/Mach-O/WebAssembly binaries (sections, imports, exports, ASLR/DEP/CFG), X.509/PEM/DER/mobileprovision certs & Windows Minidumps"
+      },
+      "category": "developer",
+      "extensions": [
+        "exe",
+        "dll",
+        "sys",
+        "so",
+        "dylib",
+        "elf",
+        "o",
+        "wasm",
+        "cer",
+        "crt",
+        "pem",
+        "der"
+      ],
+      "bundled": false,
+      "repo": "RainVice/glimpse-plugin",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/binary",
+      "latest_version": "1.0.0-alpha.12",
+      "release_tag": "v1.0.0-alpha.12",
+      "published_at": "2026-12-16T03:17:48Z",
+      "min_glimpse_version": null,
+      "targets": {
+        "macos-arm64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.binary-v1.0.0-alpha.12-macos-arm64.glimpseplugin",
+          "size": 636937,
+          "sha256": "e5d660ab597e94409bda1a46e25fa3e2ebdb4ae399f28443b97b507278a1b731"
+        },
+        "windows-x64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.binary-v1.0.0-alpha.12-windows-x64.glimpseplugin",
+          "size": 607461,
+          "sha256": "2748ad95f3205ab9401b2e6f553e82c16a25c644aeae11b8f11f42a26df38bbb"
+        }
+      }
+    },
+    {
+      "id": "dev.glimpse.utility",
+      "name": "Utility Formats Pack",
+      "name_i18n": {
+        "zh-CN": "实用格式合集（种子/字幕/日程/CHM）",
+        "zh-TW": "實用格式合集（種子/字幕/行程/CHM）",
+        "ja": "ユーティリティ形式パック",
+        "en": "Utility Formats Pack"
+      },
+      "description": "5-in-1 previewer: BitTorrent (.torrent + magnet link), Subtitles (.srt/.ass/.ssa/.vtt), Calendar & Contacts (.ics/.vcf), PostScript (.eps/.ps) & CHM",
+      "description_i18n": {
+        "zh-CN": "5 合 1 实用格式预览：BitTorrent 种子与磁力链、SRT/ASS/VTT 字幕表、ICS 日程/VCF 名片、EPS/PS 预览与 CHM 帮助文档",
+        "zh-TW": "5 合 1 實用格式預覽：BitTorrent 種子與磁力鏈、SRT/ASS/VTT 字幕表、ICS 行程/VCF 名片、EPS/PS 預覽與 CHM 說明檔",
+        "ja": "Torrent（マグネット対応）・SRT/ASS/VTT 字幕・ICS/VCF・EPS/PS・CHM の 5-in-1 プレビューパック",
+        "en": "5-in-1 previewer: BitTorrent (.torrent + magnet link), Subtitles (.srt/.ass/.ssa/.vtt), Calendar & Contacts (.ics/.vcf), PostScript (.eps/.ps) & CHM"
+      },
+      "category": "document",
+      "extensions": [
+        "torrent",
+        "srt",
+        "ass",
+        "ssa",
+        "vtt",
+        "ics",
+        "vcf",
+        "eps",
+        "ps",
+        "chm"
+      ],
+      "bundled": false,
+      "repo": "RainVice/glimpse-plugin",
+      "homepage": "https://github.com/RainVice/glimpse-plugin/tree/main/plugins/utility",
+      "latest_version": "1.0.0-alpha.12",
+      "release_tag": "v1.0.0-alpha.12",
+      "published_at": "2026-12-16T03:17:48Z",
+      "min_glimpse_version": null,
+      "targets": {
+        "macos-arm64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.utility-v1.0.0-alpha.12-macos-arm64.glimpseplugin",
+          "size": 518210,
+          "sha256": "2bcd18abee789d625d59c61eb9c844919cc274332df74cbb66d6335bb6134676"
+        },
+        "windows-x64": {
+          "url": "https://github.com/RainVice/glimpse-plugin/releases/download/v1.0.0-alpha.12/dev.glimpse.utility-v1.0.0-alpha.12-windows-x64.glimpseplugin",
+          "size": 479593,
+          "sha256": "95f5d2bf70ec6394354da642827d28c07f144e4f97cc54d3fd7cf1005d79af56"
+        }
+      }
+    }
+  ]
+}
